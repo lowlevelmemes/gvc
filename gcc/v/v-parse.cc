@@ -2705,6 +2705,12 @@ Parser::looks_like_generic_args () const
 	      if (!is_upper_name (t.val) && !is_builtin_type_name (t.val)
 		  && !(toks_[i + 1].kind == T_DOT))
 		all_types = false;
+	      /* mod.name is a value, as types are capitalized: mod.Type.  */
+	      if (toks_[i + 1].kind == T_DOT && i + 2 < toks_.size ()
+		  && toks_[i + 2].kind == T_NAME
+		  && !is_upper_name (toks_[i + 2].val)
+		  && !is_builtin_type_name (toks_[i + 2].val))
+		all_types = false;
 	    }
 	  else if (!(t.kind == T_AMP || t.kind == T_LBRACKET
 		     || t.kind == T_QUESTION || t.kind == K_FN
