@@ -252,9 +252,16 @@ void __v_panic_capture (void) __attribute__ ((weak));
 void __v_panic_report (void) __attribute__ ((weak));
 
 
-/* Where the current panic() was called, for the report.  */
+/* Where the current panic() was called, for the report.  Like the str()
+   stack below, it is not thread local in the core, as freestanding
+   programs, such as kernels, may have no thread local storage.  */
+#ifdef LIBV_CORE
+static v_string panic_file, panic_fn;
+static v_int panic_line;
+#else
 static __thread v_string panic_file, panic_fn;
 static __thread v_int panic_line;
+#endif
 
 void
 __v_panic_print (v_string msg)
