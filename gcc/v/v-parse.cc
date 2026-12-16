@@ -862,6 +862,10 @@ Parser::parse_params (FnSig &sig, bool allow_unnamed)
 	      next ();
 	      it.p.is_variadic = true;
 	      it.p.type = parse_type ();
+	      /* C variadic `name ...voidptr`, as unnamed above.  */
+	      if (it.p.type && it.p.type->kind == TR_NAME
+		  && it.p.type->name == "voidptr" && it.p.type->mod.empty ())
+		sig.c_variadic = true;
 	    }
 	  else
 	    it.p.type = parse_type ();
