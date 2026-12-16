@@ -1175,6 +1175,19 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   for (auto *s : b->stmts)
     if (s->kind == S_DEFER)
       has_defer = true;
+  /* A block ending in an unsafe block has the value of that block, as
+     one ending in an unsafe expression does.  */
+  if (last->kind == S_BLOCK && last->is_unsafe && !has_defer)
+    {
+      for (size_t i = 0; i + 1 < n; i++)
+	lower_stmt (fc, b->stmts[i]);
+      fc.unsafe_depth++;
+      Value v = lower_block_value (fc, last->body, expected, true);
+      fc.unsafe_depth--;
+      if (push_scope)
+	fc.pop_scope ();
+      return v;
+    }
   if (last->kind != S_EXPR || has_defer)
     {
       lower_stmts (fc, b->stmts, 0);
