@@ -2609,9 +2609,23 @@ emit_module_init (Module *m)
 			      build_call_n (rt ("__v_mutex_new"), 0)));
 	      continue;
 	    }
-	  if (gd->value)
+	  VType *ugt = unalias (g->type);
+	  if (gd->value
+	      || (ugt && ugt->kind == TK_STRUCT && !ugt->is_c
+		  && ugt->st && !ugt->st->is_noinit))
 	    {
-	      Value v = lower_expr (fc, gd->value, g->type);
+	      /* Without an initializer, a struct starts out with the
+		 defaults of its fields, as T{} does.  */
+	      Value v;
+	      if (gd->value)
+		v = lower_expr (fc, gd->value, g->type);
+	      else
+		{
+		  Expr fake;
+		  fake.kind = E_STRUCT_INIT;
+		  fake.loc = gd->loc;
+		  v = lower_struct_init (fc, &fake, g->type);
+		}
 	      v = convert_to (fc, v, g->type, gd->loc);
 	      if (v.ok ())
 		{
