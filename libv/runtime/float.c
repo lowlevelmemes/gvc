@@ -29,6 +29,8 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
 #include "v.h"
 
+#ifndef LIBV_NO_FLOAT
+
 #define BN_WORDS 140
 
 typedef struct
@@ -1158,3 +1160,5 @@ __v_parse_f64 (const char *s, v_int len, bool *ok)
     }
   return neg ? -r : r;
 }
+
+#endif /* !LIBV_NO_FLOAT */

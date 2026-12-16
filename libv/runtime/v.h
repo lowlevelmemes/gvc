@@ -28,7 +28,12 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
    The core of the run time only uses freestanding headers.  Everything
    that needs an operating system goes through the glue functions
-   declared in v-glue.h.  */
+   declared in v-glue.h.
+
+   Defining LIBV_NO_FLOAT leaves out the parts of the run time that use
+   floating point, for programs that cannot, such as kernels compiled
+   without floating point registers; their V code is compiled with
+   -Dnofloat, which leaves out those of the V library.  */
 
 #ifndef LIBV_V_H
 #define LIBV_V_H

@@ -493,6 +493,8 @@ __v_upow (uint64_t base, uint64_t exp)
   return r;
 }
 
+#ifndef LIBV_NO_FLOAT
+
 /* pow without the C library: exact for integral exponents, otherwise
    exp(y * log(x)) computed with the series below.  */
 
@@ -595,6 +597,8 @@ __v_fpow (double base, double exp)
     return exp > 0 ? 0 : __builtin_inf ();
   return v_exp (exp * v_log (base));
 }
+
+#endif /* !LIBV_NO_FLOAT */
 
 /* Optional glue: without a time zone, local time is UTC.  */
 

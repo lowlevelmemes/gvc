@@ -426,6 +426,17 @@ program that makes system calls itself:
 gvc -ffreestanding -nostdlib -static prog.v glue.c -o prog
 @end smallexample
 
+A program that must not use floating point registers, such as a kernel
+compiled with @option{-mgeneral-regs-only}, or that needs code generation
+options of its own, such as a code model, builds the sources of
+@code{libvcore} itself with those options instead of linking it: the C
+run time, @file{core.c}, @file{string.c}, @file{array.c}, @file{map.c}
+and @file{sync.c}, defining @code{LIBV_CORE}, and the V library modules
+that it uses, with @option{-nostdinc} and @option{-I} naming the V
+library.  @option{-Dnofloat} leaves the floating point parts of the V
+library out, as the official V compiler's @option{-d nofloat} does, and
+defining @code{LIBV_NO_FLOAT} leaves out those of the C run time.
+
 Every V feature works in freestanding programs, given the glue it needs;
 panics stop the program after printing their message, unless the program
 is compiled with @option{-fexceptions} and linked with an unwinder (for

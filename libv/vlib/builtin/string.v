@@ -6,7 +6,6 @@ module builtin
 fn C.__v_string_from_bytes(p voidptr, n int) string
 fn C.__v_string_new_len(n int) string
 fn C.__v_string_hash(s string) u64
-fn C.__v_parse_f64(s &u8, len int, ok &bool) f64
 fn C.__v_string_cmp(a string, b string) i32
 fn C.__v_string_to_upper(s string) string
 fn C.__v_string_runes(s string) []rune
@@ -994,81 +993,87 @@ pub fn (s string) uint() uint {
 	return uint(parse_uint_lenient(s, string_int_base(s), int(sizeof(uint)) * 8))
 }
 
-// float_prefix_len is the length of the number at the start of S, as V's
-// strconv.atof64 reads it, or 0 if S does not start with one (a number
-// whose exponent has no digit is no number).
-fn float_prefix_len(s string) int {
-	if s.len == 0 {
-		return 0
-	}
-	mut i := 0
-	if s[0] == `-` || s[0] == `+` {
-		i++
-	}
-	mut has := false
-	for i < s.len && ((s[i] >= `0` && s[i] <= `9`) || s[i] == `_`) {
-		if s[i] != `_` {
-			has = true
+// The conversions to floating point numbers are left out with -Dnofloat,
+// for programs that do not use floating point, such as kernels.
+$if !nofloat ? {
+	fn C.__v_parse_f64(s &u8, len int, ok &bool) f64
+
+	// float_prefix_len is the length of the number at the start of S, as V's
+	// strconv.atof64 reads it, or 0 if S does not start with one (a number
+	// whose exponent has no digit is no number).
+	fn float_prefix_len(s string) int {
+		if s.len == 0 {
+			return 0
 		}
-		i++
-	}
-	if i < s.len && s[i] == `.` {
-		i++
+		mut i := 0
+		if s[0] == `-` || s[0] == `+` {
+			i++
+		}
+		mut has := false
 		for i < s.len && ((s[i] >= `0` && s[i] <= `9`) || s[i] == `_`) {
 			if s[i] != `_` {
 				has = true
 			}
 			i++
 		}
-	}
-	if !has {
-		return 0
-	}
-	if i < s.len && (s[i] == `e` || s[i] == `E`) {
-		i++
-		if i < s.len && (s[i] == `+` || s[i] == `-`) {
+		if i < s.len && s[i] == `.` {
 			i++
-		}
-		mut has_exp := false
-		for i < s.len && ((s[i] >= `0` && s[i] <= `9`) || s[i] == `_`) {
-			if s[i] != `_` {
-				has_exp = true
+			for i < s.len && ((s[i] >= `0` && s[i] <= `9`) || s[i] == `_`) {
+				if s[i] != `_` {
+					has = true
+				}
+				i++
 			}
-			i++
 		}
-		if !has_exp {
+		if !has {
 			return 0
 		}
+		if i < s.len && (s[i] == `e` || s[i] == `E`) {
+			i++
+			if i < s.len && (s[i] == `+` || s[i] == `-`) {
+				i++
+			}
+			mut has_exp := false
+			for i < s.len && ((s[i] >= `0` && s[i] <= `9`) || s[i] == `_`) {
+				if s[i] != `_` {
+					has_exp = true
+				}
+				i++
+			}
+			if !has_exp {
+				return 0
+			}
+		}
+		return i
 	}
-	return i
-}
 
-pub fn (s string) f64() f64 {
-	start := if s.len > 0 && (s[0] == `+` || s[0] == `-`) { 1 } else { 0 }
-	if start < s.len && (s[start] | 32 == `i` || s[start] | 32 == `n`) {
-		low := s.to_lower()
+	pub fn (s string) f64() f64 {
+		start := if s.len > 0 && (s[0] == `+` || s[0] == `-`) { 1 } else { 0 }
+		if start < s.len && (s[start] | 32 == `i` || s[start] | 32 == `n`) {
+			low := s.to_lower()
+			mut ok := false
+			if low == 'inf' || low == '+inf' || low == 'infinity' || low == '+infinity' {
+				return C.__v_parse_f64('inf'.str, 3, &ok)
+			}
+			if low == '-inf' || low == '-infinity' {
+				return -C.__v_parse_f64('inf'.str, 3, &ok)
+			}
+			if low == 'nan' {
+				return C.__v_parse_f64('nan'.str, 3, &ok)
+			}
+			return 0
+		}
+		n := float_prefix_len(s)
+		if n == 0 {
+			return 0
+		}
 		mut ok := false
-		if low == 'inf' || low == '+inf' || low == 'infinity' || low == '+infinity' {
-			return C.__v_parse_f64('inf'.str, 3, &ok)
-		}
-		if low == '-inf' || low == '-infinity' {
-			return -C.__v_parse_f64('inf'.str, 3, &ok)
-		}
-		if low == 'nan' {
-			return C.__v_parse_f64('nan'.str, 3, &ok)
-		}
-		return 0
+		return C.__v_parse_f64(s.str, n, &ok)
 	}
-	n := float_prefix_len(s)
-	if n == 0 {
-		return 0
-	}
-	mut ok := false
-	return C.__v_parse_f64(s.str, n, &ok)
-}
 
-pub fn (s string) f32() f32 {
-	return f32(s.f64())
+	pub fn (s string) f32() f32 {
+		return f32(s.f64())
+	}
 }
 
 pub fn (s string) bool() bool {
