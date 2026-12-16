@@ -3332,9 +3332,14 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    return error_value ();
 	  }
 	/* A mut parameter or receiver is the reference to the caller's
-	   value that it denotes, as with the official V compiler.  */
+	   value that it denotes, as with the official V compiler, which a
+	   `mut value T` of a generic T is also when T is a reference.  */
 	if (t->kind != TK_PTR && v.mut_ref && v.lvalue)
 	  return v;
+	if (v.mut_ref && v.lvalue && e->a->kind == E_IDENT)
+	  if (LocalVar *lv = fc.lookup_var (e->a->name))
+	    if (lv->is_generic_mut)
+	      return v;
 	if (t->kind != TK_PTR)
 	  {
 	    error_at (e->loc, "cannot dereference a value of type %qs",

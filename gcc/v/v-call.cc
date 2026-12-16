@@ -641,6 +641,23 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		  ok = false;
 		  continue;
 		}
+	      /* For a `mut value T` of a generic T, `mut &value` passes the
+		 reference to VALUE, as with the official V compiler.  */
+	      bool generic_param
+		= f->decl && i < f->decl->sig.params.size ()
+		  && f->decl->sig.params[i].type
+		  && f->decl->sig.params[i].type->kind == TR_NAME
+		  && f->decl->sig.params[i].type->mod.empty ()
+		  && std::find (f->decl->generic_params.begin (),
+				f->decl->generic_params.end (),
+				f->decl->sig.params[i].type->name)
+		     != f->decl->generic_params.end ();
+	      if (generic_param && unalias (pv.type)->kind == TK_PTR
+		  && unalias (unalias (pv.type)->elem) == unalias (pt))
+		{
+		  vec_safe_push (av, pv.t);
+		  continue;
+		}
 	      Value c = convert_to (fc, pv, pt, a->loc, "argument");
 	      if (!c.ok ())
 		{
@@ -1031,6 +1048,11 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      Expr *a = args[i];
 	      if (a->kind == E_SPREAD)
 		a = a->a;
+	      /* A `mut value T` of a generic T takes the value that a
+		 reference refers to, `mut &value` and `mut ref`, whose type
+		 T is, as with the official V compiler.  */
+	      bool mut_generic = i < f->param_mut.size () && f->param_mut[i]
+				 && ps[i]->kind == TK_GENERIC && a->is_mut;
 	      fc.push_stmts ();
 	      Value v;
 	      if (a->kind == E_FN_LIT || a->kind == E_LAMBDA)
@@ -1044,7 +1066,10 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  if (f->variadic && i + 1 == ps.size ()
 		      && args[i]->kind != E_SPREAD)
 		    pt = unalias (pt)->elem;
-		  unify (pt, v.type, inferred);
+		  VType *at = v.type;
+		  if (mut_generic && unalias (at)->kind == TK_PTR)
+		    at = unalias (at)->elem;
+		  unify (pt, at, inferred);
 		}
 	    }
 	  if (f->variadic && args.size () > ps.size ())

@@ -889,6 +889,11 @@ emit_fn_body (FnInfo *f)
 	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
 	  lv->is_ref = true;
 	  lv->is_mut_param = true;
+	  lv->is_generic_mut
+	    = pd.type && pd.type->kind == TR_NAME && pd.type->mod.empty ()
+	      && std::find (f->decl->generic_params.begin (),
+			    f->decl->generic_params.end (), pd.type->name)
+		 != f->decl->generic_params.end ();
 	}
       else if (is_heap_local (pd.name))
 	{

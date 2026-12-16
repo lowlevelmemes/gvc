@@ -59,6 +59,8 @@ struct LocalVar
   /* A mut parameter, receiver or loop variable, which refers to a value
      elsewhere.  */
   bool is_mut_param = false;
+  /* A `mut value T` parameter of a generic T.  */
+  bool is_generic_mut = false;
   bool used = false;
   location_t loc = UNKNOWN_LOCATION;
   /* The initializer of an immutable variable, for compile-time string
