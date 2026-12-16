@@ -1094,6 +1094,15 @@ Parser::parse_struct_body (StructDecl *sd)
 	  next ();
 	  f.is_mut = true;
 	}
+      /* volatile name type: accesses to the field, or through it when it
+	 is a pointer, are volatile.  */
+      if (at (K_VOLATILE) && (peek_kind () == T_NAME
+			      || tok_is_keyword (peek_kind ()))
+	  && !peek ().nl_before)
+	{
+	  next ();
+	  f.is_volatile = true;
+	}
       /* Embedded struct of another module: mod.Type alone on a line.  */
       if (at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
 	  && peek_kind (2) == T_NAME && is_upper_name (peek (2).val)
@@ -1463,8 +1472,12 @@ Parser::parse_global (Attrs attrs, std::vector<Decl *> &out)
     gd->attrs = attrs;
     gd->file = fu_;
     gd->is_pub = true;
+    if (accept (K_VOLATILE))
+      gd->is_volatile = true;
     if (accept (K_CONST))
       gd->is_const = true;
+    if (accept (K_VOLATILE))
+      gd->is_volatile = true;
     gd->loc = loc ();
     gd->name = take_name ();
     if (accept (T_ASSIGN))
@@ -2056,15 +2069,23 @@ Parser::parse_simple_stmt ()
   std::vector<Expr *> lhs;
   std::vector<bool> muts;
   bool is_static = false;
+  bool is_volatile = false;
   while (true)
     {
       bool m = false;
+      if (at (K_VOLATILE) && lhs.empty ())
+	{
+	  next ();
+	  is_volatile = true;
+	}
       if (at (K_MUT))
 	{
 	  next ();
 	  m = true;
 	  if (accept (K_STATIC))
 	    is_static = true;
+	  if (accept (K_VOLATILE))
+	    is_volatile = true;
 	}
       else if (at (K_SHARED))
 	{
@@ -2101,6 +2122,7 @@ Parser::parse_simple_stmt ()
 	s->lhs = lhs;
 	s->lhs_mut = muts;
 	s->is_static = is_static;
+	s->is_volatile = is_volatile;
 	while (true)
 	  {
 	    s->rhs.push_back (parse_expr ());

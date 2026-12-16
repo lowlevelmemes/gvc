@@ -385,10 +385,105 @@ mark_addr_taken (tree *tp, int *walk_subtrees, void *)
   return NULL_TREE;
 }
 
+/* Volatile declarations.  V's `volatile` qualifies the declared object,
+   as C's does: for a pointer, which is the common case of memory-mapped
+   registers, the object pointed to.  DECL_LANG_FLAG_0 marks variables
+   and fields whose pointer value points to volatile memory; other
+   volatile objects are TREE_THIS_VOLATILE.  */
+
+void
+mark_volatile_decl (tree decl, VType *t)
+{
+  VType *u = unalias (t);
+  if (u && (u->kind == TK_PTR || u->kind == TK_VOIDPTR))
+    DECL_LANG_FLAG_0 (decl) = 1;
+  else
+    {
+      TREE_THIS_VOLATILE (decl) = 1;
+      if (TREE_CODE (decl) != FIELD_DECL)
+	TREE_SIDE_EFFECTS (decl) = 1;
+    }
+}
+
+/* Whether the pointer P points to volatile memory.  */
+
+static bool
+volatile_pointer_p (tree p)
+{
+  while (true)
+    {
+      STRIP_NOPS (p);
+      if (TREE_CODE (p) == POINTER_PLUS_EXPR)
+	p = TREE_OPERAND (p, 0);
+      else if (TREE_CODE (p) == SAVE_EXPR)
+	p = TREE_OPERAND (p, 0);
+      else if (TREE_CODE (p) == COMPOUND_EXPR)
+	p = TREE_OPERAND (p, 1);
+      else
+	break;
+    }
+  if (POINTER_TYPE_P (TREE_TYPE (p))
+      && TYPE_VOLATILE (TREE_TYPE (TREE_TYPE (p))))
+    return true;
+  if ((VAR_P (p) || TREE_CODE (p) == PARM_DECL) && DECL_LANG_FLAG_0 (p))
+    return true;
+  if (TREE_CODE (p) == COMPONENT_REF
+      && DECL_LANG_FLAG_0 (TREE_OPERAND (p, 1)))
+    return true;
+  return false;
+}
+
+/* Whether the reference T accesses volatile memory, marking it and the
+   references it is made of as volatile accesses.  */
+
+static bool
+volatile_ref_p (tree t)
+{
+  bool vol = false;
+  switch (TREE_CODE (t))
+    {
+    case MEM_REF:
+    case INDIRECT_REF:
+      vol = volatile_pointer_p (TREE_OPERAND (t, 0));
+      break;
+    case COMPONENT_REF:
+      vol = TREE_THIS_VOLATILE (TREE_OPERAND (t, 1));
+      /* Fall through.  */
+    case ARRAY_REF:
+    case ARRAY_RANGE_REF:
+    case BIT_FIELD_REF:
+    case REALPART_EXPR:
+    case IMAGPART_EXPR:
+    case VIEW_CONVERT_EXPR:
+      vol |= volatile_ref_p (TREE_OPERAND (t, 0));
+      break;
+    default:
+      break;
+    }
+  if (vol)
+    {
+      TREE_THIS_VOLATILE (t) = 1;
+      TREE_SIDE_EFFECTS (t) = 1;
+    }
+  return vol || TREE_THIS_VOLATILE (t);
+}
+
+static tree
+mark_volatile_refs (tree *tp, int *walk_subtrees, void *)
+{
+  tree t = *tp;
+  if (TYPE_P (t))
+    *walk_subtrees = 0;
+  else if (REFERENCE_CLASS_P (t))
+    volatile_ref_p (t);
+  return NULL_TREE;
+}
+
 void
 finish_function (tree fndecl, tree body, std::vector<tree> &vars)
 {
   walk_tree_without_duplicates (&body, mark_addr_taken, NULL);
+  walk_tree_without_duplicates (&body, mark_volatile_refs, NULL);
   tree chain = NULL_TREE;
   for (auto it = vars.rbegin (); it != vars.rend (); ++it)
     {
@@ -1307,7 +1402,16 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  fc.declare (l->name, v.type, var, true, l->loc);
 	  continue;
 	}
-      declare_local (fc, l->name, v.type, v.t, s->lhs_mut[i], l->loc);
+      LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
+				    s->lhs_mut[i], l->loc);
+      if (s->is_volatile && dl)
+	{
+	  if (dl->is_ref)
+	    /* Heap storage: what the pointer to it points to.  */
+	    DECL_LANG_FLAG_0 (dl->decl) = 1;
+	  else
+	    mark_volatile_decl (dl->decl, v.type);
+	}
       if (!s->lhs_mut[i] && s->lhs.size () == 1)
 	if (LocalVar *lv = fc.lookup_var (l->name))
 	  lv->init_expr = s->rhs[i];
@@ -2336,6 +2440,8 @@ resolve_global (GlobalInfo *g)
   g->var = global_var_decl (sym, gcc_type (g->type), external);
   if (find_attr (gd->attrs, "weak"))
     DECL_WEAK (g->var) = 1;
+  if (gd->is_volatile)
+    mark_volatile_decl (g->var, g->type);
   if (gd->is_const)
     TREE_READONLY (g->var) = 1;
 }

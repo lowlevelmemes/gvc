@@ -235,6 +235,7 @@ struct Stmt
   std::vector<Expr *> rhs;
   std::vector<bool> lhs_mut;	/* For declarations.  */
   bool is_static = false;	/* mut static x := ...  */
+  bool is_volatile = false;	/* mut volatile x := ...  */
   Expr *expr = nullptr;		/* S_EXPR, conditions, assert, ...  */
   Expr *msg = nullptr;		/* Assert message.  */
   Stmt *init = nullptr;		/* C for.  */
@@ -315,6 +316,7 @@ struct FieldDecl
   bool is_mut = false;
   bool is_global = false;
   bool is_embed = false;
+  bool is_volatile = false;
   Attrs attrs;
   location_t loc = UNKNOWN_LOCATION;
 };
@@ -377,6 +379,7 @@ struct GlobalDecl : Decl
   TypeRef *type = nullptr;
   Expr *value = nullptr;
   bool is_const = false;
+  bool is_volatile = false;
 };
 
 struct ImportDecl

@@ -87,6 +87,7 @@ struct FieldInfo
   bool is_pub = false;
   bool is_mut = false;
   bool is_embed = false;
+  bool is_volatile = false;
   const Attrs *attrs = nullptr;
   tree field = NULL_TREE;
   location_t loc = UNKNOWN_LOCATION;
@@ -215,6 +216,8 @@ std::string type_name (VType *t);
 
 /* Build the GCC type for T.  */
 tree gcc_type (VType *t);
+/* Mark DECL, of type T, as declared volatile.  */
+void mark_volatile_decl (tree decl, VType *t);
 /* The layout of a struct type, completing it if needed.  */
 void complete_struct (VType *t);
 tree field_decl (VType *t, const std::string &name);

@@ -838,6 +838,8 @@ complete_struct (VType *t)
 	    cur = at + tree_to_uhwi (TYPE_SIZE_UNIT (ft));
 	  }
 	tree f = make_field (fi.name.c_str (), ft, rec);
+	if (fi.is_volatile)
+	  mark_volatile_decl (f, fi.type);
 	fi.field = f;
 	fields.push_back (f);
       }

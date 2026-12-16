@@ -1472,6 +1472,7 @@ resolve_struct (VType *t)
       fi.is_pub = fd.is_pub;
       fi.is_mut = fd.is_mut;
       fi.is_embed = fd.is_embed;
+      fi.is_volatile = fd.is_volatile;
       fi.attrs = &fd.attrs;
       fi.loc = fd.loc;
       if (fd.is_embed && fi.type && fi.type->decl)
