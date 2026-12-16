@@ -103,6 +103,19 @@ __v_string_cmp (v_string a, v_string b)
   return a.len < b.len ? -1 : 1;
 }
 
+/* string.free(): frees a string that is not a literal, and leaves it
+   empty.  */
+
+void
+__v_string_free (v_string *s)
+{
+  if (s->is_lit || !s->str)
+    return;
+  __v_free (s->str);
+  s->str = 0;
+  s->len = 0;
+}
+
 v_string
 __v_string_slice (v_string s, v_int lo, v_int hi)
 {

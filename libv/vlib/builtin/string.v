@@ -4,6 +4,7 @@
 module builtin
 
 fn C.__v_string_from_bytes(p voidptr, n int) string
+fn C.__v_string_free(s &string)
 fn C.__v_string_new_len(n int) string
 fn C.__v_string_hash(s string) u64
 fn C.__v_string_cmp(a string, b string) i32
@@ -17,6 +18,13 @@ fn C.__v_alloc_noscan(n int) voidptr
 fn C.__v_free(p voidptr)
 fn C.__v_memdup(p voidptr, n int) voidptr
 fn C.__v_realloc(p voidptr, old int, n int) voidptr
+
+// free frees the bytes of a string that is not a literal, and leaves it
+// empty, as the official builtin module's string.free does.
+@[unsafe]
+pub fn (s &string) free() {
+	C.__v_string_free(s)
+}
 
 // tos creates a V string from a pointer and a length, without copying.
 @[unsafe]

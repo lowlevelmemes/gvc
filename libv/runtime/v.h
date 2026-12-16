@@ -167,6 +167,7 @@ v_string __v_runes_to_string (v_array runes);
 v_string __v_bytes_to_string (v_array bytes);
 uint64_t __v_string_hash (v_string s);
 v_string __v_string_new_len (v_int len);
+void __v_string_free (v_string *s);
 uint64_t __v_hash_bytes (const void *p, size_t n);
 
 /* UTF-8.  */
@@ -221,6 +222,7 @@ void __v_array_insert_many (v_array *a, v_int idx, const void *src,
 			    v_int n, v_int esize);
 void __v_array_delete (v_array *a, v_int idx, v_int count, v_int esize);
 void __v_array_clear (v_array *a);
+void __v_array_free (v_array *a);
 void __v_array_trim (v_array *a, v_int len);
 void __v_array_pop (v_array *a, void *out, v_int esize);
 void __v_array_delete_last (v_array *a, v_int esize);

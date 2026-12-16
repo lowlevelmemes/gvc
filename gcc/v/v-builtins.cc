@@ -129,6 +129,7 @@ static const RtDecl rt_table[] = {
   { "__v_array_insert_many", "V:aIPII" },
   { "__v_array_delete", "V:aIII" },
   { "__v_array_clear", "V:a" },
+  { "__v_array_free", "V:a" },
   { "__v_array_trim", "V:aI" },
   { "__v_array_pop", "V:aPI" },
   { "__v_array_delete_last", "V:aI" },

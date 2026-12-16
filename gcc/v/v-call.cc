@@ -1640,6 +1640,16 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       /* Generic str() for any type.  */
       if (mname == "str" && e->args.empty ())
 	return to_string (fc, recv, loc);
+      /* free() of a struct without a free() method of its own does
+	 nothing, as with the official V compiler.  */
+      if (mname == "free" && e->args.empty ())
+	{
+	  VType *ft = unalias (recv.type);
+	  while (ft->kind == TK_PTR)
+	    ft = unalias (ft->elem);
+	  if (ft->kind == TK_STRUCT)
+	    return Value (build_empty_stmt (loc), bt.void_);
+	}
       error_at (loc, "type %qs has no method %qs", recv.type->name.c_str (),
 		mname.c_str ());
       return error_value ();
@@ -2648,6 +2658,12 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  Value d = as_dynamic ();
 	  return Value (build_call_n (rt ("__v_array_clone"), 2, d.t,
 				      elem_size_tree (et)), dyn);
+	}
+      if (name == "free" && args.empty () && !is_fixed)
+	{
+	  /* As the official builtin module's array.free.  */
+	  fc.add (build_call_n (rt ("__v_array_free"), 1, addr_of (fc, r)));
+	  return Value (build_empty_stmt (loc), bt.void_);
 	}
       if (name == "reverse" && args.empty ())
 	{

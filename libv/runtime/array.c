@@ -26,9 +26,12 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
 /* Element sizes are passed by the compiler with every call, so a zero
    initialized array header is a valid empty array.  flags bit 0 marks
-   arrays whose elements contain no pointers.  */
+   arrays whose elements contain no pointers, and bit 1 slices, whose
+   elements belong to the array that they were taken from until they
+   grow.  */
 
 #define F_NOSCAN 1
+#define F_SLICE 2
 
 static void *
 alloc_elems (v_int n, v_int esize, int noscan)
@@ -92,7 +95,23 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
     __builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
   a->data = nd;
   a->cap = ncap;
+  a->flags &= ~F_SLICE;
   a->element_size = esize;
+}
+
+/* array.free(): frees the elements of an array, unless they belong to
+   another one, as a slice's do, and leaves it empty.  */
+
+void
+__v_array_free (v_array *a)
+{
+  if (a->data && !(a->flags & F_SLICE))
+    __v_free (a->data);
+  a->data = 0;
+  a->offset = 0;
+  a->len = 0;
+  a->cap = 0;
+  a->flags &= ~F_SLICE;
 }
 
 void
@@ -207,7 +226,7 @@ __v_array_slice (v_array a, v_int lo, v_int hi, v_int esize)
   r.len = hi - lo;
   /* cap == len: growing the slice copies it.  */
   r.cap = hi - lo;
-  r.flags = a.flags;
+  r.flags = a.flags | F_SLICE;
   r.element_size = esize;
   return r;
 }
@@ -230,7 +249,7 @@ __v_array_slice_gated (v_array a, v_int lo, v_int hi, int has_lo,
     hi = a.len;
   if (lo >= hi)
     {
-      v_array r = { 0, 0, 0, 0, a.flags, esize };
+      v_array r = { 0, 0, 0, 0, a.flags & F_NOSCAN, esize };
       return r;
     }
   return __v_array_slice (a, lo, hi, esize);
