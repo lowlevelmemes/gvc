@@ -2310,6 +2310,18 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 	  return res (build2 (EQ_EXPR, boolean_type_node,
 			      component (o, "_object"), null_pointer_node));
 	}
+      /* A mut parameter or receiver compares as the reference to the
+	 caller's value that it is, as with the official V compiler.  */
+      if (x.mut_ref && x.lvalue)
+	return res (build2 (EQ_EXPR, boolean_type_node,
+			    fold_convert (ptr_type_node, addr_of (fc, x)),
+			    null_pointer_node));
+      if (x.t && AGGREGATE_TYPE_P (TREE_TYPE (x.t)))
+	{
+	  error_at (loc, "cannot compare %qs with %<nil%>",
+		    x.type->name.c_str ());
+	  return error_value ();
+	}
       return res (build2 (EQ_EXPR, boolean_type_node,
 			  fold_convert (ptr_type_node, a.t),
 			  fold_convert (ptr_type_node, b.t)));
