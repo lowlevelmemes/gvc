@@ -665,6 +665,54 @@ fn_types_compatible (VType *a, VType *b)
 	 || (is_pointer (a->ret) && is_pointer (b->ret));
 }
 
+/* Whether an argument of the integer type F passes as the integer type T
+   to a V function, as the official V compiler decides it.  Its isize and
+   usize are int and uint.  */
+
+static bool
+int_argument_promotes (VType *f, VType *t)
+{
+  enum { I8, I16, I32, INT, I64, U8, U16, U32, U64, UINT, RUNE, OTHER };
+  auto kind = [] (VType *x) {
+    if (x == bt.int_)
+      return INT;
+    if (x == bt.uint)
+      return UINT;
+    if (x->is_rune)
+      return RUNE;
+    switch (x->bits)
+      {
+      case 8: return x->is_signed ? I8 : U8;
+      case 16: return x->is_signed ? I16 : U16;
+      case 32: return x->is_signed ? I32 : U32;
+      case 64: return x->is_signed ? I64 : U64;
+      default: return OTHER;
+      }
+  };
+  static const unsigned promotes[] = {
+    /* I8 */ 1 << I16 | 1 << I32 | 1 << INT | 1 << I64 | 1 << RUNE,
+    /* I16 */ 1 << I32 | 1 << INT | 1 << I64 | 1 << RUNE,
+    /* I32 */ 1 << INT | 1 << I64 | 1 << RUNE,
+    /* INT */ 1 << I32 | 1 << I64 | 1 << RUNE,
+    /* I64 */ 0,
+    /* U8 */ 1 << I16 | 1 << I32 | 1 << INT | 1 << I64 | 1 << U16 | 1 << U32
+	     | 1 << U64 | 1 << UINT | 1 << RUNE,
+    /* U16 */ 1 << I32 | 1 << INT | 1 << I64 | 1 << U32 | 1 << U64
+	      | 1 << UINT | 1 << RUNE,
+    /* U32 */ 1 << I64 | 1 << U64 | 1 << UINT | 1 << RUNE,
+    /* U64 */ 1 << I64 | 1 << UINT | 1 << RUNE,
+    /* UINT */ 1 << RUNE,
+    /* RUNE */ 1 << I64 | 1 << U8,
+  };
+  int a = kind (f), b = kind (t);
+  if (a == b)
+    return true;
+  /* 128-bit integers: widening.  */
+  if (a == OTHER || b == OTHER)
+    return f->bits < t->bits && (t->is_signed || !f->is_signed);
+  return (promotes[a] >> b) & 1;
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -705,9 +753,19 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
   switch (t->kind)
     {
     case TK_INT:
-      if (f->kind == TK_INT_LIT || f->kind == TK_INT)
+      if (f->kind == TK_INT_LIT)
+	return Value (fold_convert (gt, v.t), to);
+      if (f->kind == TK_INT)
 	{
-	  if (f->kind == TK_INT && !v.lvalue && false)
+	  /* As with the official V compiler: integers convert to char, and
+	     char to other integer types, only explicitly, and V functions
+	     take integer arguments of other types only where those promote
+	     to the parameter's type; values otherwise convert to any
+	     integer type.  */
+	  if (f->is_char != t->is_char)
+	    break;
+	  if (ctx && strcmp (ctx, "argument") == 0
+	      && !int_argument_promotes (f, t))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}
@@ -732,8 +790,9 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return Value (fold_convert (gt, v.t), to);
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed).  */
-      if (ctx && strcmp (ctx, "argument") == 0 && f->kind == TK_STRUCT
-	  && unalias (t->elem) == f)
+      if (ctx && (strcmp (ctx, "argument") == 0
+		  || strcmp (ctx, "C argument") == 0)
+	  && f->kind == TK_STRUCT && unalias (t->elem) == f)
 	{
 	  tree p;
 	  if (v.lvalue)
@@ -851,8 +910,6 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     default:
       break;
     }
-  if (f->kind == TK_INT && t->kind == TK_INT)
-    return Value (fold_convert (gt, v.t), to);
   error_at (loc, "cannot use %qs as %qs%s%s", v.type->name.c_str (),
 	    to->name.c_str (), ctx ? " in " : "", ctx ? ctx : "");
   return error_value ();

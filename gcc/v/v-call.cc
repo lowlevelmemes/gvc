@@ -702,7 +702,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  ok = false;
 	  continue;
 	}
-      Value c = convert_to (fc, v, pt, a->loc, "argument");
+      Value c = convert_to (fc, v, pt, a->loc,
+			    f->is_c ? "C argument" : "argument");
       if (!c.ok ())
 	{
 	  ok = false;
