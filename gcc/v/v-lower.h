@@ -30,7 +30,8 @@ struct Value
   bool lvalue = false;		/* T designates addressable storage.  */
   bool is_mut = false;		/* ... which may be modified.  */
   bool noreturn = false;	/* Evaluation never completes.  */
-  /* A mut parameter or receiver, which refers to the caller's value.  */
+  /* A mut parameter, receiver or loop variable, or an interface smartcast
+     to its concrete type, which refers to a value elsewhere.  */
   bool mut_ref = false;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
@@ -50,7 +51,9 @@ struct LocalVar
   bool is_mut = false;
   bool is_ref = false;
   bool is_shared = false;	/* decl is a shared block pointer.  */
-  bool is_mut_param = false;	/* A mut parameter or receiver.  */
+  /* A mut parameter, receiver or loop variable, which refers to a value
+     elsewhere.  */
+  bool is_mut_param = false;
   bool used = false;
   location_t loc = UNKNOWN_LOCATION;
   /* The initializer of an immutable variable, for compile-time string

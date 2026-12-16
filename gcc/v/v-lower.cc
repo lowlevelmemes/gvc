@@ -2187,6 +2187,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		{
 		  LocalVar *lv = fc.declare (s->val_var, elem, p, true, s->loc);
 		  lv->is_ref = true;
+		  lv->is_mut_param = true;
 		}
 	    }
 	  else
@@ -2249,6 +2250,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		{
 		  LocalVar *lv = fc.declare (s->val_var, vt, p, true, s->loc);
 		  lv->is_ref = true;
+		  lv->is_mut_param = true;
 		}
 	    }
 	  else

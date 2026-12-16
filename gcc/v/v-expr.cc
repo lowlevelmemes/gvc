@@ -937,6 +937,8 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
 	       target);
       r.lvalue = true;
       r.is_mut = true;
+      /* The object that the interface refers to.  */
+      r.mut_ref = true;
       return r;
     }
   if (ut->kind == TK_OPTION)
