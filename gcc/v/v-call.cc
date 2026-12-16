@@ -679,14 +679,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    {
 	      if (unalias (pt)->kind == TK_IFACE)
 		{
+		  /* The interface value that refers to the argument lives on
+		     the heap, as with the official V compiler, as the function
+		     may keep the reference to it.  */
 		  Value c = convert_to (fc, v, pt, a->loc, "argument");
 		  if (!c.ok ())
 		    {
 		      ok = false;
 		      continue;
 		    }
-		  vec_safe_push (av, addr_of (fc, Value (save_to_tmp (fc, c.t),
-							 pt)));
+		  vec_safe_push (av, heap_box (fc, c).t);
 		  continue;
 		}
 	      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
