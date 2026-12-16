@@ -127,7 +127,9 @@ libvcore_la_LDFLAGS = -version-info `grep -v '^\#' $(srcdir)/libtool-version` \
 libv_la_LDFLAGS = -version-info `grep -v '^\#' $(srcdir)/libtool-version` \
 	$(lt_host_flags)
 
-## Install the V sources of the library modules.
+## Install the V sources of the library modules, and the C sources of
+## libvcore's run time, which freestanding programs that need code
+## generation options of their own build themselves.
 install-data-local:
 	@for d in builtin math strings strconv os time sync rand; do \
 	  if test -d $(srcdir)/vlib/$$d; then \
@@ -138,9 +140,13 @@ install-data-local:
 	    done; \
 	  fi; \
 	done
+	$(mkinstalldirs) $(DESTDIR)$(vlibdir)/vruntime
+	@for f in $(core_sources); do \
+	  $(INSTALL_DATA) $(srcdir)/$$f $(DESTDIR)$(vlibdir)/vruntime/; \
+	done
 
 uninstall-local:
-	rm -rf $(DESTDIR)$(vlibdir)/vlib
+	rm -rf $(DESTDIR)$(vlibdir)/vlib $(DESTDIR)$(vlibdir)/vruntime
 
 CLEANFILES = v-*.lo v-*.o
 

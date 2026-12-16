@@ -952,9 +952,13 @@ install-data-local:
 	    done; \
 	  fi; \
 	done
+	$(mkinstalldirs) $(DESTDIR)$(vlibdir)/vruntime
+	@for f in $(core_sources); do \
+	  $(INSTALL_DATA) $(srcdir)/$$f $(DESTDIR)$(vlibdir)/vruntime/; \
+	done
 
 uninstall-local:
-	rm -rf $(DESTDIR)$(vlibdir)/vlib
+	rm -rf $(DESTDIR)$(vlibdir)/vlib $(DESTDIR)$(vlibdir)/vruntime
 
 # GNU Make needs to see an explicit $(MAKE) variable in the command it
 # runs to enable its job server during parallel builds.  Hence the
