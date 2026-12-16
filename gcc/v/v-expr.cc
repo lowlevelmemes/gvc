@@ -3058,6 +3058,10 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 			      "a typed reference first");
 	    return error_value ();
 	  }
+	/* A mut parameter or receiver is the reference to the caller's
+	   value that it denotes, as with the official V compiler.  */
+	if (t->kind != TK_PTR && v.mut_ref && v.lvalue)
+	  return v;
 	if (t->kind != TK_PTR)
 	  {
 	    error_at (e->loc, "cannot dereference a value of type %qs",
