@@ -1474,16 +1474,15 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  /* C.fn(...)  */
 	  if (a->name == "C")
 	    {
-	      auto it = comp.c_fns.find (mname);
-	      if (it == comp.c_fns.end ())
+	      FnInfo *cf = find_c_fn (fc.mod, mname);
+	      if (!cf)
 		{
 		  error_at (loc, "C function %qs is not declared; add "
 				 "%<fn C.%s(...) type%>", mname.c_str (),
 			    mname.c_str ());
 		  return error_value ();
 		}
-	      return call_fn (fc, it->second, nullptr, e->args, loc, expected,
-			      e);
+	      return call_fn (fc, cf, nullptr, e->args, loc, expected, e);
 	    }
 	  /* mod.fn(...)  */
 	  if (fc.file)
@@ -2896,8 +2895,9 @@ lower_spawn (FnCtx &fc, Expr *e)
 	      if (ft != it->second->fns.end ())
 		f = ft->second;
 	    }
-	  if (a->name == "C" && comp.c_fns.count (callee->name))
-	    f = comp.c_fns[callee->name];
+	  if (a->name == "C")
+	    if (FnInfo *cf = find_c_fn (fc.mod, callee->name))
+	      f = cf;
 	}
       if (!f)
 	{

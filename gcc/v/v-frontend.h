@@ -311,6 +311,8 @@ struct Module
   std::map<std::string, FnInfo *> fns;
   std::map<std::string, ConstInfo *> consts;
   std::map<std::string, GlobalInfo *> globals;
+  /* The C functions that the module declares itself.  */
+  std::map<std::string, FnInfo *> c_fns;
   std::vector<FnInfo *> all_fns;	/* Including methods.  */
   std::vector<Module *> deps;
   bool is_current = false;
@@ -351,6 +353,7 @@ extern Compiler comp;
 
 /* v-module.cc */
 Module *load_module (const std::string &path, location_t loc);
+FnInfo *find_c_fn (Module *m, const std::string &name);
 Module *find_module_for_file (FileUnit *fu);
 void collect_module_decls (Module *m);
 FileScope &file_scope (FileUnit *fu);

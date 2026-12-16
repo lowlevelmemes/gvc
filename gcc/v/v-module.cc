@@ -843,6 +843,24 @@ collect_pass1 (Module *m)
       }
 }
 
+/* The declaration of the C function NAME that code of module M calls: its
+   own declaration, or else the builtin module's, or else the first one
+   that a module made.  */
+
+FnInfo *
+find_c_fn (Module *m, const std::string &name)
+{
+  for (Module *d : { m, comp.builtin })
+    if (d)
+      {
+	auto it = d->c_fns.find (name);
+	if (it != d->c_fns.end ())
+	  return it->second;
+      }
+  auto it = comp.c_fns.find (name);
+  return it == comp.c_fns.end () ? nullptr : it->second;
+}
+
 static std::string
 operator_symbol_name (const std::string &op)
 {
@@ -891,6 +909,8 @@ register_fn (Module *m, FnDecl *fd)
     {
       f->symbol = fd->name;
       f->emit_body = false;
+      if (!m->c_fns.count (fd->name))
+	m->c_fns[fd->name] = f;
       if (!comp.c_fns.count (fd->name))
 	comp.c_fns[fd->name] = f;
       m->all_fns.push_back (f);

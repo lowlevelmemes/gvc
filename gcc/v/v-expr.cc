@@ -1620,9 +1620,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       /* C.name  */
       if (a->name == "C")
 	{
-	  auto it = comp.c_fns.find (e->name);
-	  if (it != comp.c_fns.end ())
-	    return fn_value (fc, it->second, nullptr);
+	  if (FnInfo *cf = find_c_fn (fc.mod, e->name))
+	    return fn_value (fc, cf, nullptr);
 	  auto g = comp.c_globals.find (e->name);
 	  if (g != comp.c_globals.end ())
 	    {
