@@ -838,6 +838,10 @@ complete_struct (VType *t)
 	    cur = at + tree_to_uhwi (TYPE_SIZE_UNIT (ft));
 	  }
 	tree f = make_field (fi.name.c_str (), ft, rec);
+	/* As the C front end does: the layout of a packed struct goes by
+	   its fields.  */
+	if (packed && TYPE_ALIGN (ft) > BITS_PER_UNIT)
+	  DECL_PACKED (f) = 1;
 	if (fi.is_volatile)
 	  mark_volatile_decl (f, fi.type);
 	fi.field = f;
