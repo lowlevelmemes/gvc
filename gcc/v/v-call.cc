@@ -300,7 +300,14 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
     {
       if (m.param_mut[i])
 	{
-	  vec_safe_push (av, addr_of (fc, args[i]));
+	  /* A reference to a value of the parameter's type is passed as it
+	     is, as to other functions.  */
+	  VType *at = unalias (args[i].type);
+	  if (at->kind == TK_PTR
+	      && unalias (at->elem) == unalias (m.params[i]))
+	    vec_safe_push (av, args[i].t);
+	  else
+	    vec_safe_push (av, addr_of (fc, args[i]));
 	  continue;
 	}
       Value c = convert_to (fc, args[i], m.params[i], loc);
