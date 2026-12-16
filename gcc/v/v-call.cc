@@ -621,6 +621,29 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      ok = false;
 	      continue;
 	    }
+	  /* `mut &value` for a `mut p &T` parameter: the pointer is kept in
+	     temporary storage for the call, so changes through it reach
+	     VALUE, and rebinding it does not rebind the caller's value.  */
+	  if (a->kind == E_PREFIX && a->op == T_AMP
+	      && unalias (pt)->kind == TK_PTR)
+	    {
+	      Value pv = lower_expr (fc, a, pt);
+	      if (!pv.ok ())
+		{
+		  ok = false;
+		  continue;
+		}
+	      Value c = convert_to (fc, pv, pt, a->loc, "argument");
+	      if (!c.ok ())
+		{
+		  ok = false;
+		  continue;
+		}
+	      tree tmp = fc.tmp (TREE_TYPE (c.t));
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, c.t));
+	      vec_safe_push (av, addr_of (fc, Value (tmp, pt)));
+	      continue;
+	    }
 	  /* `mut a[1..]`: the slice refers to the elements of A.  */
 	  Value v = is_slice_expr (a) ? lower_slice_view (fc, a)
 				      : lower_lvalue (fc, a);
