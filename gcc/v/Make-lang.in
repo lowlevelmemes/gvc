@@ -1,0 +1,222 @@
+# Make-lang.in -- Top level -*- makefile -*- fragment for the V front end.
+# Copyright (C) 2026 Free Software Foundation, Inc.
+
+# This file is part of GCC.
+
+# GCC is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3, or (at your option)
+# any later version.
+
+# GCC is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+
+# You should have received a copy of the GNU General Public License
+# along with GCC; see the file COPYING3.  If not see
+# <http://www.gnu.org/licenses/>.
+
+# This file provides the language dependent support in the main Makefile.
+
+# Installation name of the driver.
+V_INSTALL_NAME = $(shell echo gvc|sed '$(program_transform_name)')
+V_TARGET_INSTALL_NAME = $(target_noncanonical)-$(shell echo gvc|sed '$(program_transform_name)')
+
+# The name for selecting V in LANGUAGES.
+v: v1$(exeext)
+v.serial = v1$(exeext)
+
+.PHONY: v
+
+v-warn = $(STRICT_WARN)
+
+# The driver.
+GVC_OBJS = \
+   $(GCC_OBJS) \
+   v/vspec.o \
+   $(END)
+
+gvc$(exeext): $(GVC_OBJS) $(EXTRA_GCC_OBJS) libcommon-target.a $(LIBDEPS)
+	+$(LINKER) $(ALL_LINKERFLAGS) $(LDFLAGS) -o $@ \
+	  $(GVC_OBJS) $(EXTRA_GCC_OBJS) libcommon-target.a \
+	  $(EXTRA_GCC_LIBS) $(LIBS)
+
+# Create a version of the driver which calls the cross-compiler.
+gvc-cross$(exeext): gvc$(exeext)
+	-rm -f gvc-cross$(exeext)
+	cp gvc$(exeext) gvc-cross$(exeext)
+
+# The compiler proper.
+V_OBJS = \
+   v/v-lang.o \
+   v/v-lex.o \
+   v/v-parse.o \
+   v/v-ast.o \
+   v/v-module.o \
+   v/v-types.o \
+   v/v-lower.o \
+   v/v-expr.o \
+   v/v-ctrl.o \
+   v/v-call.o \
+   v/v-builtins.o \
+   v/v-gen.o \
+   v/v-comptime.o \
+   v/v-ctfe.o \
+   v/v-asm.o \
+   $(END)
+
+V_ALL_OBJS = $(V_OBJS)
+
+v_OBJS = $(V_ALL_OBJS) v/vspec.o
+
+v1$(exeext): $(V_ALL_OBJS) attribs.o $(BACKEND) $(LIBDEPS) $(v.prev)
+	@$(call LINK_PROGRESS,$(INDEX.v),start)
+	+$(LLINKER) $(ALL_LINKERFLAGS) $(LDFLAGS) -o $@ \
+	      $(V_ALL_OBJS) attribs.o $(BACKEND) $(LIBS) $(BACKENDLIBS)
+	@$(call LINK_PROGRESS,$(INDEX.v),end)
+
+CFLAGS-v/vspec.o += $(DRIVER_DEFINES)
+CFLAGS-v/v-module.o += -DV_DEFAULT_VLIB_DIR=\"$(libsubdir)/vlib\" \
+  -DV_TARGET_MACHINE=\"$(target_noncanonical)\"
+
+# Documentation.
+
+V_TEXI_FILES = \
+	v/gvc.texi \
+	$(gcc_docdir)/include/fdl.texi \
+	$(gcc_docdir)/include/gpl_v3.texi \
+	$(gcc_docdir)/include/gcc-common.texi \
+	gcc-vers.texi
+
+doc/gvc.info: $(V_TEXI_FILES)
+	if test "x$(BUILD_INFO)" = xinfo; then \
+	  rm -f doc/gvc.info*; \
+	  $(MAKEINFO) $(MAKEINFOFLAGS) -I $(gcc_docdir) \
+		-I $(gcc_docdir)/include -o $@ $<; \
+	else true; fi
+
+doc/gvc.dvi: $(V_TEXI_FILES)
+	$(TEXI2DVI) -I $(abs_docdir)/include -o $@ $<
+
+doc/gvc.pdf: $(V_TEXI_FILES)
+	$(TEXI2PDF) -I $(abs_docdir)/include -o $@ $<
+
+$(build_htmldir)/gvc/index.html: $(V_TEXI_FILES)
+	$(mkinstalldirs) $(@D)
+	rm -f $(@D)/*
+	$(TEXI2HTML) -I $(gcc_docdir)/include -I $(srcdir)/v -o $(@D) $<
+
+.INTERMEDIATE: gvc.pod
+
+gvc.pod: v/gvc.texi
+	-$(TEXI2POD) -D gvc < $< > $@
+
+# Build hooks.
+
+v.srcextra:
+v.all.cross: gvc-cross$(exeext)
+v.start.encap: gvc$(exeext)
+v.rest.encap:
+v.info: doc/gvc.info
+v.dvi: doc/gvc.dvi
+v.pdf: doc/gvc.pdf
+v.html: $(build_htmldir)/gvc/index.html
+v.srcinfo: doc/gvc.info
+	-cp -p $^ $(srcdir)/doc
+v.man: doc/gvc.1
+v.srcman: doc/gvc.1
+	-cp -p $^ $(srcdir)/doc
+v.install-plugin:
+
+v.install-pdf: doc/gvc.pdf
+	@$(NORMAL_INSTALL)
+	test -z "$(pdfdir)" || $(mkinstalldirs) "$(DESTDIR)$(pdfdir)/gcc"
+	@for p in doc/gvc.pdf; do \
+	  if test -f "$$p"; then d=; else d="$(srcdir)/"; fi; \
+	  f=$(pdf__strip_dir) \
+	  echo " $(INSTALL_DATA) '$$d$$p' '$(DESTDIR)$(pdfdir)/gcc/$$f'"; \
+	  $(INSTALL_DATA) "$$d$$p" "$(DESTDIR)$(pdfdir)/gcc/$$f"; \
+	done
+
+v.install-html: $(build_htmldir)/gvc
+	@$(NORMAL_INSTALL)
+	test -z "$(htmldir)" || $(mkinstalldirs) "$(DESTDIR)$(htmldir)"
+	@for p in $(build_htmldir)/gvc; do \
+	  if test -f "$$p" || test -d "$$p"; then d=""; else d="$(srcdir)/"; fi; \
+	  f=$(html__strip_dir) \
+	  if test -d "$$d$$p"; then \
+	    echo " $(mkinstalldirs) '$(DESTDIR)$(htmldir)/$$f'"; \
+	    $(mkinstalldirs) "$(DESTDIR)$(htmldir)/$$f" || exit 1; \
+	    echo " $(INSTALL_DATA) '$$d$$p'/* '$(DESTDIR)$(htmldir)/$$f'"; \
+	    $(INSTALL_DATA) "$$d$$p"/* "$(DESTDIR)$(htmldir)/$$f"; \
+	  else \
+	    echo " $(INSTALL_DATA) '$$d$$p' '$(DESTDIR)$(htmldir)/$$f'"; \
+	    $(INSTALL_DATA) "$$d$$p" "$(DESTDIR)$(htmldir)/$$f"; \
+	  fi; \
+	done
+
+v.tags: force
+	cd $(srcdir)/v; etags -o TAGS.sub *.cc *.h; \
+	etags --include TAGS.sub --include ../TAGS.sub
+
+lang_checks += check-v
+lang_checks_parallelized += check-v
+check_v_parallelize = 10
+
+selftest-v:
+
+# Install hooks.
+
+v.install-common: installdirs
+	-rm -f $(DESTDIR)$(bindir)/$(V_INSTALL_NAME)$(exeext)
+	$(INSTALL_PROGRAM) gvc$(exeext) $(DESTDIR)$(bindir)/$(V_INSTALL_NAME)$(exeext)
+	-if test -f v1$(exeext); then \
+	  if test -f gvc-cross$(exeext); then \
+	    :; \
+	  else \
+	    rm -f $(DESTDIR)$(bindir)/$(V_TARGET_INSTALL_NAME)$(exeext); \
+	    ( cd $(DESTDIR)$(bindir) && \
+	      $(LN) $(V_INSTALL_NAME)$(exeext) $(V_TARGET_INSTALL_NAME)$(exeext) ); \
+	  fi; \
+	fi
+
+v.install-info: $(DESTDIR)$(infodir)/gvc.info
+
+v.install-man: $(DESTDIR)$(man1dir)/$(V_INSTALL_NAME)$(man1ext)
+
+$(DESTDIR)$(man1dir)/$(V_INSTALL_NAME)$(man1ext): doc/gvc.1 installdirs
+	-rm -f $@
+	-$(INSTALL_DATA) $< $@
+	-chmod a-x $@
+
+v.uninstall:
+	-rm -f $(DESTDIR)$(bindir)/$(V_INSTALL_NAME)$(exeext)
+	-rm -f $(DESTDIR)$(bindir)/$(V_TARGET_INSTALL_NAME)$(exeext)
+	-rm -f $(DESTDIR)$(man1dir)/$(V_INSTALL_NAME)$(man1ext)
+	-rm -f $(DESTDIR)$(infodir)/gvc.info*
+
+# Clean hooks.
+
+v.mostlyclean:
+	-rm -f v/*$(objext)
+	-rm -f v/*$(coverageexts)
+v.clean:
+v.distclean:
+	-rm -f v/config.status v/Makefile
+v.maintainer-clean:
+
+# Stage hooks.
+
+v.stage1: stage1-start
+	-mv v/*$(objext) stage1/v
+v.stage2: stage2-start
+	-mv v/*$(objext) stage2/v
+v.stage3: stage3-start
+	-mv v/*$(objext) stage3/v
+v.stage4: stage4-start
+	-mv v/*$(objext) stage4/v
+v.stageprofile: stageprofile-start
+	-mv v/*$(objext) stageprofile/v
+v.stagefeedback: stagefeedback-start
+	-mv v/*$(objext) stagefeedback/v

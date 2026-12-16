@@ -1,0 +1,897 @@
+/* v-types.cc -- V semantic types and their GCC representation.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "fold-const.h"
+#include "toplev.h"
+#include "v-frontend.h"
+
+namespace vfe {
+
+BuiltinTypes bt;
+
+static std::map<std::string, VType *> interned;
+
+static VType *
+mk (TypeKind k, const std::string &name, const std::string &cname)
+{
+  VType *t = new VType ();
+  t->kind = k;
+  t->name = name;
+  t->cname = cname;
+  return t;
+}
+
+static VType *
+mk_int (const char *name, int bits, bool is_signed)
+{
+  VType *t = mk (TK_INT, name, name);
+  t->bits = bits;
+  t->is_signed = is_signed;
+  return t;
+}
+
+void
+init_types ()
+{
+  bt.err = mk (TK_ERROR, "<error>", "error");
+  bt.void_ = mk (TK_VOID, "void", "void");
+  bt.bool_ = mk (TK_BOOL, "bool", "bool");
+  bt.i8 = mk_int ("i8", 8, true);
+  bt.i16 = mk_int ("i16", 16, true);
+  bt.i32 = mk_int ("i32", 32, true);
+  bt.i64 = mk_int ("i64", 64, true);
+  bt.i128 = mk_int ("i128", 128, true);
+  bt.u8 = mk_int ("u8", 8, false);
+  bt.u16 = mk_int ("u16", 16, false);
+  bt.u32 = mk_int ("u32", 32, false);
+  bt.u64 = mk_int ("u64", 64, false);
+  bt.u128 = mk_int ("u128", 128, false);
+  bt.int_ = mk_int ("int", POINTER_SIZE, true);
+  bt.uint = mk_int ("uint", POINTER_SIZE, false);
+  bt.rune = mk_int ("rune", 32, false);
+  bt.rune->is_rune = true;
+  bt.char_ = mk_int ("char", CHAR_TYPE_SIZE, !TYPE_UNSIGNED (char_type_node));
+  bt.char_->is_char = true;
+  bt.f32 = mk (TK_FLOAT, "f32", "f32");
+  bt.f32->bits = 32;
+  bt.f64 = mk (TK_FLOAT, "f64", "f64");
+  bt.f64->bits = 64;
+  bt.int_lit = mk (TK_INT_LIT, "int literal", "int_literal");
+  bt.float_lit = mk (TK_FLOAT_LIT, "float literal", "float_literal");
+  bt.string = mk (TK_STRING, "string", "string");
+  bt.voidptr = mk (TK_VOIDPTR, "voidptr", "voidptr");
+  bt.nil = mk (TK_NIL, "nil", "nil");
+  bt.none = mk (TK_NONE, "none", "none");
+  bt.byteptr = ptr_to (bt.u8);
+  bt.charptr = ptr_to (bt.char_);
+}
+
+bool
+is_error (VType *t)
+{
+  return t == nullptr || t->kind == TK_ERROR;
+}
+
+static VType *
+intern (const std::string &key, VType *proto)
+{
+  auto it = interned.find (key);
+  if (it != interned.end ())
+    {
+      delete proto;
+      return it->second;
+    }
+  interned[key] = proto;
+  return proto;
+}
+
+static std::string
+key_of (VType *t)
+{
+  char buf[32];
+  snprintf (buf, sizeof buf, "%p", (void *) t);
+  return buf;
+}
+
+VType *
+ptr_to (VType *t)
+{
+  VType *p = mk (TK_PTR, "&" + t->name, t->cname + "_ptr");
+  p->elem = t;
+  return intern ("P" + key_of (t), p);
+}
+
+VType *
+array_of (VType *t)
+{
+  VType *p = mk (TK_ARRAY, "[]" + t->name, "Array_" + t->cname);
+  p->elem = t;
+  return intern ("A" + key_of (t), p);
+}
+
+VType *
+fixed_of (VType *t, long long len)
+{
+  std::string ls = std::to_string (len);
+  VType *p = mk (TK_FIXED, "[" + ls + "]" + t->name,
+		 "Array_fixed_" + t->cname + "_" + ls);
+  p->elem = t;
+  p->len = len;
+  return intern ("F" + ls + key_of (t), p);
+}
+
+VType *
+map_of (VType *k, VType *v)
+{
+  VType *p = mk (TK_MAP, "map[" + k->name + "]" + v->name,
+		 "Map_" + k->cname + "_" + v->cname);
+  p->elem = k;
+  p->elem2 = v;
+  return intern ("M" + key_of (k) + key_of (v), p);
+}
+
+VType *
+option_of (VType *t)
+{
+  VType *p = mk (TK_OPTION, "?" + (t->kind == TK_VOID ? "" : t->name),
+		 "_option_" + t->cname);
+  p->elem = t;
+  return intern ("O" + key_of (t), p);
+}
+
+VType *
+result_of (VType *t)
+{
+  VType *p = mk (TK_RESULT, "!" + (t->kind == TK_VOID ? "" : t->name),
+		 "_result_" + t->cname);
+  p->elem = t;
+  return intern ("R" + key_of (t), p);
+}
+
+VType *
+chan_of (VType *t)
+{
+  VType *p = mk (TK_CHAN, "chan " + t->name, "chan_" + t->cname);
+  p->elem = t;
+  return intern ("C" + key_of (t), p);
+}
+
+VType *
+thread_of (VType *t)
+{
+  VType *p = mk (TK_THREAD,
+		 t->kind == TK_VOID ? std::string ("thread")
+				    : "thread " + t->name,
+		 "thread_" + t->cname);
+  p->elem = t;
+  return intern ("T" + key_of (t), p);
+}
+
+VType *
+shared_of (VType *t)
+{
+  VType *p = mk (TK_SHARED, "shared " + t->name, "shared_" + t->cname);
+  p->elem = t;
+  return intern ("S" + key_of (t), p);
+}
+
+VType *
+tuple_of (const std::vector<VType *> &elems)
+{
+  std::string name = "(";
+  std::string cname = "multi_return";
+  std::string key = "U";
+  for (size_t i = 0; i < elems.size (); i++)
+    {
+      if (i)
+	name += ", ";
+      name += elems[i]->name;
+      cname += "_" + elems[i]->cname;
+      key += key_of (elems[i]) + ",";
+    }
+  name += ")";
+  VType *p = mk (TK_TUPLE, name, cname);
+  p->elems = elems;
+  return intern (key, p);
+}
+
+VType *
+fn_type (const std::vector<VType *> &params, const std::vector<bool> &muts,
+	 VType *ret, bool variadic, bool c_variadic)
+{
+  std::string name = "fn (";
+  std::string cname = "fn";
+  std::string key = "N";
+  for (size_t i = 0; i < params.size (); i++)
+    {
+      bool m = i < muts.size () && muts[i];
+      if (i)
+	name += ", ";
+      if (m)
+	name += "mut ";
+      if (variadic && i + 1 == params.size ())
+	name += "..." + (params[i]->elem ? params[i]->elem->name
+			 : params[i]->name);
+      else
+	name += params[i]->name;
+      cname += "_" + params[i]->cname + (m ? "_mut" : "");
+      key += key_of (params[i]) + (m ? "m," : ",");
+    }
+  name += ")";
+  if (ret && ret->kind != TK_VOID)
+    {
+      name += " " + ret->name;
+      cname += "_ret_" + ret->cname;
+    }
+  key += "->" + key_of (ret ? ret : bt.void_);
+  key += variadic ? "v" : "";
+  key += c_variadic ? "c" : "";
+  VType *p = mk (TK_FN, name, cname);
+  p->params = params;
+  p->param_mut = muts;
+  p->param_mut.resize (params.size (), false);
+  p->ret = ret ? ret : bt.void_;
+  p->variadic = variadic;
+  p->c_variadic = c_variadic;
+  return intern (key, p);
+}
+
+VType *
+generic_param_type (const std::string &name)
+{
+  VType *p = mk (TK_GENERIC, name, name);
+  return intern ("G" + name, p);
+}
+
+VType *
+unalias (VType *t)
+{
+  while (t && t->kind == TK_ALIAS)
+    {
+      if (!t->elem)
+	resolve_alias (t);
+      if (!t->elem)
+	break;
+      t = t->elem;
+    }
+  return t;
+}
+
+bool
+is_integer (VType *t)
+{
+  t = unalias (t);
+  return t && (t->kind == TK_INT || t->kind == TK_INT_LIT);
+}
+
+bool
+is_float (VType *t)
+{
+  t = unalias (t);
+  return t && (t->kind == TK_FLOAT || t->kind == TK_FLOAT_LIT);
+}
+
+bool
+is_numeric (VType *t)
+{
+  return is_integer (t) || is_float (t);
+}
+
+bool
+is_pointer (VType *t)
+{
+  t = unalias (t);
+  return t && (t->kind == TK_PTR || t->kind == TK_VOIDPTR
+	       || t->kind == TK_NIL);
+}
+
+bool
+is_ptr_like (VType *t)
+{
+  t = unalias (t);
+  return t && (t->kind == TK_PTR || t->kind == TK_VOIDPTR
+	       || t->kind == TK_NIL || t->kind == TK_FN
+	       || t->kind == TK_CHAN || t->kind == TK_MAP
+	       || t->kind == TK_THREAD);
+}
+
+bool
+type_has_generic (VType *t)
+{
+  if (!t)
+    return false;
+  switch (t->kind)
+    {
+    case TK_GENERIC:
+      return true;
+    case TK_PTR: case TK_ARRAY: case TK_FIXED: case TK_OPTION:
+    case TK_RESULT: case TK_CHAN: case TK_THREAD: case TK_SHARED:
+      return type_has_generic (t->elem);
+    case TK_MAP:
+      return type_has_generic (t->elem) || type_has_generic (t->elem2);
+    case TK_FN:
+      for (auto *p : t->params)
+	if (type_has_generic (p))
+	  return true;
+      return type_has_generic (t->ret);
+    case TK_TUPLE:
+      for (auto *p : t->elems)
+	if (type_has_generic (p))
+	  return true;
+      return false;
+    case TK_STRUCT: case TK_SUM: case TK_IFACE: case TK_ALIAS:
+      if (t->is_generic_template)
+	return true;
+      if (t->generic_of)
+	for (auto *p : t->elems)
+	  if (type_has_generic (p))
+	    return true;
+      return false;
+    default:
+      return false;
+    }
+}
+
+std::string
+type_name (VType *t)
+{
+  return t ? t->name : std::string ("void");
+}
+
+/* Substitute generic parameters in T.  */
+
+VType *
+substitute (VType *t, const std::map<std::string, VType *> &subst)
+{
+  if (!t || subst.empty ())
+    return t;
+  switch (t->kind)
+    {
+    case TK_GENERIC:
+      {
+	auto it = subst.find (t->name);
+	return it != subst.end () ? it->second : t;
+      }
+    case TK_PTR:
+      return ptr_to (substitute (t->elem, subst));
+    case TK_ARRAY:
+      return array_of (substitute (t->elem, subst));
+    case TK_FIXED:
+      return fixed_of (substitute (t->elem, subst), t->len);
+    case TK_MAP:
+      return map_of (substitute (t->elem, subst),
+		     substitute (t->elem2, subst));
+    case TK_OPTION:
+      return option_of (substitute (t->elem, subst));
+    case TK_RESULT:
+      return result_of (substitute (t->elem, subst));
+    case TK_CHAN:
+      return chan_of (substitute (t->elem, subst));
+    case TK_THREAD:
+      return thread_of (substitute (t->elem, subst));
+    case TK_SHARED:
+      return shared_of (substitute (t->elem, subst));
+    case TK_TUPLE:
+      {
+	std::vector<VType *> e;
+	for (auto *x : t->elems)
+	  e.push_back (substitute (x, subst));
+	return tuple_of (e);
+      }
+    case TK_FN:
+      {
+	std::vector<VType *> p;
+	for (auto *x : t->params)
+	  p.push_back (substitute (x, subst));
+	return fn_type (p, t->param_mut, substitute (t->ret, subst),
+			t->variadic, t->c_variadic);
+      }
+    case TK_STRUCT: case TK_SUM: case TK_IFACE: case TK_ALIAS:
+      if (t->is_generic_template)
+	{
+	  std::vector<VType *> args;
+	  for (auto &gp : t->generic_params)
+	    {
+	      auto it = subst.find (gp);
+	      args.push_back (it != subst.end () ? it->second
+			      : generic_param_type (gp));
+	    }
+	  return instantiate_struct (t, args, UNKNOWN_LOCATION);
+	}
+      if (t->generic_of)
+	{
+	  std::vector<VType *> args;
+	  bool changed = false;
+	  for (auto *x : t->elems)
+	    {
+	      VType *y = substitute (x, subst);
+	      changed |= y != x;
+	      args.push_back (y);
+	    }
+	  if (changed)
+	    return instantiate_struct (t->generic_of, args, UNKNOWN_LOCATION);
+	}
+      return t;
+    default:
+      return t;
+    }
+}
+
+/* ---------------------------------------------------------------------
+   GCC types.  */
+
+static tree string_type_node_v;
+static tree array_type_node_v;
+static tree iface_type_node_v;
+
+static tree
+make_field (const char *name, tree type, tree context)
+{
+  tree f = build_decl (BUILTINS_LOCATION, FIELD_DECL,
+		       name ? get_identifier (name) : NULL_TREE, type);
+  DECL_CONTEXT (f) = context;
+  return f;
+}
+
+static void
+finish_record (tree rec, std::vector<tree> &fields, const std::string &name)
+{
+  tree chain = NULL_TREE;
+  for (auto it = fields.rbegin (); it != fields.rend (); ++it)
+    {
+      DECL_CHAIN (*it) = chain;
+      chain = *it;
+    }
+  TYPE_FIELDS (rec) = chain;
+  if (!name.empty () && TYPE_NAME (rec) == NULL_TREE)
+    {
+      tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
+			    get_identifier (name.c_str ()), rec);
+      TYPE_NAME (rec) = td;
+      TYPE_STUB_DECL (rec) = td;
+      DECL_ARTIFICIAL (td) = 1;
+      DECL_CONTEXT (td) = translation_unit_decl ();
+    }
+  layout_type (rec);
+}
+
+static tree
+v_int_gtype ()
+{
+  return gcc_type (bt.int_);
+}
+
+tree
+gcc_string_type ()
+{
+  if (!string_type_node_v)
+    {
+      tree rec = make_node (RECORD_TYPE);
+      std::vector<tree> f;
+      f.push_back (make_field ("str",
+			       build_pointer_type (unsigned_char_type_node),
+			       rec));
+      f.push_back (make_field ("len", v_int_gtype (), rec));
+      f.push_back (make_field ("is_lit", v_int_gtype (), rec));
+      finish_record (rec, f, "string");
+      string_type_node_v = rec;
+    }
+  return string_type_node_v;
+}
+
+tree
+gcc_array_type ()
+{
+  if (!array_type_node_v)
+    {
+      tree rec = make_node (RECORD_TYPE);
+      std::vector<tree> f;
+      f.push_back (make_field ("data", ptr_type_node, rec));
+      f.push_back (make_field ("offset", v_int_gtype (), rec));
+      f.push_back (make_field ("len", v_int_gtype (), rec));
+      f.push_back (make_field ("cap", v_int_gtype (), rec));
+      f.push_back (make_field ("flags", v_int_gtype (), rec));
+      f.push_back (make_field ("element_size", v_int_gtype (), rec));
+      finish_record (rec, f, "array");
+      array_type_node_v = rec;
+    }
+  return array_type_node_v;
+}
+
+tree
+gcc_iface_type ()
+{
+  if (!iface_type_node_v)
+    {
+      tree rec = make_node (RECORD_TYPE);
+      std::vector<tree> f;
+      f.push_back (make_field ("_object", ptr_type_node, rec));
+      f.push_back (make_field ("_itab", ptr_type_node, rec));
+      finish_record (rec, f, "__v_iface");
+      iface_type_node_v = rec;
+    }
+  return iface_type_node_v;
+}
+
+static tree
+gcc_int_type (VType *t)
+{
+  if (t->is_char)
+    return char_type_node;
+  bool u = !t->is_signed;
+  switch (t->bits)
+    {
+    case 8:
+      return u ? unsigned_char_type_node : signed_char_type_node;
+    case 16:
+      return u ? short_unsigned_type_node : short_integer_type_node;
+    case 32:
+      return u ? unsigned_type_node : integer_type_node;
+    case 64:
+      if (LONG_TYPE_SIZE == 64)
+	return u ? long_unsigned_type_node : long_integer_type_node;
+      return u ? long_long_unsigned_type_node : long_long_integer_type_node;
+    case 128:
+      for (int i = 0; i < NUM_INT_N_ENTS; i++)
+	if (int_n_enabled_p[i] && int_n_data[i].bitsize == 128)
+	  return u ? int_n_trees[i].unsigned_type : int_n_trees[i].signed_type;
+      return build_nonstandard_integer_type (128, u);
+    default:
+      return build_nonstandard_integer_type (t->bits, u);
+    }
+}
+
+static tree
+build_fn_gtype (VType *t)
+{
+  tree args = NULL_TREE;
+  for (size_t i = t->params.size (); i-- > 0;)
+    {
+      tree pt = gcc_type (t->params[i]);
+      if (t->param_mut[i])
+	pt = build_pointer_type (pt);
+      args = tree_cons (NULL_TREE, pt, args);
+    }
+  tree ret = gcc_type (t->ret);
+  if (t->c_variadic)
+    return build_function_type (ret, args);
+  return build_function_type (ret, chainon (args, void_list_node));
+}
+
+tree
+gcc_fn_type (VType *t)
+{
+  return build_fn_gtype (t);
+}
+
+tree
+option_state_field (tree opt_type)
+{
+  return TYPE_FIELDS (opt_type);
+}
+
+tree
+option_value_field (tree opt_type)
+{
+  for (tree f = TYPE_FIELDS (opt_type); f; f = DECL_CHAIN (f))
+    if (DECL_NAME (f) && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)),
+				 "data") == 0)
+      return f;
+  return NULL_TREE;
+}
+
+tree
+result_err_field (tree res_type)
+{
+  for (tree f = TYPE_FIELDS (res_type); f; f = DECL_CHAIN (f))
+    if (DECL_NAME (f) && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)),
+				 "err") == 0)
+      return f;
+  return NULL_TREE;
+}
+
+static bool
+is_void (VType *t)
+{
+  return !t || t->kind == TK_VOID;
+}
+
+tree
+gcc_type (VType *t)
+{
+  if (!t)
+    return void_type_node;
+  if (t->gtype)
+    return t->gtype;
+  tree r = NULL_TREE;
+  switch (t->kind)
+    {
+    case TK_ERROR:
+      return error_mark_node;
+    case TK_VOID:
+      r = void_type_node;
+      break;
+    case TK_BOOL:
+      r = boolean_type_node;
+      break;
+    case TK_INT:
+      r = gcc_int_type (t);
+      break;
+    case TK_INT_LIT:
+      r = gcc_type (bt.int_);
+      break;
+    case TK_FLOAT:
+      r = t->bits == 32 ? float_type_node : double_type_node;
+      break;
+    case TK_FLOAT_LIT:
+      r = double_type_node;
+      break;
+    case TK_STRING:
+      r = gcc_string_type ();
+      break;
+    case TK_VOIDPTR:
+    case TK_NIL:
+    case TK_MAP:
+    case TK_CHAN:
+    case TK_THREAD:
+      r = ptr_type_node;
+      break;
+    case TK_NONE:
+      r = ptr_type_node;
+      break;
+    case TK_PTR:
+      {
+	VType *e = t->elem;
+	if (e->kind == TK_VOID)
+	  r = ptr_type_node;
+	else
+	  r = build_pointer_type (gcc_type (e));
+	break;
+      }
+    case TK_ARRAY:
+      r = gcc_array_type ();
+      break;
+    case TK_FIXED:
+      {
+	tree et = gcc_type (t->elem);
+	if (t->len > 0)
+	  r = build_array_type_nelts (et, t->len);
+	else
+	  r = build_array_type (et, build_index_type (size_int (0)));
+	if (t->len == 0)
+	  {
+	    /* Zero-length arrays.  */
+	    r = build_array_type (et, build_range_type (sizetype,
+							size_zero_node,
+							size_int (-1)));
+	  }
+	break;
+      }
+    case TK_ALIAS:
+      resolve_alias (t);
+      r = t->elem ? gcc_type (t->elem) : error_mark_node;
+      break;
+    case TK_ENUM:
+      resolve_enum (t);
+      r = gcc_type (t->en->base ? t->en->base : bt.int_);
+      break;
+    case TK_STRUCT:
+      complete_struct (t);
+      return t->gtype;
+    case TK_SUM:
+      {
+	tree rec = make_node (RECORD_TYPE);
+	t->gtype = rec;
+	tree u = make_node (UNION_TYPE);
+	std::vector<tree> uf;
+	const std::vector<VType *> &vs = sum_variants (t);
+	for (size_t i = 0; i < vs.size (); i++)
+	  {
+	    if (!vs[i] || is_void (vs[i]))
+	      continue;
+	    char nm[32];
+	    snprintf (nm, sizeof nm, "_v%u", (unsigned) i);
+	    uf.push_back (make_field (nm, gcc_type (vs[i]), u));
+	  }
+	if (uf.empty ())
+	  uf.push_back (make_field ("_dummy", unsigned_char_type_node, u));
+	finish_record (u, uf, t->cname + "_payload");
+	std::vector<tree> f;
+	f.push_back (make_field ("_typ", unsigned_type_node, rec));
+	f.push_back (make_field ("_u", u, rec));
+	finish_record (rec, f, t->cname);
+	return rec;
+      }
+    case TK_IFACE:
+      r = gcc_iface_type ();
+      break;
+    case TK_OPTION:
+    case TK_RESULT:
+      {
+	tree rec = make_node (RECORD_TYPE);
+	t->gtype = rec;
+	std::vector<tree> f;
+	f.push_back (make_field ("state", unsigned_char_type_node, rec));
+	if (t->kind == TK_RESULT)
+	  f.push_back (make_field ("err", gcc_iface_type (), rec));
+	if (!is_void (t->elem))
+	  f.push_back (make_field ("data", gcc_type (t->elem), rec));
+	finish_record (rec, f, t->cname);
+	return rec;
+      }
+    case TK_FN:
+      r = build_pointer_type (build_fn_gtype (t));
+      break;
+    case TK_TUPLE:
+      {
+	tree rec = make_node (RECORD_TYPE);
+	t->gtype = rec;
+	std::vector<tree> f;
+	for (size_t i = 0; i < t->elems.size (); i++)
+	  {
+	    char nm[32];
+	    snprintf (nm, sizeof nm, "arg%u", (unsigned) i);
+	    f.push_back (make_field (nm, gcc_type (t->elems[i]), rec));
+	  }
+	finish_record (rec, f, t->cname);
+	return rec;
+      }
+    case TK_SHARED:
+      {
+	tree rec = make_node (RECORD_TYPE);
+	std::vector<tree> f;
+	f.push_back (make_field ("mtx", ptr_type_node, rec));
+	f.push_back (make_field ("val", gcc_type (t->elem), rec));
+	finish_record (rec, f, t->cname);
+	r = build_pointer_type (rec);
+	break;
+      }
+    case TK_GENERIC:
+      error ("internal V compiler error: unsubstituted generic type %qs",
+	     t->name.c_str ());
+      return error_mark_node;
+    }
+  t->gtype = r;
+  return r;
+}
+
+/* Lay out the fields of struct T.  */
+
+void
+complete_struct (VType *t)
+{
+  if (t->gtype && !t->laying_out)
+    return;
+  if (t->laying_out)
+    return;
+  resolve_struct (t);
+  t->laying_out = true;
+  bool is_union = t->st && t->st->is_union;
+  tree rec = make_node (is_union ? UNION_TYPE : RECORD_TYPE);
+  t->gtype = rec;
+  /* Give it a name early so that self references print nicely.  */
+  tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
+			get_identifier (t->cname.c_str ()), rec);
+  TYPE_NAME (rec) = td;
+  TYPE_STUB_DECL (rec) = td;
+  DECL_ARTIFICIAL (td) = 1;
+  DECL_CONTEXT (td) = translation_unit_decl ();
+  std::vector<tree> fields;
+  /* Explicit layouts: @[offset: N] on fields and @[size: N] on the
+     struct, realized with padding fields; @[aligned] / @[aligned: N].  */
+  const Attrs *sattrs = t->decl ? &t->decl->attrs : nullptr;
+  bool packed = t->st && t->st->is_packed;
+  unsigned HOST_WIDE_INT cur = 0, max_align = 1;
+  int npad = 0;
+  auto add_padding = [&] (unsigned HOST_WIDE_INT n) {
+    char nm[32];
+    snprintf (nm, sizeof nm, "__pad%d", npad++);
+    tree pt = build_array_type_nelts (unsigned_char_type_node, n);
+    tree pf = make_field (nm, pt, rec);
+    DECL_ARTIFICIAL (pf) = 1;
+    fields.push_back (pf);
+    cur += n;
+  };
+  if (t->st)
+    for (auto &fi : t->st->fields)
+      {
+	tree ft = gcc_type (fi.type);
+	if (ft == error_mark_node)
+	  ft = integer_type_node;
+	if (!is_union && COMPLETE_TYPE_P (ft)
+	    && tree_fits_uhwi_p (TYPE_SIZE_UNIT (ft)))
+	  {
+	    unsigned HOST_WIDE_INT al = packed ? 1 : TYPE_ALIGN_UNIT (ft);
+	    if (al > max_align)
+	      max_align = al;
+	    unsigned HOST_WIDE_INT at = (cur + al - 1) / al * al;
+	    const Attr *oa = fi.attrs ? find_attr (*fi.attrs, "offset")
+				      : nullptr;
+	    if (oa && oa->has_arg)
+	      {
+		unsigned HOST_WIDE_INT want = strtoull (oa->arg.c_str (),
+							 nullptr, 10);
+		if (want < at || want % al != 0)
+		  error_at (fi.loc, "field %qs cannot be at offset %wu",
+			    fi.name.c_str (), want);
+		else if (want > cur)
+		  add_padding (want - cur);
+		at = want;
+	      }
+	    cur = at + tree_to_uhwi (TYPE_SIZE_UNIT (ft));
+	  }
+	tree f = make_field (fi.name.c_str (), ft, rec);
+	fi.field = f;
+	fields.push_back (f);
+      }
+  if (sattrs && !is_union)
+    if (const Attr *sa = find_attr (*sattrs, "size"))
+      if (sa->has_arg)
+	{
+	  unsigned HOST_WIDE_INT want = strtoull (sa->arg.c_str (), nullptr,
+						  10);
+	  if (want < cur)
+	    error_at (sa->loc, "struct %qs needs %wu bytes, more than its "
+		      "@[size: %wu]", t->name.c_str (), cur, want);
+	  else if (want > cur)
+	    add_padding (want - cur);
+	}
+  if (packed)
+    TYPE_PACKED (rec) = 1;
+  if (sattrs)
+    if (const Attr *aa = find_attr (*sattrs, "aligned"))
+      {
+	unsigned HOST_WIDE_INT al = aa->has_arg
+	  ? strtoull (aa->arg.c_str (), nullptr, 10)
+	  : BIGGEST_ALIGNMENT / BITS_PER_UNIT;
+	if (al == 0 || (al & (al - 1)) != 0)
+	  error_at (aa->loc, "alignment must be a power of 2");
+	else
+	  {
+	    SET_TYPE_ALIGN (rec, al * BITS_PER_UNIT);
+	    TYPE_USER_ALIGN (rec) = 1;
+	  }
+      }
+  (void) max_align;
+  finish_record (rec, fields, t->cname);
+  t->laying_out = false;
+  rest_of_type_compilation (rec, 1);
+}
+
+tree
+field_decl (VType *t, const std::string &name)
+{
+  t = unalias (t);
+  if (t->kind != TK_STRUCT)
+    return NULL_TREE;
+  complete_struct (t);
+  for (auto &fi : t->st->fields)
+    if (fi.name == name)
+      return fi.field;
+  return NULL_TREE;
+}
+
+std::string
+mangle_type (VType *t)
+{
+  return t ? t->cname : std::string ("void");
+}
+
+} // namespace vfe

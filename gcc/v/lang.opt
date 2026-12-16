@@ -1,0 +1,125 @@
+; Options for the V front end.
+; Copyright (C) 2026 Free Software Foundation, Inc.
+;
+; GCC is free software; you can redistribute it and/or modify it under
+; the terms of the GNU General Public License as published by the Free
+; Software Foundation; either version 3, or (at your option) any later
+; version.
+;
+; GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+; WARRANTY; without even the implied warranty of MERCHANTABILITY or
+; FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+; for more details.
+;
+; You should have received a copy of the GNU General Public License
+; along with GCC; see the file COPYING3.  If not see
+; <http://www.gnu.org/licenses/>.
+
+; See the GCC internals manual for a description of this file's format.
+
+; Please try to keep this file in ASCII collating order.
+
+Language
+V
+
+D
+V Joined Separate MissingArgError(macro name missing after %qs)
+; Documented in c-family/c.opt.  For V, defines a compile-time flag like -d
+; of the official V compiler.
+
+I
+V Joined Separate
+; Documented in c-family/c.opt
+
+Wall
+V
+; Documented in common.opt
+
+Wextra
+V
+; Documented in common.opt
+
+Wunused-variable
+V
+; Documented in common.opt
+
+ffreestanding
+V
+; Documented in c-family/c.opt
+
+fhosted
+V
+; Documented in c-family/c.opt
+
+fassert
+V
+; Documented in D
+
+fbounds-check
+V
+; Documented in common.opt
+
+fdump-v-ast
+V Var(flag_v_dump_ast) Init(0)
+Dump the parsed V syntax tree to stderr.
+
+fv-gc=
+V Joined RejectNegative Enum(v_gc_mode) Var(flag_v_gc_mode) Init(0)
+-fv-gc=[boehm|none]	Select how a V program manages heap memory; only matters when compiling the module that contains main().
+
+Enum
+Name(v_gc_mode) Type(int) UnknownError(unknown V garbage collector mode %qs)
+
+EnumValue
+Enum(v_gc_mode) String(boehm) Value(0)
+
+EnumValue
+Enum(v_gc_mode) String(none) Value(1)
+
+fv-main
+V Var(flag_v_main) Init(1)
+Emit a C main() entry point when the main module defines fn main() (default).
+
+; -fv-ctfe=<file>: compile a helper program that evaluates the compile-time
+; requests listed in <file>.  Used by v1 itself.
+fv-ctfe=
+V Joined RejectNegative Undocumented Var(v_ctfe_file)
+
+fv-ctfe-time-limit=
+V Joined RejectNegative UInteger Var(flag_v_ctfe_time_limit) Init(60)
+-fv-ctfe-time-limit=<seconds>	Stop a compile-time evaluation ($comptime) that runs longer than <seconds> of CPU time (default 60).
+
+; Compile an imported module for a compile-time evaluation helper program,
+; without running its init().  Used by v1 itself.
+fv-ctfe-dep
+V Undocumented Var(flag_v_ctfe_dep) Init(0)
+
+fv-test
+V Var(flag_v_test) Init(0)
+Compile a V test file: $if test is true, and a main() that runs every test_ function is generated.
+
+imultilib
+V Joined Separate
+; Documented in c-family/c.opt
+
+iprefix
+V Joined Separate
+; Documented in c-family/c.opt
+
+nolibv
+Driver
+Do not link the V runtime library.
+
+nostdinc
+V
+; Documented in c-family/c.opt
+
+shared-libv
+Driver
+Link the V runtime library dynamically.
+
+static-libv
+Driver
+Link the V runtime library statically (default).
+
+; This comment is to ensure we retain the blank line above.

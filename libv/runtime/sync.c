@@ -1,0 +1,779 @@
+/* sync.c -- Interface casts, threads, locks and channels of the V run
+   time.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+This file is part of the GNU V run-time library (libv).
+
+Libv is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+Libv is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+Under Section 7 of GPL version 3, you are granted additional
+permissions described in the GCC Runtime Library Exception, version
+3.1, as published by the Free Software Foundation.
+
+You should have received a copy of the GNU General Public License and
+a copy of the GCC Runtime Library Exception along with this program;
+see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v.h"
+
+/* The thread glue, which a freestanding program may leave out (see
+   v-glue.h).  */
+#ifdef LIBV_CORE
+static void *
+g_mutex_new (void)
+{
+  return __v_glue_mutex_new ? __v_glue_mutex_new () : (void *) 1;
+}
+
+static void
+g_mutex_lock (void *m)
+{
+  if (__v_glue_mutex_lock)
+    __v_glue_mutex_lock (m);
+}
+
+static void
+g_mutex_unlock (void *m)
+{
+  if (__v_glue_mutex_unlock)
+    __v_glue_mutex_unlock (m);
+}
+
+static void *
+g_cond_new (void)
+{
+  return __v_glue_cond_new ? __v_glue_cond_new () : (void *) 1;
+}
+
+static void
+g_cond_wait (void *c, void *m)
+{
+  if (!__v_glue_cond_wait)
+    __v_panic_cstr ("deadlock: blocking without the thread glue");
+  __v_glue_cond_wait (c, m);
+}
+
+static int
+g_cond_timedwait (void *c, void *m, int64_t ns)
+{
+  if (__v_glue_cond_timedwait)
+    return __v_glue_cond_timedwait (c, m, ns);
+  if (__v_glue_sleep_ns)
+    __v_glue_sleep_ns (ns);
+  return 1;
+}
+
+static void
+g_cond_broadcast (void *c)
+{
+  if (__v_glue_cond_broadcast)
+    __v_glue_cond_broadcast (c);
+}
+
+static void *
+g_thread_create (void (*fn) (void *), void *arg)
+{
+  if (!__v_glue_thread_create)
+    __v_panic_cstr ("spawn needs the __v_glue_thread_create glue function");
+  return __v_glue_thread_create (fn, arg);
+}
+
+static void
+g_thread_join (void *t)
+{
+  if (__v_glue_thread_join)
+    __v_glue_thread_join (t);
+}
+
+static int64_t
+g_time_ns (void)
+{
+  return __v_glue_time_ns ? __v_glue_time_ns () : 0;
+}
+#else
+# define g_mutex_new __v_glue_mutex_new
+# define g_mutex_lock __v_glue_mutex_lock
+# define g_mutex_unlock __v_glue_mutex_unlock
+# define g_cond_new __v_glue_cond_new
+# define g_cond_wait __v_glue_cond_wait
+# define g_cond_timedwait __v_glue_cond_timedwait
+# define g_cond_broadcast __v_glue_cond_broadcast
+# define g_thread_create __v_glue_thread_create
+# define g_thread_join __v_glue_thread_join
+# define g_time_ns __v_glue_time_ns
+#endif
+
+/* ------------------------------------------------------------------
+   Spin locks for short critical sections (no glue needed).  */
+
+static void
+spin_lock (volatile int *l)
+{
+  while (__atomic_exchange_n (l, 1, __ATOMIC_ACQUIRE))
+    while (__atomic_load_n (l, __ATOMIC_RELAXED))
+      ;
+}
+
+static void
+spin_unlock (volatile int *l)
+{
+  __atomic_store_n (l, 0, __ATOMIC_RELEASE);
+}
+
+/* ------------------------------------------------------------------
+   Interface casts: build a method table for a dynamic type and a target
+   interface by name.  */
+
+typedef struct itab_cache
+{
+  const v_typeinfo *type;
+  const v_typeinfo *iface;
+  void *itab;
+  struct itab_cache *next;
+} itab_cache;
+
+static itab_cache *itabs;
+static volatile int itabs_lock;
+
+static const v_method_entry *
+find_method (const v_typeinfo *t, v_string name)
+{
+  for (v_int i = 0; i < t->nmethods; i++)
+    if (__v_string_eq (t->methods[i].name, name))
+      return &t->methods[i];
+  return 0;
+}
+
+static const v_field_entry *
+find_field (const v_typeinfo *t, v_string name)
+{
+  for (v_int i = 0; i < t->nfields; i++)
+    if (__v_string_eq (t->fields[i].name, name))
+      return &t->fields[i];
+  return 0;
+}
+
+static bool
+implements (const v_typeinfo *t, const v_typeinfo *iface)
+{
+  for (v_int i = 0; i < iface->nmethods; i++)
+    if (!find_method (t, iface->methods[i].name))
+      return false;
+  for (v_int i = 0; i < iface->nfields; i++)
+    if (!find_field (t, iface->fields[i].name))
+      return false;
+  return true;
+}
+
+const void *
+__v_iface_cast (const v_iface *src, const v_typeinfo *target)
+{
+  if (!src->itab)
+    return 0;
+  const v_typeinfo *t = *(const v_typeinfo *const *) src->itab;
+  spin_lock (&itabs_lock);
+  for (itab_cache *c = itabs; c; c = c->next)
+    if (c->type == t && c->iface == target)
+      {
+	spin_unlock (&itabs_lock);
+	return c->itab;
+      }
+  spin_unlock (&itabs_lock);
+  if (!implements (t, target))
+    {
+      v_string parts[5] = { V_LIT ("cannot cast `"), t->name,
+			    V_LIT ("` to interface `"), target->name,
+			    V_LIT ("`") };
+      __v_panic (__v_string_concat_n (5, parts));
+    }
+  v_int nm = target->nmethods ? target->nmethods : 1;
+  v_int nf = target->nfields ? target->nfields : 1;
+  void **tab = (void **) __v_alloc ((1 + nm + nf) * (v_int) sizeof (void *));
+  tab[0] = (void *) t;
+  for (v_int i = 0; i < target->nmethods; i++)
+    tab[1 + i] = find_method (t, target->methods[i].name)->fn;
+  v_int *offs = (v_int *) (tab + 1 + nm);
+  for (v_int i = 0; i < target->nfields; i++)
+    offs[i] = find_field (t, target->fields[i].name)->offset;
+  itab_cache *c = (itab_cache *) __v_alloc (sizeof (itab_cache));
+  c->type = t;
+  c->iface = target;
+  c->itab = tab;
+  spin_lock (&itabs_lock);
+  c->next = itabs;
+  itabs = c;
+  spin_unlock (&itabs_lock);
+  return tab;
+}
+
+bool
+__v_iface_is (const v_iface *src, const v_typeinfo *target)
+{
+  if (!src->itab)
+    return false;
+  const v_typeinfo *t = *(const v_typeinfo *const *) src->itab;
+  return implements (t, target);
+}
+
+/* ------------------------------------------------------------------
+   Threads.  */
+
+typedef struct v_thread
+{
+  void *handle;
+  bool joined;
+} v_thread;
+
+void *
+__v_thread_spawn (void (*fn) (void *), void *ctx)
+{
+  v_thread *t = (v_thread *) __v_alloc (sizeof (v_thread));
+  t->handle = g_thread_create (fn, ctx);
+  if (!t->handle)
+    __v_panic_cstr ("failed to create a thread");
+  return t;
+}
+
+void
+__v_thread_join (void *th)
+{
+  v_thread *t = (v_thread *) th;
+  if (!t || t->joined)
+    return;
+  g_thread_join (t->handle);
+  t->joined = true;
+}
+
+/* ------------------------------------------------------------------
+   Read/write mutexes for shared variables.  */
+
+typedef struct v_rwmutex
+{
+  void *mtx;
+  void *cond;
+  int readers;
+  int writer;
+} v_rwmutex;
+
+void *
+__v_mutex_new (void)
+{
+  v_rwmutex *m = (v_rwmutex *) __v_alloc (sizeof (v_rwmutex));
+  m->mtx = g_mutex_new ();
+  m->cond = g_cond_new ();
+  return m;
+}
+
+void
+__v_mutex_lock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  g_mutex_lock (m->mtx);
+  while (m->writer || m->readers)
+    g_cond_wait (m->cond, m->mtx);
+  m->writer = 1;
+  g_mutex_unlock (m->mtx);
+}
+
+void
+__v_mutex_unlock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  g_mutex_lock (m->mtx);
+  m->writer = 0;
+  g_cond_broadcast (m->cond);
+  g_mutex_unlock (m->mtx);
+}
+
+void
+__v_mutex_rlock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  g_mutex_lock (m->mtx);
+  while (m->writer)
+    g_cond_wait (m->cond, m->mtx);
+  m->readers++;
+  g_mutex_unlock (m->mtx);
+}
+
+void
+__v_mutex_runlock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  g_mutex_lock (m->mtx);
+  m->readers--;
+  if (m->readers == 0)
+    g_cond_broadcast (m->cond);
+  g_mutex_unlock (m->mtx);
+}
+
+/* ------------------------------------------------------------------
+   Channels.  All channels share one lock and one condition variable:
+   simple, and enough for select over any set of channels.  */
+
+typedef struct v_chan
+{
+  v_int esize;
+  v_int cap;		/* 0 for unbuffered channels.  */
+  v_int head;
+  v_int count;
+  uint8_t *buf;		/* max (cap, 1) elements.  */
+  bool closed;
+  /* Unbuffered hand-over state.  */
+  v_int taken;		/* Number of values taken by receivers.  */
+  v_int pushed;		/* Number of values pushed.  */
+} v_chan;
+
+enum
+{
+  CHAN_SUCCESS = 0,
+  CHAN_NOT_READY = 1,
+  CHAN_CLOSED = 2
+};
+
+static void *chan_mtx;
+static void *chan_cond;
+static volatile int chan_init_lock;
+
+static void
+chan_global_init (void)
+{
+  if (__atomic_load_n (&chan_mtx, __ATOMIC_ACQUIRE))
+    return;
+  spin_lock (&chan_init_lock);
+  if (!chan_mtx)
+    {
+      chan_cond = g_cond_new ();
+      __atomic_store_n (&chan_mtx, g_mutex_new (), __ATOMIC_RELEASE);
+    }
+  spin_unlock (&chan_init_lock);
+}
+
+void *
+__v_chan_new (v_int esize, v_int cap)
+{
+  chan_global_init ();
+  v_chan *c = (v_chan *) __v_alloc (sizeof (v_chan));
+  c->esize = esize;
+  c->cap = cap < 0 ? 0 : cap;
+  c->buf = (uint8_t *) __v_alloc ((c->cap ? c->cap : 1) * (esize ? esize
+							  : 1));
+  return c;
+}
+
+static v_int
+slots (const v_chan *c)
+{
+  return c->cap ? c->cap : 1;
+}
+
+/* With the global lock held.  */
+
+static bool
+can_push (const v_chan *c)
+{
+  return c->count < slots (c);
+}
+
+static void
+do_push (v_chan *c, const void *elem)
+{
+  v_int pos = (c->head + c->count) % slots (c);
+  if (c->esize)
+    __builtin_memcpy (c->buf + pos * c->esize, elem, (size_t) c->esize);
+  c->count++;
+  c->pushed++;
+}
+
+static void
+do_pop (v_chan *c, void *out)
+{
+  if (c->esize)
+    __builtin_memcpy (out, c->buf + c->head * c->esize, (size_t) c->esize);
+  c->head = (c->head + 1) % slots (c);
+  c->count--;
+  c->taken++;
+}
+
+int
+__v_chan_push (void *p, const void *elem)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  while (!c->closed && !can_push (c))
+    g_cond_wait (chan_cond, chan_mtx);
+  if (c->closed)
+    {
+      g_mutex_unlock (chan_mtx);
+      return CHAN_CLOSED;
+    }
+  do_push (c, elem);
+  v_int my = c->pushed;
+  g_cond_broadcast (chan_cond);
+  if (c->cap == 0)
+    {
+      /* Unbuffered: wait until a receiver took the value.  */
+      while (c->taken < my && !c->closed)
+	g_cond_wait (chan_cond, chan_mtx);
+    }
+  g_mutex_unlock (chan_mtx);
+  return CHAN_SUCCESS;
+}
+
+int
+__v_chan_pop (void *p, void *out)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  while (c->count == 0 && !c->closed)
+    g_cond_wait (chan_cond, chan_mtx);
+  if (c->count == 0)
+    {
+      g_mutex_unlock (chan_mtx);
+      return CHAN_CLOSED;
+    }
+  do_pop (c, out);
+  g_cond_broadcast (chan_cond);
+  g_mutex_unlock (chan_mtx);
+  return CHAN_SUCCESS;
+}
+
+int
+__v_chan_try_push (void *p, const void *elem)
+{
+  v_chan *c = (v_chan *) p;
+  int r;
+  g_mutex_lock (chan_mtx);
+  if (c->closed)
+    r = CHAN_CLOSED;
+  else if (c->cap == 0 || !can_push (c))
+    r = CHAN_NOT_READY;
+  else
+    {
+      do_push (c, elem);
+      g_cond_broadcast (chan_cond);
+      r = CHAN_SUCCESS;
+    }
+  g_mutex_unlock (chan_mtx);
+  return r;
+}
+
+int
+__v_chan_try_pop (void *p, void *out)
+{
+  v_chan *c = (v_chan *) p;
+  int r;
+  g_mutex_lock (chan_mtx);
+  if (c->count > 0)
+    {
+      do_pop (c, out);
+      g_cond_broadcast (chan_cond);
+      r = CHAN_SUCCESS;
+    }
+  else
+    r = c->closed ? CHAN_CLOSED : CHAN_NOT_READY;
+  g_mutex_unlock (chan_mtx);
+  return r;
+}
+
+void
+__v_chan_close (void *p)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  c->closed = true;
+  g_cond_broadcast (chan_cond);
+  g_mutex_unlock (chan_mtx);
+}
+
+v_int
+__v_chan_len (void *p)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  v_int n = c->cap ? c->count : 0;
+  g_mutex_unlock (chan_mtx);
+  return n;
+}
+
+v_int
+__v_chan_cap (void *p)
+{
+  return ((v_chan *) p)->cap;
+}
+
+bool
+__v_chan_closed (void *p)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  bool r = c->closed;
+  g_mutex_unlock (chan_mtx);
+  return r;
+}
+
+/* Returns the index of the operation done, -1 on timeout (or when
+   nothing is ready and TIMEOUT_NS is 0), -2 when all channels are
+   closed.  */
+
+v_int
+__v_chan_select (v_int n, void **chans, int *is_push, void **ptrs,
+		 int64_t timeout_ns)
+{
+  chan_global_init ();
+  int64_t deadline = timeout_ns > 0 ? g_time_ns () + timeout_ns : 0;
+  g_mutex_lock (chan_mtx);
+  for (;;)
+    {
+      bool all_closed = n > 0;
+      for (v_int i = 0; i < n; i++)
+	{
+	  v_chan *c = (v_chan *) chans[i];
+	  if (is_push[i])
+	    {
+	      if (!c->closed)
+		{
+		  all_closed = false;
+		  if (can_push (c))
+		    {
+		      do_push (c, ptrs[i]);
+		      g_cond_broadcast (chan_cond);
+		      g_mutex_unlock (chan_mtx);
+		      return i;
+		    }
+		}
+	    }
+	  else
+	    {
+	      if (c->count > 0)
+		{
+		  do_pop (c, ptrs[i]);
+		  g_cond_broadcast (chan_cond);
+		  g_mutex_unlock (chan_mtx);
+		  return i;
+		}
+	      if (!c->closed)
+		all_closed = false;
+	    }
+	}
+      if (all_closed)
+	{
+	  g_mutex_unlock (chan_mtx);
+	  return timeout_ns == 0 ? -1 : -2;
+	}
+      if (timeout_ns == 0)
+	{
+	  g_mutex_unlock (chan_mtx);
+	  return -1;
+	}
+      if (timeout_ns > 0)
+	{
+	  int64_t now = g_time_ns ();
+	  if (now >= deadline
+	      || g_cond_timedwait (chan_cond, chan_mtx, deadline - now))
+	    {
+	      /* Check once more after the timeout.  */
+	      if (g_time_ns () >= deadline)
+		{
+		  bool ready = false;
+		  for (v_int i = 0; i < n; i++)
+		    {
+		      v_chan *c = (v_chan *) chans[i];
+		      if ((is_push[i] && !c->closed && can_push (c))
+			  || (!is_push[i] && c->count > 0))
+			ready = true;
+		    }
+		  if (!ready)
+		    {
+		      g_mutex_unlock (chan_mtx);
+		      return -1;
+		    }
+		}
+	    }
+	}
+      else
+	g_cond_wait (chan_cond, chan_mtx);
+    }
+}
+
+/* ------------------------------------------------------------------
+   The sync module.  Its objects are created on first use, in a pointer
+   slot of the V struct, so that zero initialized V structs work.  */
+
+static void *
+lazy_object (void **slot, void *(*make) (void))
+{
+  void *p = __atomic_load_n (slot, __ATOMIC_ACQUIRE);
+  if (p)
+    return p;
+  void *n = make ();
+  void *expected = NULL;
+  if (__atomic_compare_exchange_n (slot, &expected, n, false,
+				   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    return n;
+  /* Another thread was first.  The glue cannot destroy N: leak it.  */
+  return expected;
+}
+
+void *
+__v_sync_rwmutex (void **slot)
+{
+  return lazy_object (slot, __v_mutex_new);
+}
+
+bool
+__v_mutex_trylock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  bool ok = false;
+  g_mutex_lock (m->mtx);
+  if (!m->writer && !m->readers)
+    {
+      m->writer = 1;
+      ok = true;
+    }
+  g_mutex_unlock (m->mtx);
+  return ok;
+}
+
+bool
+__v_mutex_tryrlock (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  bool ok = false;
+  g_mutex_lock (m->mtx);
+  if (!m->writer)
+    {
+      m->readers++;
+      ok = true;
+    }
+  g_mutex_unlock (m->mtx);
+  return ok;
+}
+
+/* A counter with a lock and a condition variable, for semaphores and wait
+   groups.  */
+
+typedef struct v_counter
+{
+  void *mtx;
+  void *cond;
+  int64_t count;
+} v_counter;
+
+static void *
+counter_new (void)
+{
+  v_counter *c = (v_counter *) __v_alloc (sizeof (v_counter));
+  c->mtx = g_mutex_new ();
+  c->cond = g_cond_new ();
+  return c;
+}
+
+void *
+__v_sync_counter (void **slot)
+{
+  return lazy_object (slot, counter_new);
+}
+
+void
+__v_sem_init (void *p, int64_t n)
+{
+  v_counter *c = (v_counter *) p;
+  g_mutex_lock (c->mtx);
+  c->count = n;
+  g_cond_broadcast (c->cond);
+  g_mutex_unlock (c->mtx);
+}
+
+void
+__v_sem_post (void *p)
+{
+  v_counter *c = (v_counter *) p;
+  g_mutex_lock (c->mtx);
+  c->count++;
+  g_cond_broadcast (c->cond);
+  g_mutex_unlock (c->mtx);
+}
+
+void
+__v_sem_wait (void *p)
+{
+  v_counter *c = (v_counter *) p;
+  g_mutex_lock (c->mtx);
+  while (c->count <= 0)
+    g_cond_wait (c->cond, c->mtx);
+  c->count--;
+  g_mutex_unlock (c->mtx);
+}
+
+bool
+__v_sem_try_wait (void *p)
+{
+  v_counter *c = (v_counter *) p;
+  bool ok = false;
+  g_mutex_lock (c->mtx);
+  if (c->count > 0)
+    {
+      c->count--;
+      ok = true;
+    }
+  g_mutex_unlock (c->mtx);
+  return ok;
+}
+
+bool
+__v_sem_timed_wait (void *p, int64_t timeout_ns)
+{
+  v_counter *c = (v_counter *) p;
+  int64_t deadline = g_time_ns () + timeout_ns;
+  bool ok = true;
+  g_mutex_lock (c->mtx);
+  while (c->count <= 0)
+    {
+      int64_t left = deadline - g_time_ns ();
+      if (left <= 0)
+	{
+	  ok = false;
+	  break;
+	}
+      g_cond_timedwait (c->cond, c->mtx, left);
+    }
+  if (ok)
+    c->count--;
+  g_mutex_unlock (c->mtx);
+  return ok;
+}
+
+void
+__v_wg_add (void *p, int64_t delta)
+{
+  v_counter *c = (v_counter *) p;
+  g_mutex_lock (c->mtx);
+  c->count += delta;
+  int64_t n = c->count;
+  if (n <= 0)
+    g_cond_broadcast (c->cond);
+  g_mutex_unlock (c->mtx);
+  if (n < 0)
+    __v_panic_cstr ("sync.WaitGroup: negative counter");
+}
+
+void
+__v_wg_wait (void *p)
+{
+  v_counter *c = (v_counter *) p;
+  g_mutex_lock (c->mtx);
+  while (c->count > 0)
+    g_cond_wait (c->cond, c->mtx);
+  g_mutex_unlock (c->mtx);
+}

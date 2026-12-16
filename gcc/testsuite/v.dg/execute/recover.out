@@ -1,0 +1,19 @@
+42
+invalid age -1: negative age
+0
+inner defer runs
+middle defer runs
+4
+inner defer runs
+middle defer runs
+recovered: array.get: index out of range (i,a.len):10, 3
+0
+none outside
+direct recover: boom
+0
+no panic in progress
+7
+Point{
+    x: 0
+}
+end

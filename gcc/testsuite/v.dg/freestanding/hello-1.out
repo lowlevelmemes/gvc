@@ -1,0 +1,5 @@
+hello from a freestanding V program
+[0, 4, 16, 36, 64]
+{'one': 1, 'two': 2}
+p = (3, 4), len = 6, f = 4.5
+A-B-C

@@ -1,0 +1,35 @@
+Record{
+    a: 1
+    b: 5
+    c: 3
+    d: 6
+}
+true
+Bob
+Hi, Bob
+80 10 20
+box 70x20
+b2 5x20
+ 70x20
+{6, 8}
+{-2, -2}
+{3, 5}
+true
+true
+true
+false
+true
+20
+8
+4
+1
+4
+Samantha Black
+false
+true
+true
+true
+false
+Vec
+int literal
+likely

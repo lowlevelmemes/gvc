@@ -1,0 +1,22 @@
+[1, 4, 9]
+Final value: 2
+2
+true
+3
+success
+1
+2
+false
+success
+42
+not_ready
+loop 0..2 | x: 0 | closed: false
+loop 0..2 | x: 1 | closed: false
+final loop | x: 2 | closed: true
+final loop | x: 3 | closed: true
+final loop | x: 4 | closed: true
+success
+closed
+> a: 1.0
+nothing ready
+7

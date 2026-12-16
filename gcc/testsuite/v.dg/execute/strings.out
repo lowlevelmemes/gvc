@@ -1,0 +1,61 @@
+12
+HELLO, WORLD
+hello, world
+Hello
+true
+true
+true
+Hello, V
+['Hello', 'World']
+4
+8
+trim me|
+abcabcabc
+['a', 'b', '', 'c']
+x-y-z
+43
+7.0
+101
+e
+ff FF 377 11111111   255 255  | 00255
+3.14    3.142| 3.142   | 3.14159
+        Hello, World|
+Hello, World        |
+point: P(1, 2)
+P(1, 2)
+['h', 'é', 'l', 'l', 'o']
+6
+5
+true
+true
+true
+€
+3
+3 and nested
+a	b
+c
+raw\n
+it's
+double 'quotes'
+10%
+true
+[72, 101, 108]
+['hello', 'world', 'foo']
+Abc
+false
+x |
+abc
+olleh
+['a', 'b-c']
+2
+2
+18446744073709551615
+-9223372036854775808
+1.5
+0.30000000000000004
+1e+20
+0.3333333333333333
+-0.0
+100.0
+1.23456789e+08
+1e-05

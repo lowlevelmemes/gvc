@@ -1,0 +1,27 @@
+leonor
+3
+0.75
+[1, 2, 3]
+count 3
+Expr.Count(3)
+true
+false
+void
+Opt[int].Some(3)
+true
+Failed to open path: /tmp
+path error: /tmp
+8
+9
+42
+7
+negative 42
+10
+else: negative; code: 42
+true
+https://vlang.io -> 1000
+https://vlang.io -> 5000
+meow!
+adopt me!
+meow!
+3 hey

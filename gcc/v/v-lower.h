@@ -1,0 +1,315 @@
+/* v-lower.h -- Internal interface of the V lowering to GENERIC.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#ifndef GCC_V_LOWER_H
+#define GCC_V_LOWER_H
+
+#include "v-frontend.h"
+
+namespace vfe {
+
+/* A lowered expression.  */
+struct Value
+{
+  tree t = NULL_TREE;
+  VType *type = nullptr;
+  bool lvalue = false;		/* T designates addressable storage.  */
+  bool is_mut = false;		/* ... which may be modified.  */
+  bool noreturn = false;	/* Evaluation never completes.  */
+  Value () {}
+  Value (tree t_, VType *ty) : t (t_), type (ty) {}
+  bool ok () const
+  {
+    return t != NULL_TREE && t != error_mark_node && !is_error (type);
+  }
+};
+
+Value error_value ();
+
+struct LocalVar
+{
+  std::string name;
+  tree decl = NULL_TREE;	/* Storage (or a pointer to it if is_ref).  */
+  VType *type = nullptr;
+  bool is_mut = false;
+  bool is_ref = false;
+  bool is_shared = false;	/* decl is a shared block pointer.  */
+  bool used = false;
+  location_t loc = UNKNOWN_LOCATION;
+  /* The initializer of an immutable variable, for compile-time string
+     evaluation.  */
+  Expr *init_expr = nullptr;
+};
+
+struct SmartCast
+{
+  std::string path;
+  VType *from = nullptr;
+  VType *to = nullptr;
+  int variant = -1;		/* Sum type variant index.  */
+  bool is_mut = false;
+};
+
+struct Scope
+{
+  std::map<std::string, LocalVar *> vars;
+  std::vector<SmartCast> casts;
+  /* Locked shared variables: name -> pointer to the value.  */
+  std::map<std::string, tree> locked;
+};
+
+struct LoopInfo
+{
+  std::string label;
+  tree break_label = NULL_TREE;
+  tree continue_label = NULL_TREE;
+};
+
+/* Lowering context of one function.  */
+class FnCtx
+{
+public:
+  FnInfo *fn = nullptr;
+  Module *mod = nullptr;
+  FileUnit *file = nullptr;
+  std::map<std::string, VType *> subst;
+  tree fndecl = NULL_TREE;
+  VType *ret = nullptr;		/* V return type.  */
+  std::vector<Scope> scopes;
+  std::vector<tree> stmts;	/* Stack of STATEMENT_LISTs.  */
+  std::vector<LoopInfo> loops;
+  std::vector<tree> vars;	/* All locals.  */
+  int unsafe_depth = 0;
+  bool discard = false;		/* Throw-away lowering (for typing).  */
+  /* Closures.  */
+  tree static_chain = NULL_TREE;
+  /* defer(fn) support.  */
+  std::vector<std::pair<tree, tree> > fn_defers;	/* flag, body */
+  const std::vector<Stmt *> *fn_body_stmts = nullptr;
+  /* Lowering a method receiver: an lvalue is wanted, but only to take
+     its address for reading.  */
+  bool lvalue_for_read = false;
+  /* Lowering a slice that is written to (a `mut` argument, the receiver
+     of sort()...): a slice of a fixed array refers to its elements
+     instead of copying them.  */
+  bool slice_view = false;
+  /* Panic recovery: the function has recover() calls in its defers.
+     UNWINDING_VAR is set when a panic unwinds through the code that a
+     defer protects, RECOVERED_VAR when a deferred recover() stopped it.  */
+  bool recover_fn = false;
+  tree unwinding_var = NULL_TREE;
+  tree recovered_var = NULL_TREE;
+  /* Labels for goto.  */
+  std::map<std::string, tree> labels;
+  /* For `$res()`.  */
+  bool in_defer = false;
+  int anon_counter = 0;
+  /* Comptime $for bindings: name -> value description.  */
+  struct ComptimeBinding
+  {
+    std::string kind;		/* "field", "method", "value", "variant",
+				   "attr", "param", "string".  */
+    VType *owner = nullptr;
+    const FieldInfo *field = nullptr;
+    FnInfo *method = nullptr;
+    const Attr *attr = nullptr;
+    int index = 0;
+    std::string str;
+    VType *type = nullptr;
+  };
+  std::map<std::string, ComptimeBinding> ct;
+
+  TypeCtx tctx () const
+  {
+    TypeCtx c;
+    c.mod = mod;
+    c.file = file;
+    c.subst = subst.empty () ? nullptr : &subst;
+    return c;
+  }
+
+  /* Statements.  */
+  void add (tree stmt);
+  void push_stmts ();
+  tree pop_stmts ();
+  void push_scope ();
+  void pop_scope ();
+
+  /* Locals.  */
+  tree make_var (tree type, const char *name = nullptr);
+  tree tmp (tree type) { return make_var (type, nullptr); }
+  tree tmp_for (VType *t) { return make_var (gcc_type (t), nullptr); }
+  LocalVar *declare (const std::string &name, VType *type, tree decl,
+		     bool is_mut, location_t loc);
+  LocalVar *lookup_var (const std::string &name);
+  const SmartCast *find_cast (const std::string &path);
+
+  VType *resolve (TypeRef *t) { return resolve_type (t, tctx ()); }
+  VType *subst_type (VType *t) { return substitute (t, subst); }
+};
+
+/* v-lower.cc */
+tree lower_block (FnCtx &fc, Block *b);
+void lower_stmt (FnCtx &fc, Stmt *s);
+void lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from);
+bool defers_have_recover (Block *b);
+bool is_slice_expr (Expr *e);
+VType *type_meta (VType *t, const std::string &name);
+VType *typeof_meta_type (FnCtx &fc, Expr *e);
+Value reflected_attribute (FnCtx &fc, const Attr *a, location_t loc);
+Value lower_slice_view (FnCtx &fc, Expr *e);
+void begin_recover (FnCtx &fc, Block *body);
+tree finish_recover (FnCtx &fc, tree body, VType *ret);
+Value lower_block_value (FnCtx &fc, Block *b, VType *expected,
+			 bool push_scope = true);
+tree build_return (FnCtx &fc, tree val);
+tree build_panic (const std::string &msg, location_t loc);
+tree build_panic_str (tree str, location_t loc);
+void emit_fn_body (FnInfo *f);
+void queue_job (std::function<void ()> job);
+tree new_function (const std::string &symbol, tree fntype, bool comdat,
+		   bool is_public = true);
+void finish_function (tree fndecl, tree body, std::vector<tree> &vars);
+tree build_stmt_list (std::vector<tree> &v);
+tree local_label (FnCtx &fc);
+
+/* v-expr.cc */
+Value lower_expr (FnCtx &fc, Expr *e, VType *expected = nullptr);
+bool ctfe_lower (FnCtx &fc, Expr *e, Value *out);
+Value ctfe_lower_call (FnCtx &fc, Expr *e, VType *expected);
+void lower_module_init (Module *m);
+void lower_asm (FnCtx &fc, Stmt *s);
+tree ctfe_forbid (FnCtx &fc, location_t loc, const std::string &what);
+Value lower_lvalue (FnCtx &fc, Expr *e);
+Value convert_to (FnCtx &fc, Value v, VType *to, location_t loc,
+		  const char *ctx = nullptr);
+bool assignable (VType *from, VType *to, Value *v = nullptr);
+Value default_literal (Value v);
+Value rvalue (FnCtx &fc, Value v);
+tree stabilize (FnCtx &fc, tree t);
+tree save_to_tmp (FnCtx &fc, tree t);
+tree addr_of (FnCtx &fc, Value v);
+Value deref (Value v);
+Value build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc);
+Value build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne);
+Value to_string (FnCtx &fc, Value v, location_t loc, bool quote = false,
+		 int indent = 0);
+Value wrap_option (FnCtx &fc, Value v, VType *opt, location_t loc);
+Value option_none (VType *opt);
+Value result_error (FnCtx &fc, Value err, VType *res, location_t loc);
+Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
+Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
+int sum_variant_index (VType *sum, VType *t);
+const std::vector<VType *> &sum_variants (VType *t);
+Value field_access (FnCtx &fc, Value obj, const std::string &name,
+		    location_t loc, bool quiet = false);
+Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
+		   bool check = true, bool store = false);
+tree array_data_ptr (tree arr, VType *elem);
+std::string qualified_type_name (VType *t);
+tree arr_field (tree arr, const char *name);
+tree str_field (tree s, const char *name);
+tree opt_state (tree opt);
+tree opt_data (tree opt);
+tree res_err (tree res);
+Value lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt);
+Value lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt);
+Value lower_or (FnCtx &fc, Expr *e, VType *expected);
+Value lower_string_interp (FnCtx &fc, Expr *e);
+Value lower_struct_init (FnCtx &fc, Expr *e, VType *expected);
+Value lower_array_lit (FnCtx &fc, Expr *e, VType *expected);
+Value lower_map_lit (FnCtx &fc, Expr *e, VType *expected);
+Value make_array_from (FnCtx &fc, VType *arr_type,
+		       const std::vector<tree> &elems);
+Value lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc);
+bool call_borrowed_addr_p (Expr *e);
+bool fixed_array_ref_ok (FnCtx &fc, Expr *x);
+Value lower_ident (FnCtx &fc, Expr *e, VType *expected);
+Value lower_selector (FnCtx &fc, Expr *e, VType *expected);
+Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
+bool expr_path (Expr *e, std::string &out);
+VType *expr_static_type (FnCtx &fc, Expr *e);
+Value smartcast_value (FnCtx &fc, Value v, const SmartCast &c);
+VType *common_type (VType *a, VType *b);
+Value build_compare (FnCtx &fc, TokKind op, Value a, Value b,
+		     location_t loc);
+tree build_bool (bool b);
+bool type_contains_pointers (VType *t);
+tree elem_size_tree (VType *t);
+Value zero_val (VType *t);
+Value lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
+			    location_t loc);
+bool is_type_expr (FnCtx &fc, Expr *e, VType **out);
+Value lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t);
+Value lower_fn_lit (FnCtx &fc, Expr *e, VType *expected);
+Value heap_box (FnCtx &fc, Value v);
+
+/* v-call.cc */
+Value lower_call (FnCtx &fc, Expr *e, VType *expected);
+Value call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
+	       location_t loc, VType *expected, Expr *call = nullptr);
+Value call_method_value (FnCtx &fc, FnInfo *f, Value recv,
+			 std::vector<Value> args, location_t loc);
+Value lower_spawn (FnCtx &fc, Expr *e);
+Value builtin_method (FnCtx &fc, Value recv, Expr *call,
+		      const std::string &name, std::vector<Expr *> &args,
+		      VType *expected, bool *handled);
+Value array_push (FnCtx &fc, Value arr, Value elem, location_t loc,
+		  bool many);
+Value call_iface_method (FnCtx &fc, Value obj, const std::string &name,
+			 std::vector<Value> args, location_t loc);
+Value map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found);
+tree map_key_ptr (FnCtx &fc, Value key, VType *ktype);
+Value map_lvalue (FnCtx &fc, Value m, Value key, location_t loc);
+Value array_contains (FnCtx &fc, Value arr, Value elem, location_t loc);
+Value lower_print (FnCtx &fc, Expr *e, int fd, bool nl);
+
+/* v-gen.cc */
+tree typeinfo_decl (VType *t);
+tree itab_decl (VType *concrete, VType *iface);
+tree str_fn_decl (VType *t);
+tree eq_fn_decl (VType *t);
+tree enum_name_fn (VType *t);
+bool has_custom_str (VType *t, FnInfo **f);
+tree closure_tramp (FnCtx &fc, tree fnaddr, tree env, VType *fn_t);
+tree iface_method_slot (VType *iface, const std::string &name, int *index);
+int iface_field_index (VType *iface, const std::string &name);
+tree itab_type (VType *iface);
+
+/* v-builtins.cc */
+tree rt (const char *name);
+void init_runtime_decls ();
+
+/* v-comptime.cc */
+Value lower_comptime_call (FnCtx &fc, Expr *e, VType *expected);
+Value lower_at_ident (FnCtx &fc, Expr *e);
+bool eval_comptime_cond (FnCtx &fc, Expr *cond);
+void lower_comptime_for (FnCtx &fc, Stmt *s);
+void lower_comptime_if (FnCtx &fc, Stmt *s);
+Value lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected);
+
+/* Utilities.  */
+tree v_int_type ();
+tree build_string_literal_v (const std::string &s);
+std::string fn_display_name (FnCtx &fc);
+std::string loc_file (location_t loc);
+int loc_line (location_t loc);
+long long parse_int_text (const std::string &s, bool *ok);
+
+} // namespace vfe
+
+#endif /* GCC_V_LOWER_H */

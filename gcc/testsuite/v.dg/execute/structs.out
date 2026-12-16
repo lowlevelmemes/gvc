@@ -1,0 +1,41 @@
+10
+30
+Point{
+    x: 10
+    y: 30
+}
+10
+&Point{
+    x: 10
+    y: 10
+}
+-1
+0
+Foo{
+    n: 0
+    s: ''
+    a: []
+    pos: -1
+}
+User{
+    name: 'abc'
+    age: 23
+    is_registered: true
+}
+6
+6
+Button{
+    Size: Size{
+        width: 3
+        height: 2
+    }
+    title: 'Click me'
+}
+20
+100
+70
+2
+Zed
+{255, 0, 0}
+{255, 0, 0}
+true

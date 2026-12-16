@@ -1,0 +1,2145 @@
+/* v-module.cc -- V modules, declarations and type resolution.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "cppdefault.h"
+#include "v-frontend.h"
+#include <dirent.h>
+#include <sys/stat.h>
+
+#ifndef V_DEFAULT_VLIB_DIR
+#define V_DEFAULT_VLIB_DIR "/usr/lib/gcc/vlib"
+#endif
+#ifndef V_TARGET_MACHINE
+#define V_TARGET_MACHINE "unknown-unknown-linux-gnu"
+#endif
+
+namespace vfe {
+
+Compiler comp;
+
+/* ---------------------------------------------------------------------
+   Target description for $if.  */
+
+static std::string target_triple = V_TARGET_MACHINE;
+
+static bool
+triple_has (const char *s)
+{
+  return target_triple.find (s) != std::string::npos;
+}
+
+std::string
+target_os_name ()
+{
+  if (triple_has ("android"))
+    return "android";
+  if (triple_has ("linux"))
+    return "linux";
+  if (triple_has ("darwin") || triple_has ("macos"))
+    return "macos";
+  if (triple_has ("mingw") || triple_has ("cygwin") || triple_has ("windows"))
+    return "windows";
+  if (triple_has ("freebsd"))
+    return "freebsd";
+  if (triple_has ("openbsd"))
+    return "openbsd";
+  if (triple_has ("netbsd"))
+    return "netbsd";
+  if (triple_has ("dragonfly"))
+    return "dragonfly";
+  if (triple_has ("solaris"))
+    return "solaris";
+  if (triple_has ("haiku"))
+    return "haiku";
+  if (triple_has ("qnx"))
+    return "qnx";
+  if (triple_has ("gnu"))
+    return "gnu";
+  return "none";
+}
+
+static std::string
+target_arch_name ()
+{
+  if (triple_has ("x86_64") || triple_has ("amd64"))
+    return "amd64";
+  if (triple_has ("aarch64") || triple_has ("arm64"))
+    return "arm64";
+  if (target_triple.compare (0, 1, "i") == 0 && triple_has ("86"))
+    return "i386";
+  if (triple_has ("riscv64"))
+    return "rv64";
+  if (triple_has ("riscv32"))
+    return "rv32";
+  if (triple_has ("s390x"))
+    return "s390x";
+  if (triple_has ("powerpc64le") || triple_has ("ppc64le"))
+    return "ppc64le";
+  if (triple_has ("loongarch64"))
+    return "loongarch64";
+  if (target_triple.compare (0, 3, "arm") == 0)
+    return "arm32";
+  return "unknown";
+}
+
+bool
+comptime_ident_true (const std::string &n, bool is_custom)
+{
+  if (is_custom)
+    {
+      auto it = opts.defines.find (n);
+      return it != opts.defines.end () && it->second != "false"
+	     && it->second != "0";
+    }
+  std::string os = target_os_name ();
+  std::string arch = target_arch_name ();
+  bool is_bsd = os == "freebsd" || os == "openbsd" || os == "netbsd"
+		|| os == "dragonfly" || os == "macos";
+  if (n == "linux")
+    return os == "linux" || os == "android";
+  if (n == "windows")
+    return os == "windows";
+  if (n == "macos" || n == "darwin" || n == "mac")
+    return os == "macos";
+  if (n == "ios")
+    return false;
+  if (n == "android")
+    return os == "android";
+  if (n == "termux")
+    return false;
+  if (n == "freebsd" || n == "openbsd" || n == "netbsd" || n == "dragonfly"
+      || n == "solaris" || n == "haiku" || n == "qnx" || n == "gnu")
+    return os == n;
+  if (n == "bsd")
+    return is_bsd && os != "macos";
+  if (n == "serenity" || n == "vinix" || n == "plan9" || n == "hpux"
+      || n == "mach" || n == "emscripten" || n == "wasm32_emscripten"
+      || n == "wasm32_wasi" || n == "wasi")
+    return false;
+  if (n == "unix" || n == "nix")
+    return os != "windows" && os != "none";
+  if (n == "gcc")
+    return true;
+  if (n == "tinyc" || n == "clang" || n == "msvc" || n == "mingw"
+      || n == "cplusplus" || n == "cpp")
+    return false;
+  if (n == "amd64" || n == "x86_64")
+    return arch == "amd64";
+  if (n == "arm64" || n == "aarch64")
+    return arch == "arm64";
+  if (n == "i386" || n == "x86")
+    return arch == "i386";
+  if (n == "arm32")
+    return arch == "arm32";
+  if (n == "rv64" || n == "riscv64")
+    return arch == "rv64";
+  if (n == "rv32" || n == "riscv32")
+    return arch == "rv32";
+  if (n == "s390x" || n == "ppc64le" || n == "loongarch64")
+    return arch == n;
+  if (n == "x64")
+    return POINTER_SIZE == 64;
+  if (n == "x32")
+    return POINTER_SIZE == 32;
+  if (n == "little_endian")
+    return !BYTES_BIG_ENDIAN;
+  if (n == "big_endian")
+    return BYTES_BIG_ENDIAN;
+  if (n == "debug")
+    return debug_info_level != DINFO_LEVEL_NONE;
+  if (n == "test")
+    return flag_v_test;
+  if (n == "freestanding" || n == "bare")
+    return opts.freestanding;
+  if (n == "glibc")
+    return !opts.freestanding && os == "linux" && !triple_has ("musl")
+	   && !triple_has ("android");
+  if (n == "musl")
+    return triple_has ("musl");
+  if (n == "no_bounds_checking")
+    return !flag_bounds_check;
+  if (n == "threads")
+    return true;
+  if (n == "gcboehm" || n == "gcboehm_full")
+    return !opts.freestanding && flag_v_gc_mode == 0;
+  if (n == "no_main")
+    return !flag_v_main;
+  if (n == "fast_math")
+    return flag_unsafe_math_optimizations;
+  if (n == "no_segfault_handler" || n == "no_backtrace")
+    return true;
+  if (n == "native" || n == "js" || n == "js_node" || n == "js_browser"
+      || n == "js_freestanding" || n == "interpreter" || n == "es5"
+      || n == "profile" || n == "wasm32" || n == "autofree"
+      || n == "prealloc" || n == "apk" || n == "manualfree"
+      || n == "new_int" || n == "vgc" || n == "race")
+    return n == "new_int";
+  /* Unknown identifiers are custom flags without `?'.  */
+  return comptime_ident_true (n, true);
+}
+
+bool
+eval_static_condition (Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_IDENT:
+      return comptime_ident_true (e->name, false);
+    case E_BOOL:
+      return e->flag;
+    case E_PAREN:
+      return eval_static_condition (e->a);
+    case E_PREFIX:
+      if (e->op == T_NOT)
+	return !eval_static_condition (e->a);
+      break;
+    case E_INFIX:
+      if (e->op == T_AND)
+	return eval_static_condition (e->a) && eval_static_condition (e->b);
+      if (e->op == T_OR)
+	return eval_static_condition (e->a) || eval_static_condition (e->b);
+      break;
+    case E_OR:
+      /* `name ?` - a custom define.  */
+      if (e->a && e->a->kind == E_IDENT)
+	return comptime_ident_true (e->a->name, true);
+      return eval_static_condition (e->a);
+    case E_COMPTIME_CALL:
+      if (e->name == "pkgconfig")
+	return false;
+      if (e->name == "d" && e->args.size () == 2
+	  && e->args[0]->kind == E_STRING)
+	{
+	  auto it = opts.defines.find (e->args[0]->name);
+	  if (it != opts.defines.end ())
+	    return it->second != "false" && it->second != "0";
+	  return e->args[1]->kind == E_BOOL && e->args[1]->flag;
+	}
+      break;
+    default:
+      break;
+    }
+  error_at (e->loc, "unsupported compile-time condition");
+  return false;
+}
+
+/* ---------------------------------------------------------------------
+   Module loading.  */
+
+static bool
+is_dir (const std::string &p)
+{
+  struct stat st;
+  return stat (p.c_str (), &st) == 0 && S_ISDIR (st.st_mode);
+}
+
+static std::string
+dir_of (const std::string &p)
+{
+  size_t s = p.rfind ('/');
+  if (s == std::string::npos)
+    return ".";
+  if (s == 0)
+    return "/";
+  return p.substr (0, s);
+}
+
+static bool
+read_file (const std::string &path, std::string &out)
+{
+  FILE *f = fopen (path.c_str (), "rb");
+  if (!f)
+    return false;
+  char buf[65536];
+  size_t n;
+  while ((n = fread (buf, 1, sizeof buf, f)) > 0)
+    out.append (buf, n);
+  fclose (f);
+  return true;
+}
+
+static bool
+ends_with (const std::string &s, const std::string &suffix)
+{
+  return s.size () >= suffix.size ()
+	 && s.compare (s.size () - suffix.size (), suffix.size (), suffix) == 0;
+}
+
+/* Decide whether a file of a module directory is compiled for this
+   target, following the V file name conventions.  */
+
+static bool
+file_selected (const std::string &name,
+	       const std::vector<std::string> &all_names)
+{
+  if (!ends_with (name, ".v"))
+    return false;
+  if (ends_with (name, "_test.v"))
+    return false;
+  if (ends_with (name, ".js.v") || ends_with (name, ".native.v")
+      || ends_with (name, ".wasm.v") || ends_with (name, ".go.v"))
+    return false;
+  std::string base = name.substr (0, name.size () - 2);
+  if (ends_with (base, ".c"))
+    base = base.substr (0, base.size () - 2);
+  /* _d_flag / _notd_flag.  */
+  size_t d = base.rfind ("_notd_");
+  if (d != std::string::npos)
+    return !comptime_ident_true (base.substr (d + 6), true);
+  d = base.rfind ("_d_");
+  if (d != std::string::npos)
+    return comptime_ident_true (base.substr (d + 3), true);
+  std::string os = target_os_name ();
+  static const char *const oses[] = {
+    "linux", "windows", "macos", "darwin", "freebsd", "openbsd", "netbsd",
+    "dragonfly", "android", "solaris", "haiku", "qnx", "ios", "termux",
+    "serenity", "vinix", "plan9", "wasm32", "emscripten", "js", "bsd", "nix",
+    "default", "gnu", "freestanding", "bare", NULL
+  };
+  size_t us = base.rfind ('_');
+  if (us == std::string::npos)
+    return true;
+  std::string suf = base.substr (us + 1);
+  bool known = false;
+  for (int i = 0; oses[i]; i++)
+    if (suf == oses[i])
+      known = true;
+  if (!known)
+    return true;
+  bool is_bsd = os == "freebsd" || os == "openbsd" || os == "netbsd"
+		|| os == "dragonfly" || os == "macos";
+  if (suf == "freestanding" || suf == "bare")
+    return opts.freestanding;
+  if (suf == "nix")
+    return os != "windows" && os != "none" && !opts.freestanding;
+  if (suf == "bsd")
+    return is_bsd;
+  if (suf == "darwin" || suf == "macos")
+    return os == "macos";
+  if (suf == "default")
+    {
+      /* Only if there is no more specific file for this target.  */
+      std::string stem = base.substr (0, us);
+      for (auto &other : all_names)
+	{
+	  if (other == name)
+	    continue;
+	  if (other.compare (0, stem.size () + 1, stem + "_") != 0)
+	    continue;
+	  std::string ob = other.substr (stem.size () + 1);
+	  size_t dot = ob.find ('.');
+	  if (dot != std::string::npos)
+	    ob = ob.substr (0, dot);
+	  if (ob == os || (ob == "nix" && os != "windows")
+	      || (ob == "bsd" && is_bsd)
+	      || ((ob == "darwin" || ob == "macos") && os == "macos"))
+	    return false;
+	}
+      return true;
+    }
+  if (opts.freestanding)
+    return false;
+  if (suf == "linux")
+    return os == "linux" || os == "android";
+  return suf == os;
+}
+
+static void
+add_unique (std::vector<std::string> &v, const std::string &s)
+{
+  for (auto &x : v)
+    if (x == s)
+      return;
+  v.push_back (s);
+}
+
+static void
+init_search_dirs (const std::string &root_dir)
+{
+  if (!comp.search_dirs.empty ())
+    return;
+  add_unique (comp.search_dirs, root_dir);
+  for (auto &d : opts.import_paths)
+    add_unique (comp.search_dirs, d);
+  size_t n_user = comp.search_dirs.size ();
+  if (!opts.nostdinc)
+    {
+      if (opts.iprefix)
+	{
+	  std::string p = opts.iprefix;
+	  if (!p.empty () && p.back () != '/')
+	    p += '/';
+	  add_unique (comp.search_dirs, p + "vlib");
+	}
+      add_unique (comp.search_dirs, V_DEFAULT_VLIB_DIR);
+    }
+  for (size_t i = 0; i < comp.search_dirs.size (); i++)
+    comp.lib_dirs.push_back (i >= n_user
+			     || is_dir (comp.search_dirs[i] + "/builtin"));
+}
+
+static FileUnit *
+parse_one_file (const std::string &path)
+{
+  std::string buf;
+  if (!read_file (path, buf))
+    {
+      error ("cannot read %qs: %m", path.c_str ());
+      return nullptr;
+    }
+  std::vector<Token> toks;
+  const char *fname = ggc_strdup (path.c_str ());
+  lex_file (fname, buf.data (), buf.size (), toks);
+  FileUnit *fu = parse_file (fname, toks, eval_static_condition);
+  if (flag_v_dump_ast && fu)
+    dump_file_unit (fu, stderr);
+  return fu;
+}
+
+static std::string
+module_cprefix (const std::string &path)
+{
+  std::string s;
+  for (char c : path)
+    {
+      if (c == '.')
+	s += "__";
+      else
+	s += c;
+    }
+  return s;
+}
+
+static Module *
+new_module (const std::string &path)
+{
+  Module *m = new Module ();
+  m->path = path;
+  size_t dot = path.rfind ('.');
+  m->name = dot == std::string::npos ? path : path.substr (dot + 1);
+  m->cprefix = module_cprefix (path);
+  comp.modules[path] = m;
+  return m;
+}
+
+static void collect_pass1 (Module *m);
+static void collect_pass2 (Module *m);
+
+static void
+load_imports (Module *m)
+{
+  for (auto *fu : m->files)
+    for (auto &imp : fu->imports)
+      {
+	Module *dep = load_module (imp.path, imp.loc);
+	if (!dep)
+	  continue;
+	bool have = false;
+	for (auto *d : m->deps)
+	  if (d == dep)
+	    have = true;
+	if (!have)
+	  m->deps.push_back (dep);
+      }
+}
+
+static void
+build_file_scope (FileUnit *fu)
+{
+  FileScope &fs = comp.scopes[fu];
+  for (auto &imp : fu->imports)
+    {
+      auto it = comp.modules.find (imp.path);
+      if (it == comp.modules.end ())
+	continue;
+      fs.aliases[imp.alias] = it->second;
+      for (auto &sym : imp.symbols)
+	fs.symbols[sym] = std::make_pair (it->second, sym);
+    }
+}
+
+FileScope &
+file_scope (FileUnit *fu)
+{
+  return comp.scopes[fu];
+}
+
+Module *
+load_module (const std::string &path, location_t loc)
+{
+  auto it = comp.modules.find (path);
+  if (it != comp.modules.end ())
+    {
+      if (it->second->loading)
+	{
+	  error_at (loc, "import cycle detected involving module %qs",
+		    path.c_str ());
+	  return nullptr;
+	}
+      return it->second;
+    }
+  std::string rel;
+  for (char c : path)
+    rel += c == '.' ? '/' : c;
+  std::string found;
+  bool from_vlib = false;
+  for (size_t di = 0; di < comp.search_dirs.size (); di++)
+    {
+      std::string cand = comp.search_dirs[di] + "/" + rel;
+      if (is_dir (cand))
+	{
+	  found = cand;
+	  from_vlib = comp.lib_dirs[di];
+	  break;
+	}
+    }
+  if (found.empty ())
+    {
+      error_at (loc, "cannot find module %qs", path.c_str ());
+      inform (loc, "searched in the directory of the source files, the "
+		   "%<-I%> directories and the V library directories");
+      return nullptr;
+    }
+  DIR *dir = opendir (found.c_str ());
+  if (!dir)
+    {
+      error_at (loc, "cannot open module directory %qs", found.c_str ());
+      return nullptr;
+    }
+  std::vector<std::string> names;
+  while (struct dirent *de = readdir (dir))
+    {
+      std::string n = de->d_name;
+      if (ends_with (n, ".v"))
+	names.push_back (n);
+    }
+  closedir (dir);
+  std::sort (names.begin (), names.end ());
+  Module *m = new_module (path);
+  m->dir = found;
+  m->is_vlib = from_vlib;
+  m->loading = true;
+  for (auto &n : names)
+    if (file_selected (n, names))
+      {
+	FileUnit *fu = parse_one_file (found + "/" + n);
+	if (!fu)
+	  continue;
+	fu->mod = m;
+	if (fu->module_name != m->name)
+	  {
+	    error_at (fu->module_loc,
+		      "module %qs in directory %qs declares module %qs",
+		      path.c_str (), found.c_str (), fu->module_name.c_str ());
+	  }
+	if (find_attr (fu->module_attrs, "strict_map_index"))
+	  m->strict_map_index = true;
+	m->files.push_back (fu);
+      }
+  if (m->files.empty ())
+    warning_at (loc, 0, "module %qs has no V source files for this target",
+		path.c_str ());
+  if (path != "builtin" && comp.builtin)
+    m->deps.push_back (comp.builtin);
+  load_imports (m);
+  m->loading = false;
+  for (auto *fu : m->files)
+    build_file_scope (fu);
+  collect_pass1 (m);
+  collect_pass2 (m);
+  comp.module_order.push_back (m);
+  return m;
+}
+
+/* Set up the module being compiled from the files on the command line.  */
+
+static Module *
+setup_current_module (unsigned n, const char **names)
+{
+  std::vector<FileUnit *> files;
+  for (unsigned i = 0; i < n; i++)
+    {
+      FileUnit *fu = parse_one_file (names[i]);
+      if (fu)
+	files.push_back (fu);
+    }
+  if (files.empty ())
+    return nullptr;
+  std::string modname = files[0]->module_name;
+  for (auto *fu : files)
+    if (fu->module_name != modname)
+      {
+	error_at (fu->module_loc,
+		  "all files compiled together must belong to one module: "
+		  "%qs declares module %qs, but %qs declares %qs",
+		  fu->path.c_str (), fu->module_name.c_str (),
+		  files[0]->path.c_str (), modname.c_str ());
+	return nullptr;
+      }
+  /* The module path of the current module: its name, or the name given
+     by -D vmodule=a.b.c for nested modules.  */
+  std::string path = modname;
+  auto it = opts.defines.find ("vmodule_path");
+  if (it != opts.defines.end ())
+    path = it->second;
+  if (comp.modules.count (path))
+    {
+      Module *existing = comp.modules[path];
+      if (existing != comp.builtin || modname != "builtin")
+	{
+	  error ("module %qs imports itself", path.c_str ());
+	  return nullptr;
+	}
+    }
+  Module *m = new_module (path);
+  m->is_current = true;
+  m->dir = dir_of (files[0]->path);
+  m->loading = true;
+  for (auto *fu : files)
+    {
+      fu->mod = m;
+      if (find_attr (fu->module_attrs, "strict_map_index"))
+	m->strict_map_index = true;
+      m->files.push_back (fu);
+    }
+  return m;
+}
+
+Module *setup_script (Module *m);
+
+void
+collect_current_module (Module *m)
+{
+  setup_script (m);
+  if (comp.builtin && m != comp.builtin)
+    m->deps.push_back (comp.builtin);
+  load_imports (m);
+  m->loading = false;
+  for (auto *fu : m->files)
+    build_file_scope (fu);
+  collect_pass1 (m);
+  collect_pass2 (m);
+  comp.module_order.push_back (m);
+}
+
+Module *
+start_compilation (unsigned n, const char **names)
+{
+  std::string root = n > 0 ? dir_of (names[0]) : std::string (".");
+  init_search_dirs (root);
+  /* Peek at the module name of the first file: compiling the builtin
+     module itself is special.  */
+  Module *cur = setup_current_module (n, names);
+  if (!cur)
+    return nullptr;
+  comp.current = cur;
+  if (cur->path == "builtin")
+    {
+      comp.builtin = cur;
+      collect_current_module (cur);
+    }
+  else
+    {
+      comp.builtin = load_module ("builtin", UNKNOWN_LOCATION);
+      collect_current_module (cur);
+    }
+  return cur;
+}
+
+/* ---------------------------------------------------------------------
+   Declaration collection.  */
+
+static VType *
+new_named_type (TypeKind k, Decl *d, Module *m)
+{
+  VType *t = new VType ();
+  t->kind = k;
+  t->decl = d;
+  t->mod = m;
+  bool show_mod = m && m->path != "main" && m->path != "builtin";
+  t->name = show_mod ? m->path + "." + d->name : d->name;
+  t->cname = (m && !m->cprefix.empty () ? m->cprefix + "__" : "") + d->name;
+  return t;
+}
+
+/* Single capital letters name the type parameters of generic
+   declarations, so V reserves them: a sum type, interface or enum
+   cannot use one (a struct can).  */
+
+static void
+reserved_generic_name (Decl *d)
+{
+  if (d->name.size () == 1 && d->name[0] >= 'A' && d->name[0] <= 'Z')
+    error_at (d->loc, "single letter capital names are reserved for "
+	      "generic template types");
+}
+
+static void
+collect_pass1 (Module *m)
+{
+  if (m->collected)
+    return;
+  m->collected = true;
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      {
+	d->mod = m;
+	d->file = fu;
+	switch (d->kind)
+	  {
+	  case D_STRUCT:
+	    {
+	      StructDecl *sd = static_cast<StructDecl *> (d);
+	      VType *t = new_named_type (TK_STRUCT, d, m);
+	      t->st = new StructInfo ();
+	      t->st->is_union = sd->is_union;
+	      if (sd->is_c)
+		{
+		  t->is_c = true;
+		  t->name = "C." + d->name;
+		  t->cname = d->name;
+		  auto it = comp.c_types.find (d->name);
+		  if (it != comp.c_types.end ()
+		      && it->second->decl
+		      && !static_cast<StructDecl *> (it->second->decl)
+			    ->fields.empty ())
+		    break;
+		  if (it != comp.c_types.end () && !it->second->decl)
+		    {
+		      /* Complete an implicitly created opaque C type.  */
+		      it->second->decl = d;
+		      it->second->mod = m;
+		      break;
+		    }
+		  comp.c_types[d->name] = t;
+		  break;
+		}
+	      if (!sd->generic_params.empty ())
+		{
+		  t->is_generic_template = true;
+		  t->generic_params = sd->generic_params;
+		}
+	      if (m->types.count (d->name))
+		error_at (d->loc, "redefinition of type %qs", d->name.c_str ());
+	      m->types[d->name] = t;
+	      if (m->path == "builtin")
+		{
+		  if (d->name == "Error")
+		    bt.error_struct = t;
+		  else if (d->name == "array")
+		    bt.array_struct = t;
+		}
+	      break;
+	    }
+	  case D_ENUM:
+	    {
+	      if (static_cast<EnumDecl *> (d)->fields.empty ())
+		error_at (d->loc, "enum cannot be empty");
+	      reserved_generic_name (d);
+	      VType *t = new_named_type (TK_ENUM, d, m);
+	      t->en = new EnumInfo ();
+	      t->en->is_flag = find_attr (d->attrs, "flag") != nullptr;
+	      if (m->types.count (d->name))
+		error_at (d->loc, "redefinition of type %qs", d->name.c_str ());
+	      m->types[d->name] = t;
+	      break;
+	    }
+	  case D_TYPE:
+	    {
+	      TypeDecl *td = static_cast<TypeDecl *> (d);
+	      if (td->is_sum && !td->is_c)
+		reserved_generic_name (d);
+	      VType *t = new_named_type (td->is_sum ? TK_SUM : TK_ALIAS, d, m);
+	      if (!td->generic_params.empty ())
+		{
+		  t->is_generic_template = true;
+		  t->generic_params = td->generic_params;
+		}
+	      if (td->is_c)
+		{
+		  t->is_c = true;
+		  t->name = "C." + d->name;
+		  t->cname = d->name;
+		  comp.c_types[d->name] = t;
+		  break;
+		}
+	      if (m->types.count (d->name))
+		error_at (d->loc, "redefinition of type %qs", d->name.c_str ());
+	      m->types[d->name] = t;
+	      break;
+	    }
+	  case D_INTERFACE:
+	    {
+	      InterfaceDecl *id = static_cast<InterfaceDecl *> (d);
+	      reserved_generic_name (d);
+	      VType *t = new_named_type (TK_IFACE, d, m);
+	      t->iface = new IfaceInfo ();
+	      if (!id->generic_params.empty ())
+		{
+		  t->is_generic_template = true;
+		  t->generic_params = id->generic_params;
+		}
+	      m->types[d->name] = t;
+	      if (m->path == "builtin" && d->name == "IError")
+		bt.ierror = t;
+	      break;
+	    }
+	  case D_CONST:
+	    {
+	      ConstInfo *c = new ConstInfo ();
+	      c->decl = static_cast<ConstDecl *> (d);
+	      c->mod = m;
+	      if (m->consts.count (d->name))
+		error_at (d->loc, "redefinition of constant %qs",
+			  d->name.c_str ());
+	      m->consts[d->name] = c;
+	      break;
+	    }
+	  case D_GLOBAL:
+	    {
+	      GlobalInfo *g = new GlobalInfo ();
+	      g->decl = static_cast<GlobalDecl *> (d);
+	      g->mod = m;
+	      g->is_c_extern = find_attr (d->attrs, "c_extern") != nullptr;
+	      m->globals[d->name] = g;
+	      if (g->is_c_extern)
+		comp.c_globals[d->name] = g;
+	      break;
+	    }
+	  case D_FN:
+	    break;
+	  }
+      }
+}
+
+static std::string
+operator_symbol_name (const std::string &op)
+{
+  static const struct { const char *op; const char *name; } ops[] = {
+    { "+", "op_plus" }, { "-", "op_minus" }, { "*", "op_mul" },
+    { "/", "op_div" }, { "%", "op_mod" }, { "**", "op_pow" },
+    { "<", "op_lt" }, { ">", "op_gt" }, { "<=", "op_le" }, { ">=", "op_ge" },
+    { "==", "op_eq" }, { "!=", "op_ne" }, { "&", "op_and" },
+    { "|", "op_or" }, { "^", "op_xor" }, { "<<", "op_shl" },
+    { ">>", "op_shr" }, { "[]", "op_index" }, { "[]=", "op_index_set" },
+  };
+  for (auto &o : ops)
+    if (op == o.op)
+      return o.name;
+  return "op";
+}
+
+/* Name of a type as it appears in method symbols.  */
+
+static std::string
+receiver_symbol_name (VType *t)
+{
+  if (t->kind == TK_STRUCT || t->kind == TK_ENUM || t->kind == TK_ALIAS
+      || t->kind == TK_SUM || t->kind == TK_IFACE)
+    {
+      if (t->decl)
+	return t->decl->name;
+    }
+  return t->cname;
+}
+
+static void
+register_fn (Module *m, FnDecl *fd)
+{
+  FnInfo *f = new FnInfo ();
+  f->decl = fd;
+  f->mod = m;
+  f->name = fd->name;
+  f->is_c = fd->is_c;
+  f->generic_params = fd->generic_params;
+  f->is_generic = !fd->generic_params.empty ();
+  f->emit_body = m->is_current && fd->body != nullptr;
+  const std::string pre = m->cprefix.empty () ? "" : m->cprefix + "__";
+  const Attr *exp = find_attr (fd->attrs, "export");
+  if (fd->is_c)
+    {
+      f->symbol = fd->name;
+      f->emit_body = false;
+      if (!comp.c_fns.count (fd->name))
+	comp.c_fns[fd->name] = f;
+      m->all_fns.push_back (f);
+      return;
+    }
+  if (fd->is_method)
+    {
+      TypeCtx ctx;
+      ctx.mod = m;
+      ctx.file = fd->file;
+      /* Generic receivers: Foo[T].  */
+      std::map<std::string, VType *> recv_subst;
+      TypeRef *rt = fd->receiver.type;
+      while (rt && rt->kind == TR_PTR)
+	rt = rt->elem;
+      if (rt && rt->kind == TR_NAME && !rt->args.empty ())
+	{
+	  /* The type parameters of the receiver, also inside structured
+	     patterns: Expect[[]T], Expect[map[K]V].  */
+	  std::vector<std::string> found;
+	  std::function<void (TypeRef *)> collect = [&] (TypeRef *a) {
+	    if (!a)
+	      return;
+	    if (a->kind == TR_NAME && a->mod.empty () && a->args.empty ()
+		&& a->name.size () <= 2 && a->name[0] >= 'A'
+		&& a->name[0] <= 'Z'
+		&& !lookup_type_name ("", a->name, ctx, a->loc, true))
+	      {
+		for (auto &g : found)
+		  if (g == a->name)
+		    return;
+		found.push_back (a->name);
+		return;
+	      }
+	    for (auto *x : a->args)
+	      collect (x);
+	    collect (a->elem);
+	    collect (a->elem2);
+	  };
+	  for (auto *a : rt->args)
+	    {
+	      collect (a);
+	      if (!(a->kind == TR_NAME && a->args.empty ()))
+		f->structured_recv = true;
+	    }
+	  for (size_t i = found.size (); i-- > 0;)
+	    {
+	      const std::string &n = found[i];
+	      recv_subst[n] = generic_param_type (n);
+	      bool have = false;
+	      for (auto &g : f->generic_params)
+		if (g == n)
+		  have = true;
+	      if (!have)
+		f->generic_params.insert (f->generic_params.begin (), n);
+	    }
+	}
+      VType *recv = nullptr;
+      if (rt && rt->kind == TR_NAME && !rt->args.empty ())
+	{
+	  /* Register on the template.  */
+	  TypeRef tmp = *rt;
+	  tmp.args.clear ();
+	  recv = lookup_type_name (tmp.mod, tmp.name, ctx, rt->loc, true);
+	  if (recv && !recv->is_generic_template)
+	    recv = resolve_type (rt, ctx);
+	}
+      else
+	{
+	  ctx.subst = &recv_subst;
+	  recv = rt ? resolve_type (rt, ctx) : nullptr;
+	}
+      if (!recv || is_error (recv))
+	return;
+      if (!f->generic_params.empty ())
+	f->is_generic = true;
+      if (recv->kind == TK_PTR)
+	recv = recv->elem;
+      std::string tname = receiver_symbol_name (recv);
+      std::string mpre = recv->mod && !recv->mod->cprefix.empty ()
+			 ? recv->mod->cprefix + "__" : pre;
+      if (recv->kind != TK_STRUCT && recv->kind != TK_ENUM
+	  && recv->kind != TK_ALIAS && recv->kind != TK_SUM
+	  && recv->kind != TK_IFACE)
+	mpre = pre;
+      std::string mname = fd->is_operator ? operator_symbol_name (fd->name)
+					   : fd->name;
+      f->symbol = exp ? exp->arg : mpre + tname + "__" + mname;
+      f->recv = recv;
+      if (recv->methods.count (fd->name) && !recv->is_c)
+	{
+	  FnInfo *prev = recv->methods[fd->name];
+	  if (prev->decl && prev->decl->body && fd->body)
+	    error_at (fd->loc, "duplicate method %qs on type %qs",
+		      fd->name.c_str (), recv->name.c_str ());
+	  if (prev->decl && prev->decl->body && !fd->body)
+	    {
+	      m->all_fns.push_back (f);
+	      return;
+	    }
+	}
+      recv->methods[fd->name] = f;
+      m->all_fns.push_back (f);
+      return;
+    }
+  if (!fd->static_type.empty ())
+    {
+      TypeCtx ctx;
+      ctx.mod = m;
+      ctx.file = fd->file;
+      VType *t = lookup_type_name ("", fd->static_type, ctx, fd->loc);
+      if (!t || is_error (t))
+	return;
+      f->is_static_method = true;
+      f->symbol = exp ? exp->arg
+		  : pre + receiver_symbol_name (t) + "__static__" + fd->name;
+      t->methods["static:" + fd->name] = f;
+      m->all_fns.push_back (f);
+      return;
+    }
+  if (exp)
+    f->symbol = exp->arg;
+  else if (m->path == "main" && fd->name == "main")
+    f->symbol = "main__main";
+  else
+    f->symbol = pre + fd->name;
+  if (m->fns.count (fd->name))
+    {
+      FnInfo *prev = m->fns[fd->name];
+      if (prev->decl->body && fd->body)
+	error_at (fd->loc, "redefinition of function %qs", fd->name.c_str ());
+      if (prev->decl->body)
+	return;
+    }
+  m->fns[fd->name] = f;
+  m->all_fns.push_back (f);
+  if (fd->name == "init" && !fd->is_method)
+    m->has_init_fn = true;
+  if (fd->name == "cleanup" && !fd->is_method)
+    m->has_cleanup_fn = true;
+}
+
+static void
+collect_pass2 (Module *m)
+{
+  if (m->resolved)
+    return;
+  m->resolved = true;
+  for (auto *fu : m->files)
+    {
+      for (auto *d : fu->decls)
+	if (d->kind == D_FN)
+	  register_fn (m, static_cast<FnDecl *> (d));
+      /* Interface methods with bodies are registered like methods.  */
+    }
+}
+
+/* ---------------------------------------------------------------------
+   Type resolution.  */
+
+static VType *
+primitive_type (const std::string &n)
+{
+  static std::map<std::string, VType *> prims;
+  if (prims.empty ())
+    {
+      prims["bool"] = bt.bool_;
+      prims["string"] = bt.string;
+      prims["i8"] = bt.i8;
+      prims["i16"] = bt.i16;
+      prims["i32"] = bt.i32;
+      prims["i64"] = bt.i64;
+      prims["i128"] = bt.i128;
+      prims["u8"] = bt.u8;
+      prims["byte"] = bt.u8;
+      prims["u16"] = bt.u16;
+      prims["u32"] = bt.u32;
+      prims["u64"] = bt.u64;
+      prims["u128"] = bt.u128;
+      prims["int"] = bt.int_;
+      prims["isize"] = bt.int_;
+      prims["uint"] = bt.uint;
+      prims["usize"] = bt.uint;
+      prims["rune"] = bt.rune;
+      prims["char"] = bt.char_;
+      prims["f32"] = bt.f32;
+      prims["f64"] = bt.f64;
+      prims["voidptr"] = bt.voidptr;
+      prims["byteptr"] = bt.byteptr;
+      prims["charptr"] = bt.charptr;
+      prims["int_literal"] = bt.int_lit;
+      prims["float_literal"] = bt.float_lit;
+      prims["none"] = bt.none;
+      prims["void"] = bt.void_;
+    }
+  auto it = prims.find (n);
+  return it == prims.end () ? nullptr : it->second;
+}
+
+VType *
+lookup_type_name (const std::string &mod_alias, const std::string &name,
+		  const TypeCtx &ctx, location_t loc, bool quiet)
+{
+  if (!mod_alias.empty ())
+    {
+      if (mod_alias == "C")
+	{
+	  auto it = comp.c_types.find (name);
+	  if (it != comp.c_types.end ())
+	    return it->second;
+	  /* An undeclared C type: create an opaque struct so that pointers
+	     to it can be used.  */
+	  VType *t = new VType ();
+	  t->kind = TK_STRUCT;
+	  t->name = "C." + name;
+	  t->cname = name;
+	  t->is_c = true;
+	  t->st = new StructInfo ();
+	  t->st->resolved = true;
+	  comp.c_types[name] = t;
+	  return t;
+	}
+      Module *m = nullptr;
+      if (ctx.file)
+	{
+	  FileScope &fs = file_scope (ctx.file);
+	  auto it = fs.aliases.find (mod_alias);
+	  if (it != fs.aliases.end ())
+	    m = it->second;
+	}
+      if (!m && ctx.mod && (mod_alias == ctx.mod->name
+			    || mod_alias == ctx.mod->path))
+	m = ctx.mod;
+      if (!m)
+	{
+	  if (!quiet)
+	    error_at (loc, "unknown module %qs", mod_alias.c_str ());
+	  return quiet ? nullptr : bt.err;
+	}
+      auto it = m->types.find (name);
+      if (it == m->types.end ())
+	{
+	  if (!quiet)
+	    error_at (loc, "unknown type %<%s.%s%>", mod_alias.c_str (),
+		      name.c_str ());
+	  return quiet ? nullptr : bt.err;
+	}
+      return it->second;
+    }
+  if (ctx.subst)
+    {
+      auto it = ctx.subst->find (name);
+      if (it != ctx.subst->end ())
+	return it->second;
+    }
+  if (VType *p = primitive_type (name))
+    return p;
+  if (ctx.mod)
+    {
+      auto it = ctx.mod->types.find (name);
+      if (it != ctx.mod->types.end ())
+	return it->second;
+    }
+  if (ctx.file)
+    {
+      FileScope &fs = file_scope (ctx.file);
+      auto it = fs.symbols.find (name);
+      if (it != fs.symbols.end ())
+	{
+	  auto jt = it->second.first->types.find (name);
+	  if (jt != it->second.first->types.end ())
+	    return jt->second;
+	}
+    }
+  if (comp.builtin)
+    {
+      auto it = comp.builtin->types.find (name);
+      if (it != comp.builtin->types.end ())
+	return it->second;
+    }
+  if (name == "thread")
+    return thread_of (bt.void_);
+  if (name == "array" && bt.array_struct)
+    return bt.array_struct;
+  if (!quiet)
+    error_at (loc, "unknown type %qs", name.c_str ());
+  return quiet ? nullptr : bt.err;
+}
+
+static int anon_struct_counter;
+
+VType *
+resolve_type (TypeRef *t, const TypeCtx &ctx)
+{
+  if (!t)
+    return bt.void_;
+  switch (t->kind)
+    {
+    case TR_NAME:
+      {
+	VType *base = lookup_type_name (t->mod, t->name, ctx, t->loc);
+	if (is_error (base))
+	  return base;
+	if (!t->args.empty ())
+	  {
+	    std::vector<VType *> args;
+	    for (auto *a : t->args)
+	      args.push_back (resolve_type (a, ctx));
+	    if (!base->is_generic_template)
+	      {
+		error_at (t->loc, "type %qs is not generic",
+			  base->name.c_str ());
+		return base;
+	      }
+	    return instantiate_struct (base, args, t->loc);
+	  }
+	return base;
+      }
+    case TR_PTR:
+      {
+	VType *e = resolve_type (t->elem, ctx);
+	if (is_error (e))
+	  return e;
+	return ptr_to (e);
+      }
+    case TR_ARRAY:
+      {
+	VType *e = resolve_type (t->elem, ctx);
+	if (is_error (e))
+	  return e;
+	return array_of (e);
+      }
+    case TR_VARIADIC:
+      {
+	VType *e = resolve_type (t->elem, ctx);
+	if (is_error (e))
+	  return e;
+	return array_of (e);
+      }
+    case TR_FIXED:
+      {
+	VType *e = resolve_type (t->elem, ctx);
+	if (is_error (e))
+	  return e;
+	bool ok = true;
+	long long n = const_int_value (t->size, ctx, &ok);
+	if (!ok)
+	  {
+	    error_at (t->loc, "fixed array size must be a compile-time "
+			      "integer constant");
+	    n = 0;
+	  }
+	return fixed_of (e, n);
+      }
+    case TR_MAP:
+      {
+	VType *k = resolve_type (t->elem, ctx);
+	VType *v = resolve_type (t->elem2, ctx);
+	if (is_error (k) || is_error (v))
+	  return bt.err;
+	return map_of (k, v);
+      }
+    case TR_OPTION:
+      return option_of (t->elem ? resolve_type (t->elem, ctx) : bt.void_);
+    case TR_RESULT:
+      return result_of (t->elem ? resolve_type (t->elem, ctx) : bt.void_);
+    case TR_CHAN:
+      return chan_of (resolve_type (t->elem, ctx));
+    case TR_THREAD:
+      return thread_of (t->elem ? resolve_type (t->elem, ctx) : bt.void_);
+    case TR_SHARED:
+      return shared_of (resolve_type (t->elem, ctx));
+    case TR_ATOMIC:
+      return resolve_type (t->elem, ctx);
+    case TR_TUPLE:
+      {
+	std::vector<VType *> e;
+	for (auto *a : t->args)
+	  e.push_back (resolve_type (a, ctx));
+	return tuple_of (e);
+      }
+    case TR_FN:
+      {
+	std::vector<VType *> ps;
+	std::vector<bool> muts;
+	bool variadic = false;
+	for (auto &p : t->sig->params)
+	  {
+	    if (p.is_variadic && t->sig->c_variadic)
+	      break;
+	    VType *pt = resolve_type (p.type, ctx);
+	    if (p.is_variadic)
+	      {
+		variadic = true;
+		if (pt->kind != TK_ARRAY)
+		  pt = array_of (pt);
+	      }
+	    ps.push_back (pt);
+	    muts.push_back (p.is_mut);
+	  }
+	VType *ret = t->sig->ret ? resolve_type (t->sig->ret, ctx) : bt.void_;
+	return fn_type (ps, muts, ret, variadic, t->sig->c_variadic);
+      }
+    case TR_ANON_STRUCT:
+    case TR_ANON_UNION:
+      {
+	if (!t->anon)
+	  return bt.err;
+	/* Cache on the decl so that the same anonymous struct type is
+	   used each time.  */
+	static std::map<StructDecl *, VType *> anon_cache;
+	auto it = anon_cache.find (t->anon);
+	if (it != anon_cache.end ())
+	  return it->second;
+	VType *st = new VType ();
+	st->kind = TK_STRUCT;
+	char buf[64];
+	snprintf (buf, sizeof buf, "_VAnonStruct%d", ++anon_struct_counter);
+	st->name = t->kind == TR_ANON_UNION ? "union" : "struct";
+	st->cname = std::string (ctx.mod ? ctx.mod->cprefix + "__" : "")
+		    + buf;
+	st->decl = t->anon;
+	t->anon->name = buf;
+	t->anon->mod = ctx.mod;
+	if (!t->anon->file)
+	  t->anon->file = ctx.file;
+	st->mod = ctx.mod;
+	st->st = new StructInfo ();
+	st->st->is_union = t->kind == TR_ANON_UNION;
+	if (ctx.subst)
+	  st->st->subst = *ctx.subst;
+	anon_cache[t->anon] = st;
+	return st;
+      }
+    }
+  return bt.err;
+}
+
+VType *
+instantiate_struct (VType *tmpl, const std::vector<VType *> &args,
+		    location_t loc)
+{
+  if (args.size () != tmpl->generic_params.size ())
+    {
+      error_at (loc, "type %qs expects %u type arguments, got %u",
+		tmpl->name.c_str (), (unsigned) tmpl->generic_params.size (),
+		(unsigned) args.size ());
+      return bt.err;
+    }
+  static std::map<std::string, VType *> cache;
+  char kb[32];
+  snprintf (kb, sizeof kb, "%p", (void *) tmpl);
+  std::string key = kb;
+  for (auto *a : args)
+    {
+      snprintf (kb, sizeof kb, ",%p", (void *) a);
+      key += kb;
+    }
+  auto it = cache.find (key);
+  if (it != cache.end ())
+    return it->second;
+  VType *t = new VType ();
+  t->kind = tmpl->kind;
+  t->decl = tmpl->decl;
+  t->mod = tmpl->mod;
+  t->generic_of = tmpl;
+  t->elems = args;
+  t->is_c = tmpl->is_c;
+  std::string an, ac;
+  for (size_t i = 0; i < args.size (); i++)
+    {
+      an += (i ? ", " : "") + args[i]->name;
+      ac += "_" + args[i]->cname;
+    }
+  t->name = tmpl->name + "[" + an + "]";
+  t->cname = tmpl->cname + "_T" + ac;
+  std::map<std::string, VType *> subst;
+  for (size_t i = 0; i < args.size (); i++)
+    subst[tmpl->generic_params[i]] = args[i];
+  if (tmpl->kind == TK_STRUCT)
+    {
+      t->st = new StructInfo ();
+      t->st->is_union = tmpl->st->is_union;
+      t->st->subst = subst;
+    }
+  else if (tmpl->kind == TK_IFACE)
+    t->iface = new IfaceInfo ();
+  cache[key] = t;
+  bool any_generic = false;
+  for (auto *a : args)
+    any_generic |= type_has_generic (a);
+  if (tmpl->kind == TK_SUM || tmpl->kind == TK_ALIAS)
+    {
+      TypeDecl *td = static_cast<TypeDecl *> (tmpl->decl);
+      TypeCtx ctx;
+      ctx.mod = tmpl->mod;
+      ctx.file = td->file;
+      ctx.subst = &subst;
+      if (tmpl->kind == TK_ALIAS)
+	t->elem = resolve_type (td->variants[0], ctx);
+      else
+	{
+	  for (size_t i = 0; i < td->variants.size (); i++)
+	    t->elems.push_back (td->variants[i]
+				? resolve_type (td->variants[i], ctx)
+				: bt.void_);
+	  /* elems holds args first; move variants into place.  */
+	  std::vector<VType *> variants (t->elems.begin () + args.size (),
+					 t->elems.end ());
+	  t->elems.resize (args.size ());
+	  t->params = variants;	/* Variant types of a generic sum.  */
+	  t->variant_names = td->variant_names;
+	}
+    }
+  (void) any_generic;
+  return t;
+}
+
+/* Variants of a sum type (generic instances keep them in params).  */
+
+const std::vector<VType *> &
+sum_variants (VType *t)
+{
+  if (t->generic_of)
+    return t->params;
+  if (t->elems.empty () && t->decl)
+    {
+      TypeDecl *td = static_cast<TypeDecl *> (t->decl);
+      TypeCtx ctx;
+      ctx.mod = t->mod;
+      ctx.file = td->file;
+      for (size_t i = 0; i < td->variants.size (); i++)
+	t->elems.push_back (td->variants[i] ? resolve_type (td->variants[i],
+							    ctx)
+					    : bt.void_);
+      t->variant_names = td->variant_names;
+    }
+  return t->elems;
+}
+
+void
+resolve_alias (VType *t)
+{
+  if (t->kind != TK_ALIAS || t->elem || t->generic_of || !t->decl)
+    return;
+  TypeDecl *td = static_cast<TypeDecl *> (t->decl);
+  TypeCtx ctx;
+  ctx.mod = t->mod;
+  ctx.file = td->file;
+  std::map<std::string, VType *> subst;
+  for (auto &g : t->generic_params)
+    subst[g] = generic_param_type (g);
+  if (!subst.empty ())
+    ctx.subst = &subst;
+  t->elem = bt.err;
+  t->elem = resolve_type (td->variants[0], ctx);
+}
+
+void
+resolve_struct (VType *t)
+{
+  if (t->kind != TK_STRUCT || !t->st || t->st->resolved || t->st->resolving)
+    return;
+  t->st->resolving = true;
+  StructDecl *sd = static_cast<StructDecl *> (t->decl);
+  if (!sd)
+    {
+      t->st->resolved = true;
+      t->st->resolving = false;
+      return;
+    }
+  TypeCtx ctx;
+  ctx.mod = t->mod ? t->mod : sd->mod;
+  ctx.file = sd->file;
+  std::map<std::string, VType *> subst = t->st->subst;
+  if (t->is_generic_template)
+    for (auto &g : t->generic_params)
+      subst[g] = generic_param_type (g);
+  if (!subst.empty ())
+    ctx.subst = &subst;
+  t->st->is_params = find_attr (sd->attrs, "params") != nullptr;
+  t->st->is_heap = find_attr (sd->attrs, "heap") != nullptr;
+  t->st->is_noinit = find_attr (sd->attrs, "noinit") != nullptr;
+  t->st->is_packed = find_attr (sd->attrs, "packed") != nullptr;
+  for (auto &fd : sd->fields)
+    {
+      FieldInfo fi;
+      fi.name = fd.name;
+      fi.type = resolve_type (fd.type, ctx);
+      fi.def = fd.def;
+      fi.is_pub = fd.is_pub;
+      fi.is_mut = fd.is_mut;
+      fi.is_embed = fd.is_embed;
+      fi.attrs = &fd.attrs;
+      fi.loc = fd.loc;
+      if (fd.is_embed && fi.type && fi.type->decl)
+	fi.name = fi.type->decl->name;
+      if (fi.type && fi.type->kind == TK_ALIAS)
+	resolve_alias (fi.type);
+      t->st->fields.push_back (fi);
+    }
+  t->st->resolved = true;
+  t->st->resolving = false;
+}
+
+void
+resolve_enum (VType *t)
+{
+  if (t->kind != TK_ENUM || t->en->resolved)
+    return;
+  t->en->resolved = true;
+  EnumDecl *ed = static_cast<EnumDecl *> (t->decl);
+  TypeCtx ctx;
+  ctx.mod = t->mod;
+  ctx.file = ed->file;
+  t->en->base = ed->base ? resolve_type (ed->base, ctx) : bt.int_;
+  long long next = 0;
+  for (size_t i = 0; i < ed->fields.size (); i++)
+    {
+      auto &f = ed->fields[i];
+      long long v = next;
+      if (f.value)
+	{
+	  bool ok = true;
+	  v = const_int_value (f.value, ctx, &ok);
+	  if (!ok)
+	    error_at (f.loc, "enum value must be a compile-time constant");
+	}
+      if (t->en->is_flag)
+	{
+	  long long bit = f.value ? v : (long long) i;
+	  t->en->values.push_back (1LL << bit);
+	  next = bit + 1;
+	}
+      else
+	{
+	  t->en->values.push_back (v);
+	  next = v + 1;
+	}
+      t->en->names.push_back (f.name);
+      t->en->attrs.push_back (&f.attrs);
+    }
+}
+
+static void
+add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
+{
+  for (auto *e : id->embeds)
+    {
+      VType *et = resolve_type (e, ctx);
+      if (et->kind != TK_IFACE)
+	{
+	  error_at (e->loc, "%qs is not an interface", et->name.c_str ());
+	  continue;
+	}
+      resolve_iface (et);
+      for (auto &f : et->iface->fields)
+	t->iface->fields.push_back (f);
+      for (auto &m : et->iface->methods)
+	t->iface->methods.push_back (m);
+    }
+  for (auto &fd : id->fields)
+    {
+      FieldInfo fi;
+      fi.name = fd.name;
+      fi.type = resolve_type (fd.type, ctx);
+      fi.is_mut = fd.is_mut;
+      fi.is_pub = true;
+      fi.loc = fd.loc;
+      t->iface->fields.push_back (fi);
+    }
+  for (auto *md : id->methods)
+    {
+      IfaceMethod im;
+      im.name = md->name;
+      im.is_mut = md->iface_mut;
+      TypeCtx mctx = ctx;
+      for (auto &p : md->sig.params)
+	{
+	  VType *pt = resolve_type (p.type, mctx);
+	  if (p.is_variadic)
+	    {
+	      im.variadic = true;
+	      if (pt->kind != TK_ARRAY)
+		pt = array_of (pt);
+	    }
+	  im.params.push_back (pt);
+	  im.param_mut.push_back (p.is_mut);
+	}
+      im.ret = md->sig.ret ? resolve_type (md->sig.ret, mctx) : bt.void_;
+      bool dup = false;
+      for (auto &x : t->iface->methods)
+	if (x.name == im.name)
+	  dup = true;
+      if (!dup)
+	t->iface->methods.push_back (im);
+    }
+}
+
+void
+resolve_iface (VType *t)
+{
+  if (t->kind != TK_IFACE || t->iface->resolved || t->iface->resolving)
+    return;
+  t->iface->resolving = true;
+  InterfaceDecl *id = static_cast<InterfaceDecl *> (t->decl);
+  TypeCtx ctx;
+  ctx.mod = t->mod;
+  ctx.file = id->file;
+  std::map<std::string, VType *> subst;
+  if (t->generic_of)
+    for (size_t i = 0; i < t->elems.size (); i++)
+      subst[t->generic_of->generic_params[i]] = t->elems[i];
+  else
+    for (auto &g : t->generic_params)
+      subst[g] = generic_param_type (g);
+  if (!subst.empty ())
+    ctx.subst = &subst;
+  add_iface_members (t, id, ctx);
+  t->iface->resolved = true;
+  t->iface->resolving = false;
+}
+
+void
+resolve_fn (FnInfo *f)
+{
+  if (f->resolved || f->resolving)
+    return;
+  f->resolving = true;
+  FnDecl *fd = f->decl;
+  TypeCtx ctx;
+  ctx.mod = f->mod;
+  ctx.file = fd->file;
+  std::map<std::string, VType *> subst = f->subst;
+  if (f->is_generic && !f->generic_of)
+    for (auto &g : f->generic_params)
+      if (!subst.count (g))
+	subst[g] = generic_param_type (g);
+  /* Methods of generic instances get the instance's arguments.  */
+  if (!subst.empty ())
+    ctx.subst = &subst;
+  if (fd->is_method)
+    {
+      VType *rt = resolve_type (fd->receiver.type, ctx);
+      f->recv_ptr = rt->kind == TK_PTR || fd->receiver.is_mut;
+      f->recv_mut = fd->receiver.is_mut;
+      f->recv_shared = fd->receiver.is_shared;
+      if (rt->kind == TK_PTR)
+	rt = rt->elem;
+      f->recv = rt;
+    }
+  for (auto &p : fd->sig.params)
+    {
+      if (p.is_variadic && fd->sig.c_variadic && fd->is_c)
+	break;
+      VType *pt = resolve_type (p.type, ctx);
+      if (p.is_variadic)
+	{
+	  f->variadic = true;
+	  if (pt->kind != TK_ARRAY)
+	    pt = array_of (pt);
+	}
+      f->params.push_back (pt);
+      f->param_mut.push_back (p.is_mut || p.is_shared);
+      f->param_names.push_back (p.name);
+    }
+  f->c_variadic = fd->sig.c_variadic;
+  f->ret = fd->sig.ret ? resolve_type (fd->sig.ret, ctx) : bt.void_;
+  f->noreturn = find_attr (fd->attrs, "noreturn") != nullptr;
+  f->resolved = true;
+  f->resolving = false;
+}
+
+FnInfo *
+instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
+		location_t loc)
+{
+  if (targs.size () != g->generic_params.size ())
+    {
+      error_at (loc, "function %qs expects %u type arguments, got %u",
+		g->name.c_str (), (unsigned) g->generic_params.size (),
+		(unsigned) targs.size ());
+      return nullptr;
+    }
+  std::string key;
+  for (auto *a : targs)
+    key += "_" + a->cname;
+  auto it = g->instances.find (key);
+  if (it != g->instances.end ())
+    return it->second;
+  FnInfo *f = new FnInfo ();
+  f->decl = g->decl;
+  f->mod = g->mod;
+  f->name = g->name;
+  f->is_c = g->is_c;
+  f->generic_of = g;
+  f->generic_params = g->generic_params;
+  f->subst = g->subst;
+  for (size_t i = 0; i < targs.size (); i++)
+    f->subst[g->generic_params[i]] = targs[i];
+  f->symbol = g->symbol + "_T" + key;
+  f->is_static_method = g->is_static_method;
+  bool concrete = true;
+  for (auto *a : targs)
+    if (type_has_generic (a))
+      concrete = false;
+  f->emit_body = concrete && g->decl->body != nullptr;
+  f->is_comdat = true;
+  g->instances[key] = f;
+  resolve_fn (f);
+  if (f->emit_body)
+    comp.pending_bodies.push_back (f);
+  return f;
+}
+
+/* Find method NAME of type T, looking through aliases, embedded structs
+   and generic templates.  */
+
+static FnInfo *
+method_on (VType *t, const std::string &name)
+{
+  auto it = t->methods.find (name);
+  if (it != t->methods.end ())
+    return it->second;
+  if (t->generic_of)
+    {
+      auto jt = t->generic_of->methods.find (name);
+      if (jt != t->generic_of->methods.end ())
+	{
+	  FnInfo *g = jt->second;
+	  /* A structured receiver pattern (Expect[[]T]) binds its own
+	     parameters, at the call.  */
+	  if (g->structured_recv)
+	    return g;
+	  /* Instantiate with the receiver's arguments; any extra generic
+	     parameters of the method stay generic and are inferred at the
+	     call.  */
+	  std::vector<VType *> args;
+	  std::vector<std::string> &tps = t->generic_of->generic_params;
+	  bool all = true;
+	  for (auto &gp : g->generic_params)
+	    {
+	      bool found = false;
+	      for (size_t i = 0; i < tps.size () && i < t->elems.size (); i++)
+		if (tps[i] == gp)
+		  {
+		    args.push_back (t->elems[i]);
+		    found = true;
+		  }
+	      if (!found)
+		all = false;
+	    }
+	  if (all)
+	    return instantiate_fn (g, args, UNKNOWN_LOCATION);
+	  /* Partially generic: return a template with the receiver
+	     substitution recorded.  */
+	  FnInfo *p = new FnInfo (*g);
+	  p->instances.clear ();
+	  std::vector<std::string> rest;
+	  for (size_t i = 0; i < tps.size () && i < t->elems.size (); i++)
+	    p->subst[tps[i]] = t->elems[i];
+	  for (auto &gp : g->generic_params)
+	    if (!p->subst.count (gp))
+	      rest.push_back (gp);
+	  p->generic_params = rest;
+	  p->resolved = false;
+	  p->params.clear ();
+	  p->param_mut.clear ();
+	  p->param_names.clear ();
+	  p->symbol = g->symbol;
+	  for (auto *a : t->elems)
+	    p->symbol += "_" + a->cname;
+	  t->methods[name] = p;
+	  return p;
+	}
+    }
+  return nullptr;
+}
+
+FnInfo *
+find_method (VType *t, const std::string &name, VType **found_on,
+	     std::vector<std::string> *embed_path)
+{
+  if (!t)
+    return nullptr;
+  if (t->kind == TK_PTR)
+    t = t->elem;
+  VType *cur = t;
+  while (cur)
+    {
+      if (FnInfo *f = method_on (cur, name))
+	{
+	  if (found_on)
+	    *found_on = cur;
+	  return f;
+	}
+      if (cur->kind == TK_ALIAS)
+	{
+	  resolve_alias (cur);
+	  cur = cur->elem;
+	  if (cur && cur->kind == TK_PTR)
+	    cur = cur->elem;
+	  continue;
+	}
+      break;
+    }
+  /* Embedded structs.  */
+  VType *u = unalias (t);
+  if (u && u->kind == TK_STRUCT)
+    {
+      resolve_struct (u);
+      for (auto &fi : u->st->fields)
+	if (fi.is_embed)
+	  {
+	    std::vector<std::string> sub;
+	    FnInfo *f = find_method (fi.type, name, found_on, &sub);
+	    if (f)
+	      {
+		if (embed_path)
+		  {
+		    embed_path->push_back (fi.name);
+		    embed_path->insert (embed_path->end (), sub.begin (),
+					sub.end ());
+		  }
+		return f;
+	      }
+	  }
+    }
+  /* Generic array and map methods from builtin.  */
+  if (u && u->kind == TK_ARRAY && bt.array_struct)
+    {
+      if (FnInfo *f = method_on (bt.array_struct, name))
+	{
+	  if (found_on)
+	    *found_on = bt.array_struct;
+	  return f;
+	}
+    }
+  return nullptr;
+}
+
+ConstInfo *
+find_const (Module *m, const std::string &name)
+{
+  if (!m)
+    return nullptr;
+  auto it = m->consts.find (name);
+  return it == m->consts.end () ? nullptr : it->second;
+}
+
+/* ---------------------------------------------------------------------
+   Integer constant expressions.  */
+
+static long long parse_int_literal (const std::string &s, bool *ok);
+
+long long
+parse_int_text (const std::string &s, bool *ok)
+{
+  return parse_int_literal (s, ok);
+}
+
+static long long
+parse_int_literal (const std::string &s, bool *ok)
+{
+  unsigned long long v = 0;
+  int base = 10;
+  size_t i = 0;
+  if (s.size () > 2 && s[0] == '0')
+    {
+      if (s[1] == 'x')
+	base = 16, i = 2;
+      else if (s[1] == 'b')
+	base = 2, i = 2;
+      else if (s[1] == 'o')
+	base = 8, i = 2;
+    }
+  for (; i < s.size (); i++)
+    {
+      int d;
+      char c = s[i];
+      if (c >= '0' && c <= '9')
+	d = c - '0';
+      else if (c >= 'a' && c <= 'f')
+	d = c - 'a' + 10;
+      else if (c >= 'A' && c <= 'F')
+	d = c - 'A' + 10;
+      else
+	{
+	  *ok = false;
+	  return 0;
+	}
+      if (d >= base)
+	{
+	  *ok = false;
+	  return 0;
+	}
+      v = v * base + d;
+    }
+  return (long long) v;
+}
+
+long long
+const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
+{
+  if (!e)
+    {
+      *ok = false;
+      return 0;
+    }
+  /* Values computed by compile-time evaluation.  */
+  long long cv;
+  if (ctfe_int_value (e, &cv))
+    return cv;
+  switch (e->kind)
+    {
+    case E_INT:
+      return parse_int_literal (e->name, ok);
+    case E_CHAR:
+      {
+	int len;
+	return utf8_decode ((const unsigned char *) e->name.data (),
+			    e->name.size (), &len);
+      }
+    case E_BOOL:
+      return e->flag;
+    case E_PAREN:
+      return const_int_value (e->a, ctx, ok);
+    case E_PREFIX:
+      {
+	long long v = const_int_value (e->a, ctx, ok);
+	switch (e->op)
+	  {
+	  case T_MINUS: return -v;
+	  case T_PLUS: return v;
+	  case T_TILDE: return ~v;
+	  case T_NOT: return !v;
+	  default: *ok = false; return 0;
+	  }
+      }
+    case E_INFIX:
+      {
+	long long a = const_int_value (e->a, ctx, ok);
+	long long b = const_int_value (e->b, ctx, ok);
+	if (!*ok)
+	  return 0;
+	switch (e->op)
+	  {
+	  case T_PLUS: return a + b;
+	  case T_MINUS: return a - b;
+	  case T_STAR: return a * b;
+	  case T_SLASH: if (b == 0) { *ok = false; return 0; } return a / b;
+	  case T_PERCENT: if (b == 0) { *ok = false; return 0; } return a % b;
+	  case T_SHL: return b >= 64 ? 0 : (long long) ((unsigned long long) a << b);
+	  case T_SHR: return b >= 64 ? 0 : a >> b;
+	  case T_USHR: return b >= 64 ? 0 : (long long) ((unsigned long long) a >> b);
+	  case T_AMP: return a & b;
+	  case T_PIPE: return a | b;
+	  case T_CARET: return a ^ b;
+	  case T_POW:
+	    {
+	      long long r = 1;
+	      for (long long i = 0; i < b; i++)
+		r *= a;
+	      return r;
+	    }
+	  default: *ok = false; return 0;
+	  }
+      }
+    case E_IDENT:
+      {
+	Module *m = ctx.mod;
+	ConstInfo *c = find_const (m, e->name);
+	if (!c && comp.builtin)
+	  c = find_const (comp.builtin, e->name);
+	if (c && c->decl && !c->resolving)
+	  {
+	    c->resolving = true;
+	    TypeCtx sub;
+	    sub.mod = c->mod;
+	    sub.file = c->decl->file;
+	    long long v = const_int_value (c->decl->value, sub, ok);
+	    c->resolving = false;
+	    return v;
+	  }
+	*ok = false;
+	return 0;
+      }
+    case E_SELECTOR:
+      {
+	/* mod.const or Enum.value or C.CONST.  */
+	if (e->a && e->a->kind == E_IDENT)
+	  {
+	    Module *m = nullptr;
+	    if (ctx.file)
+	      {
+		FileScope &fs = file_scope (ctx.file);
+		auto it = fs.aliases.find (e->a->name);
+		if (it != fs.aliases.end ())
+		  m = it->second;
+	      }
+	    if (m)
+	      {
+		ConstInfo *c = find_const (m, e->name);
+		if (c && !c->resolving)
+		  {
+		    c->resolving = true;
+		    TypeCtx sub;
+		    sub.mod = c->mod;
+		    sub.file = c->decl->file;
+		    long long v = const_int_value (c->decl->value, sub, ok);
+		    c->resolving = false;
+		    return v;
+		  }
+	      }
+	    VType *t = lookup_type_name ("", e->a->name, ctx, e->loc, true);
+	    if (t && t->kind == TK_ENUM)
+	      {
+		resolve_enum (t);
+		for (size_t i = 0; i < t->en->names.size (); i++)
+		  if (t->en->names[i] == e->name)
+		    return t->en->values[i];
+	      }
+	  }
+	*ok = false;
+	return 0;
+      }
+    case E_CALL:
+      {
+	/* Casts such as int(x), u8(x).  */
+	if (e->args.size () == 1 && e->a && e->a->kind == E_IDENT
+	    && primitive_type (e->a->name))
+	  return const_int_value (e->args[0], ctx, ok);
+	*ok = false;
+	return 0;
+      }
+    case E_SIZEOF:
+      {
+	VType *t = nullptr;
+	if (e->type)
+	  t = resolve_type (e->type, ctx);
+	if (!t || is_error (t))
+	  {
+	    *ok = false;
+	    return 0;
+	  }
+	tree gt = gcc_type (t);
+	if (!TYPE_SIZE_UNIT (gt) || !tree_fits_shwi_p (TYPE_SIZE_UNIT (gt)))
+	  {
+	    *ok = false;
+	    return 0;
+	  }
+	return tree_to_shwi (TYPE_SIZE_UNIT (gt));
+      }
+    default:
+      *ok = false;
+      return 0;
+    }
+}
+
+/* ---------------------------------------------------------------------
+   Interface satisfaction.  */
+
+static bool
+same_type (VType *a, VType *b)
+{
+  return a == b || unalias (a) == unalias (b);
+}
+
+bool
+type_implements (VType *t, VType *iface, std::string *why)
+{
+  resolve_iface (iface);
+  if (t->kind == TK_PTR)
+    t = t->elem;
+  if (t->kind == TK_IFACE)
+    {
+      resolve_iface (t);
+      for (auto &m : iface->iface->methods)
+	{
+	  bool found = false;
+	  for (auto &n : t->iface->methods)
+	    if (n.name == m.name)
+	      found = true;
+	  if (!found)
+	    {
+	      if (why)
+		*why = "missing method `" + m.name + "`";
+	      return false;
+	    }
+	}
+      return true;
+    }
+  for (auto &m : iface->iface->methods)
+    {
+      FnInfo *f = find_method (t, m.name, nullptr);
+      if (!f)
+	{
+	  if (why)
+	    *why = "missing method `" + m.name + "`";
+	  return false;
+	}
+      if (f->is_generic && f->generic_params.size () > 0 && !f->generic_of)
+	continue;
+      resolve_fn (f);
+      if (f->params.size () != m.params.size ())
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` has a different number of "
+		   "parameters";
+	  return false;
+	}
+      for (size_t i = 0; i < m.params.size (); i++)
+	if (!same_type (f->params[i], m.params[i])
+	    && m.params[i]->kind != TK_GENERIC)
+	  {
+	    if (why)
+	      *why = "method `" + m.name + "` has different parameter types";
+	    return false;
+	  }
+      if (!same_type (f->ret, m.ret) && m.ret->kind != TK_GENERIC)
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` has a different return type";
+	  return false;
+	}
+      if (m.is_mut && !f->recv_mut && !f->recv_ptr)
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` must have a `mut` receiver";
+	  return false;
+	}
+    }
+  VType *u = unalias (t);
+  for (auto &fi : iface->iface->fields)
+    {
+      bool found = false;
+      if (u->kind == TK_STRUCT)
+	{
+	  resolve_struct (u);
+	  std::function<bool (VType *)> has = [&] (VType *s) -> bool {
+	    resolve_struct (s);
+	    for (auto &f : s->st->fields)
+	      {
+		if (f.name == fi.name && same_type (f.type, fi.type))
+		  return true;
+		if (f.is_embed && unalias (f.type)->kind == TK_STRUCT
+		    && has (unalias (f.type)))
+		  return true;
+	      }
+	    return false;
+	  };
+	  found = has (u);
+	}
+      if (!found)
+	{
+	  if (why)
+	    *why = "missing field `" + fi.name + "`";
+	  return false;
+	}
+    }
+  return true;
+}
+
+} // namespace vfe

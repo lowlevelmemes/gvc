@@ -1,0 +1,543 @@
+\input texinfo @c -*-texinfo-*-
+@setfilename gvc.info
+@settitle The GNU V Compiler
+
+@c Create a separate index for command line options
+@defcodeindex op
+@c Merge the standard indexes into a single one.
+@syncodeindex fn cp
+@syncodeindex vr cp
+@syncodeindex ky cp
+@syncodeindex pg cp
+@syncodeindex tp cp
+
+@include gcc-common.texi
+
+@c Copyright years for this manual.
+@set copyrights-v 2026
+
+@copying
+@c man begin COPYRIGHT
+Copyright @copyright{} @value{copyrights-v} Free Software Foundation, Inc.
+
+Permission is granted to copy, distribute and/or modify this document
+under the terms of the GNU Free Documentation License, Version 1.3 or
+any later version published by the Free Software Foundation; with no
+Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts.
+A copy of the license is included in the
+@c man end
+section entitled ``GNU Free Documentation License''.
+@ignore
+@c man begin COPYRIGHT
+man page gfdl(7).
+@c man end
+@end ignore
+@end copying
+
+@ifinfo
+@format
+@dircategory Software development
+@direntry
+* gvc: (gvc).               A GCC-based compiler for the V language
+@end direntry
+@end format
+
+@insertcopying
+@end ifinfo
+
+@titlepage
+@title The GNU V Compiler
+@versionsubtitle
+
+@page
+@vskip 0pt plus 1filll
+Published by the Free Software Foundation @*
+51 Franklin Street, Fifth Floor@*
+Boston, MA 02110-1301, USA@*
+@sp 1
+@insertcopying
+@end titlepage
+@contents
+@page
+
+@node Top
+@top Introduction
+
+This manual describes how to use @command{gvc}, the GNU compiler for
+the V programming language.  @command{gvc} compiles V source files
+directly to object code with GCC, without translating them to C first,
+and works like @command{gcc}: it compiles, assembles and links, and it
+does not manage packages.  For the V language itself, see
+@uref{https://docs.vlang.io/}.
+
+@menu
+* Invoking gvc::                How to run gvc.
+* Programs and Modules::        Building programs out of V modules.
+* Freestanding Programs::       V without an operating system.
+* Compile-time Evaluation::     How $comptime is implemented.
+* V Implementation::            User-visible implementation details.
+* Copying::                     The GNU General Public License.
+* GNU Free Documentation License::
+                                How you can share and copy this manual.
+* Option Index::                Index of command line options.
+* Keyword Index::               Index of concepts.
+@end menu
+
+@node Invoking gvc
+@chapter Invoking gvc
+
+@c man title gvc A GCC-based compiler for the V language
+
+@ignore
+@c man begin SYNOPSIS gvc
+gvc [@option{-c}|@option{-S}] [@option{-g}] [@option{-O}@var{level}]
+    [@option{-I}@var{dir}@dots{}] [@option{-D}@var{name}[=@var{value}]@dots{}]
+    [@option{-fv-}@var{option}@dots{}] [@option{-ffreestanding}]
+    [@option{-o} @var{outfile}] @var{infile}@dots{}
+
+Only the most useful options are listed here; see below for the
+remainder.
+@c man end
+@c man begin SEEALSO
+gpl(7), gfdl(7), fsf-funding(7), gcc(1)
+and the Info entries for @file{gvc} and @file{gcc}.
+@c man end
+@end ignore
+
+@c man begin DESCRIPTION gvc
+
+The @command{gvc} command is the GNU compiler for the V language and
+supports many of the same options as @command{gcc}.  @xref{Option Summary, ,
+Option Summary, gcc, Using the GNU Compiler Collection (GCC)}.
+This manual only documents the options specific to @command{gvc}.
+
+All the @file{.v} files given on one command line make up one V module
+and are compiled together, into one object file with @option{-c}.  The
+module that contains @code{fn main} is linked into a program; other
+modules are compiled with @option{-c} and their object files are given
+on the command line that links the program.  @xref{Programs and Modules}.
+
+@c man end
+
+@menu
+* Input and Output files::  Controlling the kind of output.
+* Runtime Options::         Options controlling the V run time.
+* Directory Options::       Where to find modules.
+* Code Generation::         Options affecting the generated code.
+* Warnings::                Options controlling warnings.
+* Linking::                 Options for linking.
+@end menu
+
+@c man begin OPTIONS
+
+@node Input and Output files
+@section Input and Output files
+@cindex suffixes for V source
+@cindex V source file suffixes
+
+For any given input file, the file name suffix determines what kind of
+compilation is done.  The following kinds of input file names are
+supported:
+
+@table @gcctabopt
+@item @var{file}.v
+V source files.  Files whose names end in @file{_test.v} are test files
+(@pxref{Code Generation, @option{-fv-test}}).
+@end table
+
+File names that select a target, as V describes them, are honored when
+@command{gvc} loads a module from a directory: @file{_linux.v},
+@file{_nix.v}, @file{_default.v} and the like, @file{.c.v} files, and
+@file{_d_@var{flag}.v} and @file{_notd_@var{flag}.v} files (selected by
+@option{-D}@var{flag}).  @file{.js.v} and @file{.native.v} files are
+skipped.  Files named on the command line are always compiled.
+
+@node Runtime Options
+@section Runtime Options
+@cindex options, runtime
+
+@table @gcctabopt
+
+@opindex fv-gc
+@item -fv-gc=boehm
+@itemx -fv-gc=none
+Select how the program manages heap memory.  With @samp{boehm}, the
+default, memory is managed by the Boehm-Demers-Weiser garbage collector
+(@code{libgc}); with @samp{none}, it is allocated with @code{malloc}
+and never collected, like @option{-gc none} of the official V compiler.
+This only matters for the module that contains @code{fn main}.
+
+@opindex fbounds-check
+@opindex fno-bounds-check
+@item -fno-bounds-check
+Do not check array, string and slice indexes at run time.  Indexes are
+checked by default; functions marked @code{@@[direct_array_access]} are
+never checked.
+
+@opindex fassert
+@opindex fno-assert
+@item -fno-assert
+Do not compile @code{assert} statements, except in test files compiled
+with @option{-fv-test}.  Assertions are compiled by default.
+
+@opindex fv-ctfe-time-limit
+@item -fv-ctfe-time-limit=@var{seconds}
+Stop a compile-time evaluation that runs for longer than @var{seconds}
+of processor time, 60 by default.  @xref{Compile-time Evaluation}.
+
+@end table
+
+The official V compiler's @option{-prod} option has no counterpart:
+the @command{gcc} options do what it does.  Optimize with
+@option{-O2} or @option{-O3} and @option{-flto}, turn warnings into
+errors with @option{-Werror}, leave out assertions with
+@option{-fno-assert}, and define @code{prod} with @option{-Dprod} for
+code that tests @code{$if prod}.
+
+@node Directory Options
+@section Options for Directory Search
+@cindex directory options
+@cindex options, directory search
+@cindex search path
+
+@table @gcctabopt
+
+@opindex I
+@item -I@var{dir}
+Search @var{dir} for imported modules.  An import of @code{a.b} is
+looked for as the directory @file{a/b} in the directory of the first
+source file, then in the @option{-I} directories, then in the V library
+directories.
+
+@opindex nostdinc
+@item -nostdinc
+Do not search the installed V library.  Another copy of it can then be
+named with @option{-I}: a directory that provides the @code{builtin}
+module holds the V library, whose modules are taken to be compiled into
+@code{libv}.
+
+@end table
+
+@node Code Generation
+@section Code Generation
+@cindex options, code generation
+
+In addition to the many @command{gcc} options controlling code
+generation, @command{gvc} has the following options.
+
+@table @gcctabopt
+
+@opindex D
+@item -D@var{name}
+@itemx -D@var{name}=@var{value}
+Define @var{name}, like @option{-d} of the official V compiler: it makes
+@code{$if @var{name} ?} true, selects @file{_d_@var{name}.v} files, and
+gives the value of @code{$d('@var{name}', @var{default})}.
+
+@cindex module path
+The name @code{vmodule_path} is special: @option{-Dvmodule_path=a.b}
+compiles the module of the files on the command line as the module
+@code{a.b}, for modules that are imported with a dotted path.
+@xref{Programs and Modules}.
+
+@cindex @code{$if} options
+The options of @code{$if} that the official V compiler sets from its
+own command line follow the corresponding @command{gcc} options:
+@code{debug} is true with @option{-g}, @code{fast_math} with
+@option{-ffast-math}, @code{freestanding} with @option{-ffreestanding},
+@code{no_bounds_checking} with @option{-fno-bounds-check},
+@code{no_main} with @option{-fno-v-main} and @code{test} with
+@option{-fv-test}.  Others, such as @code{prod}, are true when they are
+defined with @option{-D}.
+
+@opindex fv-test
+@item -fv-test
+Compile a test file: @code{$if test} is true, and a @code{main} that
+runs @code{testsuite_begin}, every function whose name starts with
+@code{test_}, and @code{testsuite_end} is generated.
+
+@opindex fv-main
+@opindex fno-v-main
+@item -fno-v-main
+Do not generate the C @code{main} function for the module that contains
+@code{fn main}.  With @option{-ffreestanding}, the entry point that
+initializes the run time and the modules and runs @code{fn main} is then
+named @code{v_main (int argc, char **argv)}, for the program's own
+start-up code to call.
+
+@opindex ffreestanding
+@item -ffreestanding
+Compile and link a program that does not use the C library.
+@xref{Freestanding Programs}.  Without @option{-fexceptions}, it also
+turns off the unwinding that lets panics run deferred code.
+
+@opindex fdump-v-ast
+@item -fdump-v-ast
+Dump the parsed syntax tree to the standard error.
+
+@end table
+
+@node Warnings
+@section Warnings
+@cindex options to control warnings
+@cindex warning messages
+@cindex messages, warning
+
+V reports most problems as errors.  @command{gvc} accepts the warning
+options of @command{gcc}; @option{-Wall}, @option{-Wextra} and
+@option{-Wunused-variable} are accepted for compatibility with build
+systems and currently do not add V specific warnings.
+
+@node Linking
+@section Options for Linking
+@cindex options, linking
+@cindex linking, static
+
+These options come into play when the compiler links object files into
+an executable output file.  They are meaningless if the compiler is not
+doing a link step.
+
+@table @gcctabopt
+
+@opindex static-libv
+@item -static-libv
+Link @code{libv}, the V run-time library, statically.  This is the
+default.
+
+@opindex shared-libv
+@item -shared-libv
+Link @code{libv} dynamically.
+
+@opindex nolibv
+@item -nolibv
+Do not link @code{libv}.
+
+@end table
+
+With @option{-ffreestanding}, and with @option{-nostdlib}, @code{libvcore}
+is linked instead of @code{libv}.  @xref{Freestanding Programs}.
+
+@c man end
+
+@node Programs and Modules
+@chapter Programs and Modules
+@cindex modules
+
+A V program is made of modules: directories of @file{.v} files, each
+declaring the same @code{module}.  @command{gvc} compiles one module at
+a time, from all its files given on the command line, and reads the
+source files of the modules that it imports to learn their
+declarations.  The modules of the V library are compiled into
+@code{libv}; other modules are compiled by their own @command{gvc}
+command and linked into the program:
+
+@smallexample
+gvc -c -O2 helper/*.v -o helper.o
+gvc -O2 main.v helper.o -o program
+@end smallexample
+
+A module imported with a dotted path, such as @code{import app.net},
+must be compiled with that path:
+
+@smallexample
+gvc -c -Dvmodule_path=app.net app/net/*.v -o app-net.o
+@end smallexample
+
+Each module's object file defines the functions of the module, with
+names of the form @code{@var{module}__@var{name}}, and a function that
+initializes the module.  The module's constants that need code to
+compute them are computed there, before @code{main} runs, and its
+@code{init} function, if any, is called; @code{cleanup} functions run
+when the program exits, in the reverse order.
+
+Script mode is supported: in the @code{main} module, statements outside
+of functions make up an implicit @code{fn main}.
+
+@node Freestanding Programs
+@chapter Freestanding Programs
+@cindex freestanding
+@cindex glue functions
+@cindex libvcore
+
+With @option{-ffreestanding}, @command{gvc} compiles programs that run
+without an operating system or C library, such as kernels and firmware.
+The program is linked with @code{libvcore} instead of @code{libv}:
+@code{libvcore} contains the V run time and the V library modules that
+need nothing from the environment (@code{builtin}, @code{math},
+@code{strings}, @code{strconv}, @code{time}, @code{sync}, @code{rand}),
+and talks to the environment only through @dfn{glue functions} that the
+program provides, declared in @file{v-glue.h}:
+
+@table @code
+@item void *__v_glue_alloc (size_t size, int noscan)
+Return @var{size} bytes of zeroed memory.  @var{noscan} says that the
+memory will hold no pointers.  Required.
+@item void *__v_glue_realloc (void *p, size_t old_size, size_t new_size)
+@itemx void __v_glue_free (void *p)
+Resize and free memory from @code{__v_glue_alloc}.  Required.
+@item void __v_glue_write (int fd, const void *buf, size_t len)
+Write output: @var{fd} is 1 for the standard output, 2 for the standard
+error.  Required.
+@item void __v_glue_exit (int code)
+Stop the program.  Required; it must not return.
+@item void *__v_glue_alloc_exec (size_t size)
+Memory that can hold machine code, for closures.  Optional: without it,
+closures that capture variables panic.
+@item long __v_glue_read (int fd, void *buf, size_t len)
+Input.  Optional.
+@item void *__v_glue_thread_create (void (*fn) (void *), void *arg)
+@itemx void __v_glue_thread_join (void *thread)
+@itemx void __v_glue_thread_yield (void)
+Threads, for @code{spawn}.  Optional: without them, @code{spawn}
+panics.
+@item void *__v_glue_mutex_new (void)
+@itemx void __v_glue_mutex_lock (void *mutex)
+@itemx void __v_glue_mutex_unlock (void *mutex)
+@itemx void *__v_glue_cond_new (void)
+@itemx void __v_glue_cond_wait (void *cond, void *mutex)
+@itemx int __v_glue_cond_timedwait (void *cond, void *mutex, int64_t ns)
+@itemx void __v_glue_cond_broadcast (void *cond)
+Locks and condition variables, for @code{shared} objects, channels and
+the @code{sync} module.  Optional: single-threaded programs work without
+them.
+@item int64_t __v_glue_time_ns (void)
+@itemx int64_t __v_glue_wall_time_ns (void)
+@itemx void __v_glue_sleep_ns (int64_t ns)
+@itemx int __v_glue_utc_offset (int64_t unix_seconds)
+Clocks, for the @code{time} module.  Optional.
+@end table
+
+The program also provides the C functions that GCC may call:
+@code{memcpy}, @code{memmove}, @code{memset}, @code{memcmp} and
+@code{strlen}, and its start-up code calls @code{main} (or
+@code{v_main}, with @option{-fno-v-main}).  For example, for a static Linux
+program that makes system calls itself:
+
+@smallexample
+gvc -ffreestanding -nostdlib -static prog.v glue.c -o prog
+@end smallexample
+
+Every V feature works in freestanding programs, given the glue it needs;
+panics stop the program after printing their message, unless the program
+is compiled with @option{-fexceptions} and linked with an unwinder (for
+example with @option{-lgcc_eh}), in which case deferred code runs and
+@code{recover} works.
+
+@node Compile-time Evaluation
+@chapter Compile-time Evaluation
+@cindex $comptime
+@cindex compile-time evaluation
+
+V runs ordinary V code during compilation: the value of
+@code{$comptime(@var{expr})}, the initializers of constants and enum
+members that call functions marked @code{@@[comptime]}, and module-scope
+@code{$comptime(@var{f}())} statements.  @command{gvc} evaluates them
+natively: it compiles the module being compiled into a helper program
+that contains the code these requests reach and that writes their
+values, links it with @code{libv} and with the imported modules (which
+it compiles too), runs it, and embeds the values in the program as
+constants.  So computed constants can size fixed arrays and number enum
+members, and evaluation runs at the speed of compiled code.
+
+As the V documentation says, evaluation runs pure V code: printing,
+calling C functions and using mutable global variables stop it, as do
+panics and failed assertions; all are compilation errors at the request
+that started the evaluation.  Run-time values, such as local variables,
+cannot be used in a request, except in type queries like
+@code{sizeof}.  Values that exist only while the helper runs, such as
+references, functions and interfaces, cannot be embedded.
+
+Instead of a limit on the number of evaluation steps, the helper program
+gets a limit on processor time (@option{-fv-ctfe-time-limit}).  Because
+the helper runs on the machine that compiles, compile-time evaluation
+needs a native compiler: a cross compiler reports an error for each
+request.
+
+@node V Implementation
+@chapter Language Implementation
+@cindex implementation
+
+@command{gvc} implements V as the V documentation describes it.  This
+chapter describes where it differs from the official V compiler, which
+translates V to C.
+
+@section C interoperability
+@cindex C interoperability
+
+@command{gvc} has no C compiler behind it, so @code{#include},
+@code{#flag}, @code{#pkgconfig} and the other @code{#} directives are
+errors.  C functions, types and globals are used as V describes, by
+declaring them in V (@code{fn C.name(@dots{})}, @code{struct C.Name}
+@{@dots{}@}, @code{@@[c_extern] __global}) and linking the libraries
+that define them with the usual linker options.  @code{C.} functions
+that GCC knows as builtins (@code{C.sqrt}, the atomic functions of V's
+@file{atomic.h}@dots{}) are compiled inline.  V functions are callable
+from C by their symbol names, @code{@var{module}__@var{name}}, or by
+the name given with @code{@@[export]}.
+
+@section Memory and run time
+@cindex garbage collection
+
+V's @code{int} is as wide as a pointer.  Integer arithmetic wraps on
+overflow, as V specifies; there is no counterpart of the official
+compiler's @option{-check-overflow}, but @option{-ftrapv} makes signed
+overflow trap, and @option{-fno-wrapv}
+@option{-fsanitize=signed-integer-overflow} reports it.
+@code{__global} declarations are always accepted, without the official
+compiler's @option{-enable-globals}.  Heap memory is managed by the
+Boehm garbage collector unless @option{-fv-gc=none} is given.  Panics
+unwind the stack with GCC's exception handling, so that deferred code
+runs and @code{recover} works, as in the C backend of the official
+compiler.  Inline @code{asm} blocks are compiled as GNU extended
+@code{asm} statements, as V's C backend writes them.
+
+@section Library
+@cindex standard library
+
+@code{libv} provides the modules @code{builtin}, @code{math},
+@code{strings}, @code{strconv}, @code{time}, @code{sync}, @code{rand} and
+@code{os}.  Other modules of the official V library are not provided;
+modules that need a C compiler (@code{json2}, @code{net.http},
+@code{db.sqlite}@dots{}) and the ORM's @code{sql} blocks are not
+supported.
+
+@section Features of the official compiler that are tools
+@cindex unsupported features
+
+@command{gvc} is a compiler, not a build tool or package manager:
+@command{v install}, @command{v fmt}, @command{v test} and the other
+commands of the official V tool have no equivalent, nor do
+@code{$tmpl}, @code{$html}, hot code reloading (@code{@@[live]}) and the
+@code{$dbg} debugger (use @command{gdb}; @code{$dbg} is ignored with a
+warning).
+
+@include gpl_v3.texi
+
+@c ---------------------------------------------------------------------
+@c GFDL
+@c ---------------------------------------------------------------------
+
+@include fdl.texi
+
+@c ---------------------------------------------------------------------
+@c Indexes
+@c ---------------------------------------------------------------------
+
+@node Option Index
+@unnumbered Option Index
+
+@command{gvc}'s command line options are indexed here without any
+initial @samp{-} or @samp{--}.  Where an option has both positive and
+negative forms (such as @option{-f@var{option}} and
+@option{-fno-@var{option}}), relevant entries in the manual are indexed
+under the most appropriate form; it may sometimes be useful to look up
+both forms.
+
+@printindex op
+
+@node Keyword Index
+@unnumbered Keyword Index
+
+@printindex cp
+
+@bye

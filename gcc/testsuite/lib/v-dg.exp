@@ -1,0 +1,65 @@
+# Copyright (C) 2026 Free Software Foundation, Inc.
+
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with GCC; see the file COPYING3.  If not see
+# <http://www.gnu.org/licenses/>.
+
+load_lib gcc-dg.exp
+
+# Define v callbacks for dg.exp.
+
+proc v-dg-test { prog do_what extra_tool_flags } {
+    return [gcc-dg-test-1 v_target_compile $prog $do_what $extra_tool_flags]
+}
+
+proc v-dg-prune { system text } {
+    return [gcc-dg-prune $system $text]
+}
+
+# Utility routines.
+
+# Modified dg-runtest that runs tests in both C-like modes: execution
+# tests are run at every optimization level in V_TORTURE_OPTIONS, other
+# tests only once.
+
+proc v-dg-runtest { testcases flags default-extra-flags } {
+    global runtests
+    global V_TORTURE_OPTIONS
+
+    if ![info exists V_TORTURE_OPTIONS] {
+	set V_TORTURE_OPTIONS [list { -O0 } { -O2 } { -O2 -g } ]
+    }
+
+    foreach test $testcases {
+	# If we're only testing specific files and this isn't one of
+	# them, skip it.
+	if ![runtest_file_p $runtests $test] {
+	    continue
+	}
+
+	# Look if this is a dg-do run test, in which case we cycle
+	# through the option list, otherwise we don't.
+	if [expr [search_for $test "dg-do run"]] {
+	    set option_list $V_TORTURE_OPTIONS
+	} else {
+	    set option_list [list { -O0 } ]
+	}
+
+	set nshort [file tail [file dirname $test]]/[file tail $test]
+
+	foreach flags_t $option_list {
+	    verbose "Testing $nshort, $flags $flags_t" 1
+	    dg-test $test "$flags $flags_t" ${default-extra-flags}
+	}
+    }
+}

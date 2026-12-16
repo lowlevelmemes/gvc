@@ -1,0 +1,2857 @@
+/* v-lower.cc -- Lowering of V functions and statements to GENERIC.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "fold-const.h"
+#include "tree-iterator.h"
+#include "cgraph.h"
+#include "function.h"
+#include "toplev.h"
+#include "varasm.h"
+#include "attribs.h"
+#include "v-lower.h"
+
+namespace vfe {
+
+Module *start_compilation (unsigned n, const char **names);
+
+Value
+error_value ()
+{
+  Value v;
+  v.t = error_mark_node;
+  v.type = bt.err;
+  return v;
+}
+
+/* ---------------------------------------------------------------------
+   FnCtx.  */
+
+void
+FnCtx::add (tree stmt)
+{
+  if (stmt == NULL_TREE || stmt == error_mark_node)
+    return;
+  gcc_assert (!stmts.empty ());
+  append_to_statement_list_force (stmt, &stmts.back ());
+}
+
+void
+FnCtx::push_stmts ()
+{
+  stmts.push_back (alloc_stmt_list ());
+}
+
+tree
+FnCtx::pop_stmts ()
+{
+  tree t = stmts.back ();
+  stmts.pop_back ();
+  return t;
+}
+
+void
+FnCtx::push_scope ()
+{
+  scopes.emplace_back ();
+}
+
+void
+FnCtx::pop_scope ()
+{
+  scopes.pop_back ();
+}
+
+tree
+FnCtx::make_var (tree type, const char *name)
+{
+  tree v = build_decl (UNKNOWN_LOCATION, VAR_DECL,
+		       name ? get_identifier (name) : NULL_TREE, type);
+  DECL_CONTEXT (v) = fndecl;
+  TREE_USED (v) = 1;
+  if (!name)
+    {
+      DECL_ARTIFICIAL (v) = 1;
+      DECL_IGNORED_P (v) = 1;
+    }
+  vars.push_back (v);
+  return v;
+}
+
+LocalVar *
+FnCtx::declare (const std::string &name, VType *type, tree decl,
+		bool is_mut, location_t loc)
+{
+  LocalVar *lv = new LocalVar ();
+  lv->name = name;
+  lv->type = type;
+  lv->decl = decl;
+  lv->is_mut = is_mut;
+  lv->loc = loc;
+  if (scopes.empty ())
+    push_scope ();
+  scopes.back ().vars[name] = lv;
+  return lv;
+}
+
+LocalVar *
+FnCtx::lookup_var (const std::string &name)
+{
+  for (auto it = scopes.rbegin (); it != scopes.rend (); ++it)
+    {
+      auto f = it->vars.find (name);
+      if (f != it->vars.end ())
+	return f->second;
+    }
+  return nullptr;
+}
+
+const SmartCast *
+FnCtx::find_cast (const std::string &path)
+{
+  for (auto it = scopes.rbegin (); it != scopes.rend (); ++it)
+    for (auto c = it->casts.rbegin (); c != it->casts.rend (); ++c)
+      if (c->path == path)
+	return &*c;
+  return nullptr;
+}
+
+/* ---------------------------------------------------------------------
+   Helpers.  */
+
+tree
+build_bool (bool b)
+{
+  return b ? boolean_true_node : boolean_false_node;
+}
+
+tree
+size_cst (long long v)
+{
+  return size_int (v);
+}
+
+tree
+isize_cst (long long v)
+{
+  return build_int_cst (v_int_type (), v);
+}
+
+tree
+int_cst (VType *t, long long v)
+{
+  return build_int_cst (gcc_type (t), v);
+}
+
+tree
+build_call_n (tree fn, int n, ...)
+{
+  va_list ap;
+  va_start (ap, n);
+  vec<tree, va_gc> *args = NULL;
+  for (int i = 0; i < n; i++)
+    vec_safe_push (args, va_arg (ap, tree));
+  va_end (ap);
+  return build_call_vec_v (fn, args);
+}
+
+tree
+build_call_vec_v (tree fn, vec<tree, va_gc> *args)
+{
+  tree fntype = TREE_TYPE (fn);
+  tree addr = fn;
+  if (TREE_CODE (fn) == FUNCTION_DECL)
+    {
+      TREE_USED (fn) = 1;
+      addr = build1 (ADDR_EXPR, build_pointer_type (fntype), fn);
+    }
+  else
+    fntype = TREE_TYPE (fntype);
+  /* Convert arguments to the parameter types.  */
+  tree p = TYPE_ARG_TYPES (fntype);
+  unsigned n = vec_safe_length (args);
+  for (unsigned i = 0; i < n && p && TREE_VALUE (p) != void_type_node;
+       i++, p = TREE_CHAIN (p))
+    {
+      tree a = (*args)[i];
+      tree pt = TREE_VALUE (p);
+      if (a != error_mark_node && TREE_TYPE (a) != pt
+	  && TYPE_MAIN_VARIANT (TREE_TYPE (a)) != TYPE_MAIN_VARIANT (pt))
+	{
+	  if (AGGREGATE_TYPE_P (pt) || AGGREGATE_TYPE_P (TREE_TYPE (a)))
+	    (*args)[i] = fold_build1 (VIEW_CONVERT_EXPR, pt, a);
+	  else
+	    (*args)[i] = fold_convert (pt, a);
+	}
+    }
+  tree call = build_call_array_loc (input_location, TREE_TYPE (fntype), addr,
+				    n, n ? args->address () : nullptr);
+  return call;
+}
+
+tree
+build_alloc (tree size, bool noscan)
+{
+  return build_call_n (rt (noscan ? "__v_alloc_noscan" : "__v_alloc"), 1,
+		       fold_convert (v_int_type (), size));
+}
+
+tree
+build_stmt_list (std::vector<tree> &v)
+{
+  tree l = alloc_stmt_list ();
+  for (tree t : v)
+    append_to_statement_list_force (t, &l);
+  return l;
+}
+
+tree
+local_label (FnCtx &fc)
+{
+  tree l = build_decl (UNKNOWN_LOCATION, LABEL_DECL, NULL_TREE,
+		       void_type_node);
+  DECL_CONTEXT (l) = fc.fndecl;
+  DECL_ARTIFICIAL (l) = 1;
+  return l;
+}
+
+static tree
+goto_label (tree l)
+{
+  return build1 (GOTO_EXPR, void_type_node, l);
+}
+
+static tree
+label_stmt (tree l)
+{
+  return build1 (LABEL_EXPR, void_type_node, l);
+}
+
+tree
+build_panic (const std::string &msg, location_t loc)
+{
+  tree s = build_v_string (msg);
+  tree call = build_call_n (rt ("__v_panic"), 1, s);
+  SET_EXPR_LOCATION (call, loc);
+  return call;
+}
+
+tree
+build_panic_str (tree str, location_t loc)
+{
+  tree call = build_call_n (rt ("__v_panic"), 1, str);
+  SET_EXPR_LOCATION (call, loc);
+  return call;
+}
+
+std::string
+loc_file (location_t loc)
+{
+  expanded_location x = expand_location (loc);
+  return x.file ? x.file : "";
+}
+
+int
+loc_line (location_t loc)
+{
+  return expand_location (loc).line;
+}
+
+std::string
+fn_display_name (FnCtx &fc)
+{
+  if (!fc.fn)
+    return fc.mod ? fc.mod->path + ".init" : "init";
+  std::string m = fc.mod ? fc.mod->path : "main";
+  if (fc.fn->recv)
+    return m + "." + fc.fn->recv->name + "." + fc.fn->name;
+  return m + "." + fc.fn->name;
+}
+
+/* ---------------------------------------------------------------------
+   String literals.  */
+
+tree
+make_string_cst (const std::string &s)
+{
+  tree str = build_string (s.size () + 1, s.c_str ());
+  tree elt = build_index_type (size_int (s.size ()));
+  TREE_TYPE (str) = build_array_type (unsigned_char_type_node, elt);
+  TREE_CONSTANT (str) = 1;
+  TREE_READONLY (str) = 1;
+  TREE_STATIC (str) = 1;
+  return build_fold_addr_expr (str);
+}
+
+tree
+build_v_string_from (tree ptr, tree len, bool is_lit)
+{
+  tree st = gcc_string_type ();
+  vec<constructor_elt, va_gc> *v = NULL;
+  tree f = TYPE_FIELDS (st);
+  CONSTRUCTOR_APPEND_ELT (v, f, fold_convert (TREE_TYPE (f), ptr));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (v, f, fold_convert (TREE_TYPE (f), len));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (v, f, build_int_cst (TREE_TYPE (f), is_lit ? 1 : 0));
+  tree c = build_constructor (st, v);
+  if (TREE_CONSTANT (ptr) && TREE_CONSTANT (len))
+    TREE_CONSTANT (c) = 1;
+  return c;
+}
+
+tree
+build_v_string (const std::string &s)
+{
+  return build_v_string_from (make_string_cst (s), isize_cst (s.size ()),
+			      true);
+}
+
+tree
+build_string_literal_v (const std::string &s)
+{
+  return build_v_string (s);
+}
+
+/* ---------------------------------------------------------------------
+   Functions.  */
+
+static std::vector<std::function<void ()> > jobs;
+
+void
+queue_job (std::function<void ()> job)
+{
+  jobs.push_back (job);
+}
+
+tree
+new_function (const std::string &symbol, tree fntype, bool comdat,
+	      bool is_public)
+{
+  tree decl = build_decl (UNKNOWN_LOCATION, FUNCTION_DECL,
+			  get_identifier (symbol.c_str ()), fntype);
+  DECL_EXTERNAL (decl) = 0;
+  TREE_STATIC (decl) = 1;
+  TREE_PUBLIC (decl) = is_public;
+  DECL_CONTEXT (decl) = translation_unit_decl ();
+  tree res = build_decl (UNKNOWN_LOCATION, RESULT_DECL, NULL_TREE,
+			 TREE_TYPE (fntype));
+  DECL_ARTIFICIAL (res) = 1;
+  DECL_IGNORED_P (res) = 1;
+  DECL_CONTEXT (res) = decl;
+  DECL_RESULT (decl) = res;
+  if (comdat && is_public)
+    {
+      DECL_COMDAT (decl) = 1;
+      make_decl_one_only (decl, DECL_ASSEMBLER_NAME (decl));
+    }
+  return decl;
+}
+
+/* Mark every variable whose address is taken in a function body as
+   addressable, so that the gimplifier keeps it in memory.  */
+
+static tree
+mark_addr_taken (tree *tp, int *walk_subtrees, void *)
+{
+  tree t = *tp;
+  if (TREE_CODE (t) == ADDR_EXPR)
+    {
+      tree base = TREE_OPERAND (t, 0);
+      while (handled_component_p (base))
+	base = TREE_OPERAND (base, 0);
+      if (VAR_P (base) || TREE_CODE (base) == PARM_DECL
+	  || TREE_CODE (base) == RESULT_DECL)
+	TREE_ADDRESSABLE (base) = 1;
+    }
+  if (TYPE_P (t))
+    *walk_subtrees = 0;
+  return NULL_TREE;
+}
+
+void
+finish_function (tree fndecl, tree body, std::vector<tree> &vars)
+{
+  walk_tree_without_duplicates (&body, mark_addr_taken, NULL);
+  tree chain = NULL_TREE;
+  for (auto it = vars.rbegin (); it != vars.rend (); ++it)
+    {
+      DECL_CHAIN (*it) = chain;
+      chain = *it;
+    }
+  tree block = make_node (BLOCK);
+  BLOCK_VARS (block) = chain;
+  BLOCK_SUPERCONTEXT (block) = fndecl;
+  tree bind = build3 (BIND_EXPR, void_type_node, chain, body, block);
+  TREE_SIDE_EFFECTS (bind) = 1;
+  DECL_INITIAL (fndecl) = block;
+  DECL_SAVED_TREE (fndecl) = bind;
+  if (!DECL_STRUCT_FUNCTION (fndecl))
+    allocate_struct_function (fndecl, false);
+  current_function_decl = fndecl;
+  cgraph_node::finalize_function (fndecl, true);
+  current_function_decl = NULL_TREE;
+  set_cfun (NULL);
+}
+
+/* Build the GCC function type of F.  */
+
+static tree
+fn_gcc_type (FnInfo *f)
+{
+  resolve_fn (f);
+  std::vector<tree> ps;
+  if (f->recv && !f->is_static_method)
+    {
+      tree rt_ = gcc_type (f->recv);
+      if (f->recv_ptr)
+	rt_ = build_pointer_type (rt_);
+      if (f->recv_shared)
+	rt_ = gcc_type (shared_of (f->recv));
+      ps.push_back (rt_);
+    }
+  for (size_t i = 0; i < f->params.size (); i++)
+    {
+      tree pt = gcc_type (f->params[i]);
+      if (f->param_mut[i])
+	{
+	  if (f->decl && i < f->decl->sig.params.size ()
+	      && f->decl->sig.params[i].is_shared)
+	    pt = gcc_type (shared_of (f->params[i]));
+	  else
+	    pt = build_pointer_type (pt);
+	}
+      ps.push_back (pt);
+    }
+  tree args = NULL_TREE;
+  for (size_t i = ps.size (); i-- > 0;)
+    args = tree_cons (NULL_TREE, ps[i], args);
+  tree ret = gcc_type (f->ret);
+  if (f->c_variadic)
+    return build_function_type (ret, args);
+  return build_function_type (ret, chainon (args, void_list_node));
+}
+
+/* V names of the functions, by assembler name, for diagnostics.  Keyed
+   by string so that no tree is kept alive or outlived.  */
+static std::map<std::string, std::string> display_names;
+
+const char *
+v_display_name (const char *symbol)
+{
+  auto it = display_names.find (symbol);
+  return it == display_names.end () ? NULL : it->second.c_str ();
+}
+
+static void
+record_display_name (FnInfo *f)
+{
+  if (f->is_c || f->symbol.empty ())
+    return;
+  std::string n;
+  if (f->mod && !f->mod->name.empty ())
+    n = f->mod->name + ".";
+  if (f->recv)
+    {
+      std::string t = type_name (f->recv);
+      /* Imported receiver types already carry their module.  */
+      if (t.find ('.') != std::string::npos)
+	n = "";
+      n += t + ".";
+    }
+  n += f->name;
+  display_names[f->symbol] = n;
+}
+
+tree
+get_fn_decl (FnInfo *f)
+{
+  if (f->fndecl)
+    return f->fndecl;
+  record_display_name (f);
+  if (f->is_c && !f->emit_body)
+    {
+      /* C functions GCC knows as builtins (sqrt, popcount...).  */
+      auto it = c_builtins.find (f->symbol);
+      if (it != c_builtins.end ())
+	return f->fndecl = it->second;
+    }
+  tree fntype = fn_gcc_type (f);
+  tree decl;
+  if (f->emit_body)
+    decl = new_function (f->symbol, fntype, f->is_comdat);
+  else
+    {
+      decl = build_decl (UNKNOWN_LOCATION, FUNCTION_DECL,
+			 get_identifier (f->symbol.c_str ()), fntype);
+      DECL_EXTERNAL (decl) = 1;
+      TREE_PUBLIC (decl) = 1;
+      DECL_CONTEXT (decl) = translation_unit_decl ();
+    }
+  if (f->noreturn)
+    {
+      TREE_THIS_VOLATILE (decl) = 1;
+      TREE_SIDE_EFFECTS (decl) = 1;
+    }
+  if (f->decl)
+    {
+      const Attrs &a = f->decl->attrs;
+      if (find_attr (a, "inline"))
+	DECL_DECLARED_INLINE_P (decl) = 1;
+      if (find_attr (a, "noinline"))
+	DECL_UNINLINABLE (decl) = 1;
+      if (find_attr (a, "weak"))
+	DECL_WEAK (decl) = 1;
+      if (find_attr (a, "cold"))
+	DECL_ATTRIBUTES (decl)
+	  = tree_cons (get_identifier ("cold"), NULL_TREE,
+		       DECL_ATTRIBUTES (decl));
+      if (find_attr (a, "_constructor"))
+	DECL_STATIC_CONSTRUCTOR (decl) = 1;
+      if (find_attr (a, "_destructor"))
+	DECL_STATIC_DESTRUCTOR (decl) = 1;
+      if (find_attr (a, "_naked"))
+	DECL_ATTRIBUTES (decl)
+	  = tree_cons (get_identifier ("naked"), NULL_TREE,
+		       DECL_ATTRIBUTES (decl));
+      if (const Attr *sec = find_attr (a, "section"))
+	set_decl_section_name (decl, sec->arg.c_str ());
+      DECL_SOURCE_LOCATION (decl) = f->decl->loc;
+    }
+  f->fndecl = decl;
+  if (f->emit_body && !f->body_emitted)
+    {
+      bool queued = false;
+      for (auto *p : comp.pending_bodies)
+	if (p == f)
+	  queued = true;
+      if (!queued)
+	comp.pending_bodies.push_back (f);
+    }
+  return decl;
+}
+
+/* Collect the names whose address is taken with `&name` in a block, so
+   that those locals can be allocated on the heap.  */
+
+static tree mark_unwinding (FnCtx &fc, tree rest);
+static void collect_addr_taken_expr (Expr *e, std::set<std::string> &out);
+
+static void
+collect_addr_taken_block (Block *b, std::set<std::string> &out);
+
+static void
+collect_addr_taken_stmt (Stmt *s, std::set<std::string> &out)
+{
+  if (!s)
+    return;
+  for (auto *e : s->lhs)
+    collect_addr_taken_expr (e, out);
+  for (auto *e : s->rhs)
+    collect_addr_taken_expr (e, out);
+  collect_addr_taken_expr (s->expr, out);
+  collect_addr_taken_expr (s->msg, out);
+  collect_addr_taken_stmt (s->init, out);
+  collect_addr_taken_stmt (s->post, out);
+  collect_addr_taken_stmt (s->else_stmt, out);
+  collect_addr_taken_block (s->body, out);
+}
+
+static void
+collect_addr_taken_block (Block *b, std::set<std::string> &out)
+{
+  if (!b)
+    return;
+  for (auto *s : b->stmts)
+    collect_addr_taken_stmt (s, out);
+}
+
+static void
+collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
+{
+  if (!e)
+    return;
+  if (e->kind == E_PREFIX && e->op == T_AMP && e->a)
+    {
+      Expr *x = e->a;
+      while (x && (x->kind == E_PAREN))
+	x = x->a;
+      if (x && x->kind == E_IDENT && x->targs.empty ())
+	out.insert (x->name);
+    }
+  collect_addr_taken_expr (e->a, out);
+  collect_addr_taken_expr (e->b, out);
+  collect_addr_taken_expr (e->c, out);
+  for (auto *x : e->args)
+    collect_addr_taken_expr (x, out);
+  for (auto *x : e->rargs)
+    collect_addr_taken_expr (x, out);
+  collect_addr_taken_block (e->block, out);
+  for (auto &br : e->ifs)
+    {
+      collect_addr_taken_expr (br.cond, out);
+      collect_addr_taken_block (br.body, out);
+    }
+  for (auto &br : e->matches)
+    {
+      for (auto *p : br.patterns)
+	collect_addr_taken_expr (p, out);
+      collect_addr_taken_block (br.body, out);
+    }
+  for (auto &br : e->selects)
+    {
+      collect_addr_taken_stmt (br.stmt, out);
+      collect_addr_taken_block (br.body, out);
+    }
+  /* Anonymous functions have their own locals; captured variables are
+     copied, so they do not escape through the closure.  */
+}
+
+/* The set of heap-allocated locals of the function being lowered.  */
+static std::set<std::string> *heap_locals;
+
+static bool
+is_heap_local (const std::string &name)
+{
+  return heap_locals && heap_locals->count (name);
+}
+
+/* Declare a local variable NAME of type T, initialized with INIT (which
+   may be null for zero).  Returns the LocalVar.  */
+
+static LocalVar *
+declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
+	       bool is_mut, location_t loc)
+{
+  tree gt = gcc_type (t);
+  if (name != "_" && is_heap_local (name) && t->kind != TK_VOID)
+    {
+      /* The address of this local escapes: keep it on the heap.  */
+      tree pt = build_pointer_type (gt);
+      tree p = fc.make_var (pt, name.c_str ());
+      DECL_SOURCE_LOCATION (p) = loc;
+      tree alloc = fold_convert (pt, build_alloc (TYPE_SIZE_UNIT (gt),
+						  !type_contains_pointers (t)));
+      fc.add (build2 (MODIFY_EXPR, pt, p, alloc));
+      if (init)
+	fc.add (build2 (MODIFY_EXPR, gt, build_simple_mem_ref (p), init));
+      LocalVar *lv = fc.declare (name, t, p, is_mut, loc);
+      lv->is_ref = true;
+      return lv;
+    }
+  tree v = fc.make_var (gt, name == "_" ? nullptr : name.c_str ());
+  DECL_SOURCE_LOCATION (v) = loc;
+  if (init)
+    fc.add (build2 (MODIFY_EXPR, gt, v, init));
+  else
+    {
+      Value z = zero_val (t);
+      fc.add (build2 (MODIFY_EXPR, gt, v, z.t));
+    }
+  if (name == "_")
+    return nullptr;
+  return fc.declare (name, t, v, is_mut, loc);
+}
+
+/* Emit the body of the V function F.  */
+
+void
+emit_fn_body (FnInfo *f)
+{
+  if (f->body_emitted || !f->emit_body || !f->decl || !f->decl->body)
+    return;
+  f->body_emitted = true;
+  tree fndecl = get_fn_decl (f);
+  FnCtx fc;
+  fc.fn = f;
+  fc.mod = f->mod;
+  fc.file = f->decl->file;
+  fc.subst = f->subst;
+  fc.fndecl = fndecl;
+  fc.ret = f->ret;
+  if (find_attr (f->decl->attrs, "unsafe"))
+    fc.unsafe_depth++;
+  if (fc.file && fc.file->is_translated)
+    fc.unsafe_depth++;
+  std::set<std::string> heap;
+  collect_addr_taken_block (f->decl->body, heap);
+  std::set<std::string> *saved_heap = heap_locals;
+  heap_locals = &heap;
+
+  current_function_decl = fndecl;
+  allocate_struct_function (fndecl, false);
+  input_location = f->decl->loc;
+
+  fc.push_scope ();
+  fc.push_stmts ();
+
+  /* Parameters.  */
+  tree parms = NULL_TREE;
+  tree *pp = &parms;
+  tree argt = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
+  auto add_parm = [&] (const std::string &name, location_t loc) -> tree {
+    tree type = TREE_VALUE (argt);
+    argt = TREE_CHAIN (argt);
+    tree p = build_decl (loc, PARM_DECL,
+			 name.empty () || name == "_" ? NULL_TREE
+			 : get_identifier (name.c_str ()), type);
+    DECL_ARG_TYPE (p) = type;
+    DECL_CONTEXT (p) = fndecl;
+    TREE_USED (p) = 1;
+    *pp = p;
+    pp = &DECL_CHAIN (p);
+    return p;
+  };
+  if (f->recv && !f->is_static_method)
+    {
+      Param &r = f->decl->receiver;
+      tree p = add_parm (r.name, r.loc);
+      VType *rt_ = f->recv;
+      bool explicit_ptr = r.type && r.type->kind == TR_PTR;
+      if (f->recv_shared)
+	{
+	  LocalVar *lv = fc.declare (r.name, rt_, p, true, r.loc);
+	  lv->is_shared = true;
+	}
+      else if (explicit_ptr)
+	fc.declare (r.name, ptr_to (rt_), p, r.is_mut, r.loc);
+      else if (f->recv_ptr)
+	{
+	  LocalVar *lv = fc.declare (r.name, rt_, p, true, r.loc);
+	  lv->is_ref = true;
+	}
+      else
+	fc.declare (r.name, rt_, p, false, r.loc);
+    }
+  for (size_t i = 0; i < f->params.size (); i++)
+    {
+      Param &pd = f->decl->sig.params[i];
+      tree p = add_parm (pd.name, pd.loc);
+      if (pd.name.empty () || pd.name == "_")
+	continue;
+      if (pd.is_shared)
+	{
+	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
+	  lv->is_shared = true;
+	}
+      else if (f->param_mut[i])
+	{
+	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
+	  lv->is_ref = true;
+	}
+      else if (is_heap_local (pd.name))
+	{
+	  /* Copy the parameter to the heap if its address escapes.  */
+	  declare_local (fc, pd.name, f->params[i], p, false, pd.loc);
+	}
+      else
+	fc.declare (pd.name, f->params[i], p, false, pd.loc);
+    }
+  DECL_ARGUMENTS (fndecl) = parms;
+
+  /* The body.  */
+  fc.push_scope ();
+  fc.fn_body_stmts = &f->decl->body->stmts;
+  begin_recover (fc, f->decl->body);
+  lower_stmts (fc, f->decl->body->stmts, 0);
+  fc.pop_scope ();
+
+  tree body = fc.pop_stmts ();
+  if (!fc.fn_defers.empty ())
+    {
+      tree fin = alloc_stmt_list ();
+      for (auto it = fc.fn_defers.rbegin (); it != fc.fn_defers.rend (); ++it)
+	append_to_statement_list_force
+	  (build3 (COND_EXPR, void_type_node, it->first, it->second,
+		   build_empty_stmt (UNKNOWN_LOCATION)), &fin);
+      body = build2 (TRY_FINALLY_EXPR, void_type_node,
+		     mark_unwinding (fc, body), fin);
+      /* Initialize the flags first.  */
+      tree init = alloc_stmt_list ();
+      for (auto &d : fc.fn_defers)
+	append_to_statement_list_force
+	  (build2 (MODIFY_EXPR, boolean_type_node, d.first,
+		   boolean_false_node), &init);
+      append_to_statement_list_force (body, &init);
+      body = init;
+    }
+  body = finish_recover (fc, body, f->ret);
+  /* `fn main` falls off the end; other functions should not, but make
+     the end well defined.  */
+  if (f->ret && f->ret->kind != TK_VOID
+      && (f->ret->kind == TK_OPTION || f->ret->kind == TK_RESULT))
+    {
+      if (unalias (f->ret->elem)->kind == TK_VOID)
+	{
+	  /* `fn f() ! { ... }` may fall off the end: success.  */
+	  Value ok = wrap_option (fc, Value (NULL_TREE, bt.void_), f->ret,
+				  UNKNOWN_LOCATION);
+	  append_to_statement_list_force (build_return (fc, ok.t), &body);
+	}
+    }
+  fc.pop_scope ();
+  heap_locals = saved_heap;
+  finish_function (fndecl, body, fc.vars);
+}
+
+tree
+build_return (FnCtx &fc, tree val)
+{
+  if (!val || TREE_TYPE (TREE_TYPE (fc.fndecl)) == void_type_node)
+    {
+      if (val && TREE_SIDE_EFFECTS (val))
+	{
+	  tree l = alloc_stmt_list ();
+	  append_to_statement_list_force (val, &l);
+	  append_to_statement_list_force (build1 (RETURN_EXPR,
+						  void_type_node, NULL_TREE),
+					  &l);
+	  return l;
+	}
+      return build1 (RETURN_EXPR, void_type_node, NULL_TREE);
+    }
+  tree res = DECL_RESULT (fc.fndecl);
+  tree rt_ = TREE_TYPE (res);
+  if (TREE_TYPE (val) != rt_
+      && TYPE_MAIN_VARIANT (TREE_TYPE (val)) != TYPE_MAIN_VARIANT (rt_))
+    {
+      if (AGGREGATE_TYPE_P (rt_))
+	val = fold_build1 (VIEW_CONVERT_EXPR, rt_, val);
+      else
+	val = fold_convert (rt_, val);
+    }
+  return build1 (RETURN_EXPR, void_type_node,
+		 build2 (MODIFY_EXPR, rt_, res, val));
+}
+
+/* ---------------------------------------------------------------------
+   Statements.  */
+
+tree
+lower_block (FnCtx &fc, Block *b)
+{
+  fc.push_stmts ();
+  fc.push_scope ();
+  if (b)
+    lower_stmts (fc, b->stmts, 0);
+  fc.pop_scope ();
+  return fc.pop_stmts ();
+}
+
+
+/* ---------------------------------------------------------------------
+   Panic recovery.  A function whose defers call recover() gets two
+   flags: UNWINDING, set by an exception cleanup around the code each
+   defer protects, so that a defer knows whether a panic runs it, and
+   RECOVERED, set when its recover() stops the panic.  An exception
+   cleanup around the whole body then returns the zero value instead of
+   letting the panic go on.  Panics unwind with the GCC unwinder (see
+   libv/runtime/panic.c), which runs the defers as cleanups.  */
+
+static bool expr_walk (Expr *e, bool in_defer);
+static bool block_walk (Block *b, bool in_defer);
+
+static bool
+stmt_walk (Stmt *s, bool in_defer)
+{
+  if (!s)
+    return false;
+  if (s->kind == S_DEFER)
+    return block_walk (s->body, true);
+  for (auto *e : s->lhs)
+    if (expr_walk (e, in_defer))
+      return true;
+  for (auto *e : s->rhs)
+    if (expr_walk (e, in_defer))
+      return true;
+  return expr_walk (s->expr, in_defer) || expr_walk (s->msg, in_defer)
+	 || stmt_walk (s->init, in_defer) || stmt_walk (s->post, in_defer)
+	 || block_walk (s->body, in_defer)
+	 || stmt_walk (s->else_stmt, in_defer);
+}
+
+static bool
+block_walk (Block *b, bool in_defer)
+{
+  if (!b)
+    return false;
+  for (auto *s : b->stmts)
+    if (stmt_walk (s, in_defer))
+      return true;
+  return false;
+}
+
+/* Whether E contains, in a defer, a call of recover().  Function literals
+   are separate functions.  */
+
+static bool
+expr_walk (Expr *e, bool in_defer)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_FN_LIT || e->kind == E_LAMBDA)
+    return false;
+  if (in_defer && e->kind == E_CALL && e->a && e->a->kind == E_IDENT
+      && e->a->name == "recover" && e->a->mod.empty ())
+    return true;
+  if (expr_walk (e->a, in_defer) || expr_walk (e->b, in_defer)
+      || expr_walk (e->c, in_defer) || block_walk (e->block, in_defer))
+    return true;
+  for (auto *x : e->args)
+    if (expr_walk (x, in_defer))
+      return true;
+  for (auto *x : e->rargs)
+    if (expr_walk (x, in_defer))
+      return true;
+  for (auto &br : e->ifs)
+    if (expr_walk (br.cond, in_defer) || block_walk (br.body, in_defer))
+      return true;
+  for (auto &br : e->matches)
+    {
+      for (auto *p : br.patterns)
+	if (expr_walk (p, in_defer))
+	  return true;
+      if (block_walk (br.body, in_defer))
+	return true;
+    }
+  for (auto &br : e->selects)
+    if (stmt_walk (br.stmt, in_defer) || expr_walk (br.timeout, in_defer)
+	|| block_walk (br.body, in_defer))
+      return true;
+  return false;
+}
+
+bool
+defers_have_recover (Block *b)
+{
+  return block_walk (b, false);
+}
+
+/* Prepare FC for a function whose body is BODY.  */
+
+void
+begin_recover (FnCtx &fc, Block *body)
+{
+  if (!flag_exceptions || !defers_have_recover (body))
+    return;
+  fc.recover_fn = true;
+  fc.unwinding_var = fc.make_var (boolean_type_node);
+  fc.recovered_var = fc.make_var (boolean_type_node);
+  fc.add (build2 (MODIFY_EXPR, boolean_type_node, fc.unwinding_var,
+		  boolean_false_node));
+  fc.add (build2 (MODIFY_EXPR, boolean_type_node, fc.recovered_var,
+		  boolean_false_node));
+}
+
+/* REST protected by a defer: mark the panics that unwind through it.  */
+
+static tree
+mark_unwinding (FnCtx &fc, tree rest)
+{
+  if (!fc.recover_fn)
+    return rest;
+  /* The handler of a TRY_CATCH_EXPR that falls off its end continues
+     after it, as a catch would: resume the unwinding explicitly.  */
+  tree handler = alloc_stmt_list ();
+  append_to_statement_list_force (build2 (MODIFY_EXPR, boolean_type_node,
+					  fc.unwinding_var,
+					  boolean_true_node), &handler);
+  append_to_statement_list_force (build_call_n (rt ("__v_panic_resume"), 0),
+				  &handler);
+  return build2 (TRY_CATCH_EXPR, void_type_node, rest, handler);
+}
+
+/* Wrap the lowered BODY of a function returning RET.  */
+
+tree
+finish_recover (FnCtx &fc, tree body, VType *ret)
+{
+  if (!fc.recover_fn)
+    return body;
+  tree handler = alloc_stmt_list ();
+  append_to_statement_list_force (build_call_n (rt ("__v_panic_end"), 0),
+				  &handler);
+  tree zero = NULL_TREE;
+  if (ret && unalias (ret)->kind != TK_VOID)
+    zero = build_zero_cst (gcc_type (ret));
+  append_to_statement_list_force (build_return (fc, zero), &handler);
+  tree cond = build3 (COND_EXPR, void_type_node, fc.recovered_var, handler,
+		      build_call_n (rt ("__v_panic_resume"), 0));
+  return build2 (TRY_CATCH_EXPR, void_type_node, body, cond);
+}
+
+void
+lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
+{
+  for (size_t i = from; i < stmts.size (); i++)
+    {
+      Stmt *s = stmts[i];
+      if (s->kind == S_DEFER)
+	{
+	  bool saved = fc.in_defer;
+	  fc.in_defer = true;
+	  tree fin = lower_block (fc, s->body);
+	  fc.in_defer = saved;
+	  if (s->fn_scope && &stmts != fc.fn_body_stmts)
+	    {
+	      tree flag = fc.make_var (boolean_type_node);
+	      fc.add (build2 (MODIFY_EXPR, boolean_type_node, flag,
+			      boolean_true_node));
+	      fc.fn_defers.push_back (std::make_pair (flag, fin));
+	      continue;
+	    }
+	  fc.push_stmts ();
+	  lower_stmts (fc, stmts, i + 1);
+	  tree rest = mark_unwinding (fc, fc.pop_stmts ());
+	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
+	  return;
+	}
+      if (&stmts == fc.fn_body_stmts)
+	{
+	  /* A statement of the function body that registers defer(fn)
+	     blocks: they run, in reverse order, when the function returns,
+	     before the defers of the statements before it, like the defers
+	     written directly in the function body.  */
+	  size_t n0 = fc.fn_defers.size ();
+	  fc.push_stmts ();
+	  lower_stmt (fc, s);
+	  if (fc.fn_defers.size () == n0)
+	    {
+	      fc.add (fc.pop_stmts ());
+	      continue;
+	    }
+	  std::vector<std::pair<tree, tree> > mine (fc.fn_defers.begin () + n0,
+						    fc.fn_defers.end ());
+	  fc.fn_defers.resize (n0);
+	  lower_stmts (fc, stmts, i + 1);
+	  tree rest = mark_unwinding (fc, fc.pop_stmts ());
+	  tree fin = alloc_stmt_list ();
+	  for (auto it = mine.rbegin (); it != mine.rend (); ++it)
+	    {
+	      fc.add (build2 (MODIFY_EXPR, boolean_type_node, it->first,
+			      boolean_false_node));
+	      append_to_statement_list_force
+		(build3 (COND_EXPR, void_type_node, it->first, it->second,
+			 build_empty_stmt (UNKNOWN_LOCATION)), &fin);
+	    }
+	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
+	  return;
+	}
+      lower_stmt (fc, s);
+    }
+}
+
+/* Lower a block whose last expression statement is its value.  */
+
+Value
+lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
+{
+  Value result;
+  result.type = bt.void_;
+  if (push_scope)
+    fc.push_scope ();
+  if (!b || b->stmts.empty ())
+    {
+      if (push_scope)
+	fc.pop_scope ();
+      return result;
+    }
+  size_t n = b->stmts.size ();
+  Stmt *last = b->stmts[n - 1];
+  bool has_defer = false;
+  for (auto *s : b->stmts)
+    if (s->kind == S_DEFER)
+      has_defer = true;
+  if (last->kind != S_EXPR || has_defer)
+    {
+      lower_stmts (fc, b->stmts, 0);
+      if (push_scope)
+	fc.pop_scope ();
+      /* A block ending in return/break/continue/panic does not produce a
+	 value.  */
+      if (last->kind == S_RETURN || last->kind == S_BREAK
+	  || last->kind == S_CONTINUE || last->kind == S_GOTO)
+	result.noreturn = true;
+      return result;
+    }
+  for (size_t i = 0; i + 1 < n; i++)
+    lower_stmt (fc, b->stmts[i]);
+  Expr *e = last->expr;
+  Value v;
+  if (e->kind == E_IF)
+    v = lower_if (fc, e, expected, false);
+  else if (e->kind == E_MATCH)
+    v = lower_match (fc, e, expected, false);
+  else
+    v = lower_expr (fc, e, expected);
+  if (push_scope)
+    fc.pop_scope ();
+  if (v.noreturn || (v.type && v.type->kind == TK_VOID))
+    {
+      if (v.t && v.t != error_mark_node)
+	fc.add (v.t);
+      Value r;
+      r.type = bt.void_;
+      r.noreturn = v.noreturn;
+      return r;
+    }
+  return v;
+}
+
+static LoopInfo *
+find_loop (FnCtx &fc, const std::string &label, location_t loc)
+{
+  if (fc.loops.empty ())
+    {
+      error_at (loc, "%<break%> or %<continue%> outside of a loop");
+      return nullptr;
+    }
+  if (label.empty ())
+    return &fc.loops.back ();
+  for (auto it = fc.loops.rbegin (); it != fc.loops.rend (); ++it)
+    if (it->label == label)
+      return &*it;
+  error_at (loc, "unknown loop label %qs", label.c_str ());
+  return nullptr;
+}
+
+static void
+lower_loop_body (FnCtx &fc, Block *body, tree cont_label)
+{
+  tree b = lower_block (fc, body);
+  fc.add (b);
+  fc.add (label_stmt (cont_label));
+}
+
+static void lower_for_in (FnCtx &fc, Stmt *s);
+
+static void
+lower_decl_stmt (FnCtx &fc, Stmt *s)
+{
+  /* Multi-value destructuring: a, b := f().  */
+  if (s->lhs.size () > 1 && s->rhs.size () == 1)
+    {
+      Value v = lower_expr (fc, s->rhs[0]);
+      if (!v.ok ())
+	return;
+      VType *tt = unalias (v.type);
+      if (tt->kind != TK_TUPLE || tt->elems.size () != s->lhs.size ())
+	{
+	  error_at (s->loc, "assignment mismatch: %u variables but %qs "
+			    "provides %u values",
+		    (unsigned) s->lhs.size (), v.type->name.c_str (),
+		    tt->kind == TK_TUPLE ? (unsigned) tt->elems.size () : 1u);
+	  return;
+	}
+      tree tmp = fc.tmp (gcc_type (tt));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, v.t));
+      tree f = TYPE_FIELDS (gcc_type (tt));
+      for (size_t i = 0; i < s->lhs.size (); i++, f = DECL_CHAIN (f))
+	{
+	  Expr *l = s->lhs[i];
+	  if (l->kind != E_IDENT)
+	    {
+	      error_at (l->loc, "expected a variable name");
+	      continue;
+	    }
+	  tree val = build3 (COMPONENT_REF, TREE_TYPE (f), tmp, f, NULL_TREE);
+	  declare_local (fc, l->name, tt->elems[i], val, s->lhs_mut[i],
+			 l->loc);
+	}
+      return;
+    }
+  if (s->lhs.size () != s->rhs.size ())
+    {
+      error_at (s->loc, "assignment mismatch: %u variables but %u values",
+		(unsigned) s->lhs.size (), (unsigned) s->rhs.size ());
+      return;
+    }
+  /* Evaluate all values first (a, b := b, a is not valid for new
+     variables, but keep the order simple).  */
+  std::vector<Value> vals;
+  for (size_t i = 0; i < s->rhs.size (); i++)
+    {
+      Value v = lower_expr (fc, s->rhs[i]);
+      v = default_literal (v);
+      if (v.ok () && v.type->kind == TK_VOID)
+	{
+	  error_at (s->rhs[i]->loc, "expression does not produce a value");
+	  v = error_value ();
+	}
+      if (v.ok () && (v.type->kind == TK_NONE || v.type->kind == TK_NIL))
+	{
+	  error_at (s->rhs[i]->loc, "cannot infer the type of %qs; use a "
+				    "cast such as %<?int(none)%>",
+		    expr_to_string (s->rhs[i]).c_str ());
+	  v = error_value ();
+	}
+      vals.push_back (v);
+    }
+  /* A slice of an array initializing a variable shares the memory of its
+     parent; when either is mutable, V copies it (outside unsafe).  */
+  for (size_t i = 0; i < vals.size (); i++)
+    {
+      Expr *r = s->rhs[i];
+      Value &v = vals[i];
+      if (!v.ok () || fc.unsafe_depth > 0 || r->kind != E_INDEX || !r->b
+	  || r->b->kind != E_RANGE || unalias (v.type)->kind != TK_ARRAY)
+	continue;
+      bool parent_mut = false;
+      if (r->a->kind == E_IDENT)
+	if (LocalVar *pv = fc.lookup_var (r->a->name))
+	  parent_mut = pv->is_mut;
+      if (!s->lhs_mut[i] && !parent_mut)
+	continue;
+      v = Value (build_call_n (rt ("__v_array_clone"), 2, v.t,
+			       elem_size_tree (unalias (v.type)->elem)),
+		 v.type);
+    }
+  if (s->lhs.size () > 1)
+    for (auto &v : vals)
+      if (v.ok () && !TREE_CONSTANT (v.t))
+	v.t = save_to_tmp (fc, v.t);
+  for (size_t i = 0; i < s->lhs.size (); i++)
+    {
+      Expr *l = s->lhs[i];
+      Value v = vals[i];
+      if (l->kind != E_IDENT)
+	{
+	  error_at (l->loc, "expected a variable name on the left of %<:=%>");
+	  continue;
+	}
+      if (!v.ok ())
+	{
+	  /* Declare a poisoned variable to avoid cascading errors.  */
+	  LocalVar *lv = fc.declare (l->name, bt.err, error_mark_node, true,
+				     l->loc);
+	  (void) lv;
+	  continue;
+	}
+      if (l->name != "_" && fc.lookup_var (l->name))
+	{
+	  LocalVar *prev = fc.lookup_var (l->name);
+	  if (prev->type && !is_error (prev->type))
+	    error_at (l->loc, "redefinition of %qs", l->name.c_str ());
+	}
+      if (l->is_shared || (s->lhs_mut[i] && false))
+	{
+	  /* shared x := value: allocate the shared block.  */
+	  VType *sh = shared_of (v.type);
+	  tree pt = gcc_type (sh);
+	  tree blk_t = TREE_TYPE (pt);
+	  tree p = fc.make_var (pt, l->name.c_str ());
+	  fc.add (build2 (MODIFY_EXPR, pt, p,
+			  fold_convert (pt, build_alloc (TYPE_SIZE_UNIT
+							 (blk_t)))));
+	  tree mf = TYPE_FIELDS (blk_t);
+	  tree vf = DECL_CHAIN (mf);
+	  tree blk = build_simple_mem_ref (p);
+	  fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+			  build3 (COMPONENT_REF, ptr_type_node, blk, mf,
+				  NULL_TREE),
+			  build_call_n (rt ("__v_mutex_new"), 0)));
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vf),
+			  build3 (COMPONENT_REF, TREE_TYPE (vf), blk, vf,
+				  NULL_TREE), v.t));
+	  LocalVar *lv = fc.declare (l->name, v.type, p, true, l->loc);
+	  lv->is_shared = true;
+	  continue;
+	}
+      if (s->is_static)
+	{
+	  /* mut static x := value: a function-local static.  */
+	  tree gt = gcc_type (v.type);
+	  tree var = build_decl (l->loc, VAR_DECL,
+				 get_identifier (l->name.c_str ()), gt);
+	  TREE_STATIC (var) = 1;
+	  DECL_CONTEXT (var) = fc.fndecl;
+	  TREE_USED (var) = 1;
+	  if (TREE_CONSTANT (v.t))
+	    DECL_INITIAL (var) = v.t;
+	  else
+	    {
+	      /* Initialize once at first use.  */
+	      tree flag = build_decl (l->loc, VAR_DECL, NULL_TREE,
+				      boolean_type_node);
+	      TREE_STATIC (flag) = 1;
+	      DECL_CONTEXT (flag) = fc.fndecl;
+	      DECL_ARTIFICIAL (flag) = 1;
+	      fc.vars.push_back (flag);
+	      tree init = alloc_stmt_list ();
+	      append_to_statement_list_force
+		(build2 (MODIFY_EXPR, gt, var, v.t), &init);
+	      append_to_statement_list_force
+		(build2 (MODIFY_EXPR, boolean_type_node, flag,
+			 boolean_true_node), &init);
+	      fc.add (build3 (COND_EXPR, void_type_node,
+			      build1 (TRUTH_NOT_EXPR, boolean_type_node, flag),
+			      init, build_empty_stmt (l->loc)));
+	    }
+	  fc.vars.push_back (var);
+	  fc.declare (l->name, v.type, var, true, l->loc);
+	  continue;
+	}
+      declare_local (fc, l->name, v.type, v.t, s->lhs_mut[i], l->loc);
+      if (!s->lhs_mut[i] && s->lhs.size () == 1)
+	if (LocalVar *lv = fc.lookup_var (l->name))
+	  lv->init_expr = s->rhs[i];
+    }
+}
+
+static TokKind
+compound_op (TokKind k)
+{
+  switch (k)
+    {
+    case T_PLUS_ASSIGN: return T_PLUS;
+    case T_MINUS_ASSIGN: return T_MINUS;
+    case T_STAR_ASSIGN: return T_STAR;
+    case T_SLASH_ASSIGN: return T_SLASH;
+    case T_PERCENT_ASSIGN: return T_PERCENT;
+    case T_POW_ASSIGN: return T_POW;
+    case T_AMP_ASSIGN: return T_AMP;
+    case T_PIPE_ASSIGN: return T_PIPE;
+    case T_CARET_ASSIGN: return T_CARET;
+    case T_SHL_ASSIGN: return T_SHL;
+    case T_SHR_ASSIGN: return T_SHR;
+    case T_USHR_ASSIGN: return T_USHR;
+    case T_AND_ASSIGN: return T_AND;
+    case T_OR_ASSIGN: return T_OR;
+    default: return T_EOF;
+    }
+}
+
+static void
+lower_assign_stmt (FnCtx &fc, Stmt *s)
+{
+  if (s->op == T_ASSIGN)
+    {
+      if (s->lhs.size () > 1 && s->rhs.size () == 1)
+	{
+	  /* a, b = f() */
+	  Value v = lower_expr (fc, s->rhs[0]);
+	  if (!v.ok ())
+	    return;
+	  VType *tt = unalias (v.type);
+	  if (tt->kind != TK_TUPLE || tt->elems.size () != s->lhs.size ())
+	    {
+	      error_at (s->loc, "assignment mismatch");
+	      return;
+	    }
+	  tree tmp = fc.tmp (gcc_type (tt));
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, v.t));
+	  tree f = TYPE_FIELDS (gcc_type (tt));
+	  for (size_t i = 0; i < s->lhs.size (); i++, f = DECL_CHAIN (f))
+	    {
+	      if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == "_")
+		continue;
+	      Value ev (build3 (COMPONENT_REF, TREE_TYPE (f), tmp, f,
+				NULL_TREE), tt->elems[i]);
+	      Value r = lower_assign_value (fc, s->lhs[i], ev, s->loc);
+	      if (r.t)
+		fc.add (r.t);
+	    }
+	  return;
+	}
+      if (s->lhs.size () != s->rhs.size ())
+	{
+	  error_at (s->loc, "assignment mismatch: %u variables but %u values",
+		    (unsigned) s->lhs.size (), (unsigned) s->rhs.size ());
+	  return;
+	}
+      if (s->lhs.size () == 1)
+	{
+	  if (s->lhs[0]->kind == E_IDENT && s->lhs[0]->name == "_")
+	    {
+	      Value v = lower_expr (fc, s->rhs[0]);
+	      if (v.ok ())
+		fc.add (v.t);
+	      return;
+	    }
+	  VType *lt = expr_static_type (fc, s->lhs[0]);
+	  Value v = lower_expr (fc, s->rhs[0], lt);
+	  if (!v.ok ())
+	    return;
+	  Value r = lower_assign_value (fc, s->lhs[0], v, s->loc);
+	  if (r.t)
+	    fc.add (r.t);
+	  return;
+	}
+      /* Parallel assignment: evaluate everything first.  */
+      std::vector<Value> vals;
+      for (size_t i = 0; i < s->rhs.size (); i++)
+	{
+	  VType *lt = expr_static_type (fc, s->lhs[i]);
+	  Value v = lower_expr (fc, s->rhs[i], lt);
+	  if (v.ok () && v.t && !TREE_CONSTANT (v.t))
+	    {
+	      /* Always copy: a, b = b, a needs the old values.  */
+	      tree t = fc.tmp (TREE_TYPE (v.t));
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t), t, v.t));
+	      v.t = t;
+	      v.lvalue = false;
+	    }
+	  vals.push_back (v);
+	}
+      for (size_t i = 0; i < s->lhs.size (); i++)
+	{
+	  if (!vals[i].ok ())
+	    continue;
+	  if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == "_")
+	    continue;
+	  Value r = lower_assign_value (fc, s->lhs[i], vals[i], s->loc);
+	  if (r.t)
+	    fc.add (r.t);
+	}
+      return;
+    }
+  /* Compound assignment.  */
+  if (s->lhs.size () != 1 || s->rhs.size () != 1)
+    {
+      error_at (s->loc, "compound assignment needs one target and one value");
+      return;
+    }
+  TokKind op = compound_op (s->op);
+  Expr *le = s->lhs[0];
+  /* Map element: m[k] op= v.  */
+  Value lv = lower_lvalue (fc, le);
+  if (!lv.ok ())
+    return;
+  if (!lv.is_mut && fc.unsafe_depth == 0)
+    {
+      /* Diagnosed by lower_lvalue for immutable variables.  */
+    }
+  tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
+  Value cur (build_simple_mem_ref (addr), lv.type);
+  cur.lvalue = true;
+  Value rhs = lower_expr (fc, s->rhs[0], lv.type);
+  if (!rhs.ok ())
+    return;
+  Value res = build_binop (fc, op, cur, rhs, s->loc);
+  if (!res.ok ())
+    return;
+  res = convert_to (fc, res, lv.type, s->loc);
+  if (!res.ok ())
+    return;
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (cur.t), cur.t, res.t));
+}
+
+static void
+lower_for_c (FnCtx &fc, Stmt *s)
+{
+  fc.push_scope ();
+  if (s->init)
+    {
+      /* The variables of a C for loop are mutable.  */
+      if (s->init->kind == S_DECL)
+	for (size_t i = 0; i < s->init->lhs_mut.size (); i++)
+	  s->init->lhs_mut[i] = true;
+      lower_stmt (fc, s->init);
+    }
+  tree top = local_label (fc);
+  tree brk = local_label (fc);
+  tree cont = local_label (fc);
+  fc.add (label_stmt (top));
+  if (s->expr)
+    {
+      Value c = lower_expr (fc, s->expr, bt.bool_);
+      if (c.ok ())
+	{
+	  c = convert_to (fc, c, bt.bool_, s->expr->loc);
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build1 (TRUTH_NOT_EXPR, boolean_type_node, c.t),
+			  goto_label (brk), build_empty_stmt (s->loc)));
+	}
+    }
+  LoopInfo li;
+  li.label = s->label;
+  li.break_label = brk;
+  li.continue_label = cont;
+  fc.loops.push_back (li);
+  lower_loop_body (fc, s->body, cont);
+  fc.loops.pop_back ();
+  if (s->post)
+    lower_stmt (fc, s->post);
+  fc.add (goto_label (top));
+  fc.add (label_stmt (brk));
+  fc.pop_scope ();
+}
+
+static void
+lower_for_cond (FnCtx &fc, Stmt *s)
+{
+  tree top = local_label (fc);
+  tree brk = local_label (fc);
+  fc.add (label_stmt (top));
+  if (s->expr)
+    {
+      Value c = lower_expr (fc, s->expr, bt.bool_);
+      if (c.ok ())
+	{
+	  c = convert_to (fc, c, bt.bool_, s->expr->loc);
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build1 (TRUTH_NOT_EXPR, boolean_type_node, c.t),
+			  goto_label (brk), build_empty_stmt (s->loc)));
+	}
+    }
+  LoopInfo li;
+  li.label = s->label;
+  li.break_label = brk;
+  li.continue_label = top;
+  fc.loops.push_back (li);
+  tree b = lower_block (fc, s->body);
+  fc.add (b);
+  fc.loops.pop_back ();
+  fc.add (goto_label (top));
+  fc.add (label_stmt (brk));
+}
+
+void
+lower_stmt (FnCtx &fc, Stmt *s)
+{
+  location_t saved_loc = input_location;
+  if (s->loc != UNKNOWN_LOCATION)
+    input_location = s->loc;
+  switch (s->kind)
+    {
+    case S_EMPTY:
+      break;
+    case S_EXPR:
+      {
+	Expr *e = s->expr;
+	if (e->kind == E_IF)
+	  {
+	    if (e->is_comptime)
+	      {
+		/* Statement $if is handled via S_COMPTIME_IF; an expression
+		   $if used as a statement is the same.  */
+		Value v = lower_expr (fc, e);
+		if (v.t && v.t != error_mark_node)
+		  fc.add (v.t);
+		break;
+	      }
+	    lower_if (fc, e, nullptr, true);
+	    break;
+	  }
+	if (e->kind == E_MATCH)
+	  {
+	    lower_match (fc, e, nullptr, true);
+	    break;
+	  }
+	Value v = lower_expr (fc, e);
+	if (v.t && v.t != error_mark_node)
+	  {
+	    tree t = v.t;
+	    if (TREE_CODE (t) != CALL_EXPR && !TREE_SIDE_EFFECTS (t)
+		&& v.type && v.type->kind != TK_VOID && !v.noreturn
+		&& e->kind != E_UNSAFE && e->kind != E_LOCK
+		&& e->kind != E_SELECT && e->kind != E_OR)
+	      warning_at (e->loc, OPT_Wunused_value,
+			  "expression result unused");
+	    fc.add (t);
+	  }
+	break;
+      }
+    case S_DECL:
+      lower_decl_stmt (fc, s);
+      break;
+    case S_ASSIGN:
+      lower_assign_stmt (fc, s);
+      break;
+    case S_RETURN:
+      {
+	VType *rt_ = fc.ret ? fc.ret : bt.void_;
+	if (fc.in_defer)
+	  {
+	    error_at (s->loc, "%<return%> is not allowed inside %<defer%>");
+	    break;
+	  }
+	if (s->rhs.empty ())
+	  {
+	    if (rt_->kind == TK_VOID)
+	      fc.add (build_return (fc, NULL_TREE));
+	    else if (rt_->kind == TK_OPTION || rt_->kind == TK_RESULT)
+	      {
+		if (unalias (rt_->elem)->kind != TK_VOID)
+		  error_at (s->loc, "missing return value");
+		Value ok = wrap_option (fc, Value (NULL_TREE, bt.void_), rt_,
+					s->loc);
+		fc.add (build_return (fc, ok.t));
+	      }
+	    else
+	      error_at (s->loc, "missing return value of type %qs",
+			rt_->name.c_str ());
+	    break;
+	  }
+	Value v;
+	if (s->rhs.size () > 1)
+	  {
+	    /* Multiple return values.  */
+	    VType *tt = rt_;
+	    if (tt->kind == TK_OPTION || tt->kind == TK_RESULT)
+	      tt = tt->elem;
+	    tt = unalias (tt);
+	    if (tt->kind != TK_TUPLE || tt->elems.size () != s->rhs.size ())
+	      {
+		error_at (s->loc, "function returns %qs, not %u values",
+			  rt_->name.c_str (), (unsigned) s->rhs.size ());
+		break;
+	      }
+	    tree gt = gcc_type (tt);
+	    vec<constructor_elt, va_gc> *ce = NULL;
+	    tree f = TYPE_FIELDS (gt);
+	    bool bad = false;
+	    for (size_t i = 0; i < s->rhs.size (); i++, f = DECL_CHAIN (f))
+	      {
+		Value x = lower_expr (fc, s->rhs[i], tt->elems[i]);
+		x = convert_to (fc, x, tt->elems[i], s->rhs[i]->loc,
+				"return value");
+		if (!x.ok ())
+		  {
+		    bad = true;
+		    continue;
+		  }
+		CONSTRUCTOR_APPEND_ELT (ce, f, x.t);
+	      }
+	    if (bad)
+	      break;
+	    v = Value (build_constructor (gt, ce), tt);
+	  }
+	else
+	  {
+	    VType *want = rt_;
+	    v = lower_expr (fc, s->rhs[0], want);
+	    if (!v.ok ())
+	      break;
+	    if (v.noreturn)
+	      {
+		fc.add (v.t);
+		break;
+	      }
+	  }
+	if (rt_->kind == TK_VOID)
+	  {
+	    if (v.type->kind != TK_VOID)
+	      error_at (s->loc, "function does not return a value");
+	    fc.add (v.t);
+	    fc.add (build_return (fc, NULL_TREE));
+	    break;
+	  }
+	v = convert_to (fc, v, rt_, s->loc, "return value");
+	if (!v.ok ())
+	  break;
+	fc.add (build_return (fc, v.t));
+	break;
+      }
+    case S_BREAK:
+    case S_CONTINUE:
+      {
+	LoopInfo *li = find_loop (fc, s->label, s->loc);
+	if (li)
+	  fc.add (goto_label (s->kind == S_BREAK ? li->break_label
+				: li->continue_label));
+	break;
+      }
+    case S_FOR:
+      {
+	tree top = local_label (fc);
+	tree brk = local_label (fc);
+	fc.add (label_stmt (top));
+	LoopInfo li;
+	li.label = s->label;
+	li.break_label = brk;
+	li.continue_label = top;
+	fc.loops.push_back (li);
+	fc.add (lower_block (fc, s->body));
+	fc.loops.pop_back ();
+	fc.add (goto_label (top));
+	fc.add (label_stmt (brk));
+	break;
+      }
+    case S_FOR_COND:
+      lower_for_cond (fc, s);
+      break;
+    case S_FOR_C:
+      lower_for_c (fc, s);
+      break;
+    case S_FOR_IN:
+      lower_for_in (fc, s);
+      break;
+    case S_BLOCK:
+      if (s->label == "#noscope" || s->label == "#label-for")
+	{
+	  for (auto *x : s->body->stmts)
+	    lower_stmt (fc, x);
+	  break;
+	}
+      if (s->is_unsafe)
+	fc.unsafe_depth++;
+      fc.add (lower_block (fc, s->body));
+      if (s->is_unsafe)
+	fc.unsafe_depth--;
+      break;
+    case S_DEFER:
+      /* Handled by lower_stmts.  */
+      {
+	std::vector<Stmt *> one (1, s);
+	lower_stmts (fc, one, 0);
+      }
+      break;
+    case S_ASSERT:
+      {
+	if (!flag_assert && !flag_v_test)
+	  break;
+	Expr *e = s->expr;
+	/* Evaluate comparison operands separately to report them.  */
+	Value left, right;
+	Value cond;
+	bool is_cmp = e->kind == E_INFIX
+		      && (e->op == T_EQ || e->op == T_NE || e->op == T_LT
+			  || e->op == T_LE || e->op == T_GT || e->op == T_GE);
+	if (is_cmp)
+	  {
+	    left = lower_expr (fc, e->a);
+	    right = lower_expr (fc, e->b, left.ok () ? left.type : nullptr);
+	    if (!left.ok () || !right.ok ())
+	      break;
+	    if (left.type->kind == TK_INT_LIT && right.type->kind != TK_INT_LIT)
+	      left = lower_expr (fc, e->a, right.type);
+	    left.t = save_to_tmp (fc, left.t);
+	    right.t = save_to_tmp (fc, right.t);
+	    cond = build_binop (fc, e->op, left, right, e->loc);
+	  }
+	else
+	  cond = lower_expr (fc, e, bt.bool_);
+	if (!cond.ok ())
+	  break;
+	cond = convert_to (fc, cond, bt.bool_, e->loc);
+	if (!cond.ok ())
+	  break;
+	fc.push_stmts ();
+	tree ls = build_v_string ("");
+	tree rs = build_v_string ("");
+	int has_lr = 0;
+	if (is_cmp)
+	  {
+	    Value lstr = to_string (fc, left, e->loc, true);
+	    Value rstr = to_string (fc, right, e->loc, true);
+	    if (lstr.ok () && rstr.ok ())
+	      {
+		ls = lstr.t;
+		rs = rstr.t;
+		has_lr = 1;
+	      }
+	  }
+	tree msg = build_v_string ("");
+	if (s->msg)
+	  {
+	    Value m = lower_expr (fc, s->msg, bt.string);
+	    if (m.ok ())
+	      {
+		m = to_string (fc, m, s->msg->loc);
+		if (m.ok ())
+		  msg = m.t;
+		has_lr |= 2;
+	      }
+	  }
+	bool cont = fc.fn && fc.fn->decl
+		    && find_attr (fc.fn->decl->attrs, "assert_continues");
+	std::string file = loc_file (s->loc);
+	fc.add (build_call_n (rt ("__v_assert_failed"), 10,
+			      build_v_string (file),
+			      isize_cst (loc_line (s->loc)),
+			      build_v_string (fn_display_name (fc)),
+			      /* V writes the message too: `assert x == 6, 'msg'`.  */
+			      build_v_string (s->msg ? expr_to_string (e) + ", "
+						       + expr_to_string (s->msg)
+					      : expr_to_string (e)),
+			      build_v_string (is_cmp ? expr_to_string (e->a)
+					      : std::string ()),
+			      ls,
+			      build_v_string (is_cmp ? expr_to_string (e->b)
+					      : std::string ()),
+			      rs, msg,
+			      build_int_cst (integer_type_node,
+					     has_lr | (cont ? 4 : 0))));
+	tree fail = fc.pop_stmts ();
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build1 (TRUTH_NOT_EXPR, boolean_type_node, cond.t),
+			fail, build_empty_stmt (s->loc)));
+	break;
+      }
+    case S_GOTO:
+      {
+	tree &l = fc.labels[s->label];
+	if (!l)
+	  {
+	    l = build_decl (s->loc, LABEL_DECL,
+			    get_identifier (s->label.c_str ()), void_type_node);
+	    DECL_CONTEXT (l) = fc.fndecl;
+	  }
+	if (fc.unsafe_depth == 0)
+	  error_at (s->loc, "%<goto%> requires an %<unsafe%> block");
+	fc.add (goto_label (l));
+	break;
+      }
+    case S_LABEL:
+      {
+	tree &l = fc.labels[s->label];
+	if (!l)
+	  {
+	    l = build_decl (s->loc, LABEL_DECL,
+			    get_identifier (s->label.c_str ()), void_type_node);
+	    DECL_CONTEXT (l) = fc.fndecl;
+	  }
+	fc.add (label_stmt (l));
+	break;
+      }
+    case S_COMPTIME_IF:
+      lower_comptime_if (fc, s);
+      break;
+    case S_COMPTIME_FOR:
+      lower_comptime_for (fc, s);
+      break;
+    case S_ASM:
+      lower_asm (fc, s);
+      break;
+    case S_HASH:
+      error_at (s->loc, "%<#%> directives are not supported");
+      break;
+    case S_LOCK:
+      break;
+    }
+  input_location = saved_loc;
+}
+
+/* for ... in ...  */
+
+static void
+for_loop_frame (FnCtx &fc, Stmt *s, tree &top, tree &brk, tree &cont)
+{
+  top = local_label (fc);
+  brk = local_label (fc);
+  cont = local_label (fc);
+  LoopInfo li;
+  li.label = s->label;
+  li.break_label = brk;
+  li.continue_label = cont;
+  fc.loops.push_back (li);
+}
+
+
+/* Whether BLOCK calls MAP.delete(...), MAP being the text of an
+   expression.  */
+
+static bool
+body_deletes_from (Block *block, const std::string &map)
+{
+  bool found = false;
+  std::function<void (Expr *)> ex;
+  std::function<void (Stmt *)> st;
+  std::function<void (Block *)> bl = [&] (Block *b) {
+    if (b)
+      for (auto *x : b->stmts)
+	st (x);
+  };
+  ex = [&] (Expr *e) {
+    if (!e || found)
+      return;
+    if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
+	&& e->a->name == "delete" && e->a->a
+	&& expr_to_string (e->a->a) == map)
+      {
+	found = true;
+	return;
+      }
+    ex (e->a);
+    ex (e->b);
+    ex (e->c);
+    for (auto *x : e->args)
+      ex (x);
+    for (auto *x : e->rargs)
+      ex (x);
+    for (auto &br : e->ifs)
+      {
+	ex (br.cond);
+	bl (br.body);
+      }
+    for (auto &mb : e->matches)
+      bl (mb.body);
+    bl (e->block);
+  };
+  st = [&] (Stmt *x) {
+    if (!x || found)
+      return;
+    for (auto *y : x->lhs)
+      ex (y);
+    for (auto *y : x->rhs)
+      ex (y);
+    ex (x->expr);
+    st (x->init);
+    st (x->post);
+    bl (x->body);
+    st (x->else_stmt);
+  };
+  bl (block);
+  return found;
+}
+
+static void
+lower_for_in (FnCtx &fc, Stmt *s)
+{
+  Expr *it = s->expr;
+  fc.push_scope ();
+  /* Range: for i in a .. b  */
+  if (it->kind == E_RANGE)
+    {
+      Value lo = lower_expr (fc, it->a);
+      Value hi = lower_expr (fc, it->b, lo.ok () ? lo.type : nullptr);
+      if (!lo.ok () || !hi.ok ())
+	{
+	  fc.pop_scope ();
+	  return;
+	}
+      VType *t = lo.type;
+      if (t->kind == TK_INT_LIT)
+	t = hi.type->kind == TK_INT_LIT ? bt.int_ : hi.type;
+      lo = convert_to (fc, lo, t, it->loc);
+      hi = convert_to (fc, hi, t, it->loc);
+      if (!lo.ok () || !hi.ok ())
+	{
+	  fc.pop_scope ();
+	  return;
+	}
+      tree gt = gcc_type (t);
+      tree idx = fc.tmp (gt);
+      fc.add (build2 (MODIFY_EXPR, gt, idx, lo.t));
+      tree end = save_to_tmp (fc, hi.t);
+      tree top, brk, cont;
+      for_loop_frame (fc, s, top, brk, cont);
+      fc.add (label_stmt (top));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (GE_EXPR, boolean_type_node, idx, end),
+		      goto_label (brk), build_empty_stmt (s->loc)));
+      fc.push_scope ();
+      if (!s->val_var.empty () && s->val_var != "_")
+	declare_local (fc, s->val_var, t, idx, s->val_mut, s->loc);
+      fc.add (lower_block (fc, s->body));
+      fc.pop_scope ();
+      fc.add (label_stmt (cont));
+      fc.add (build2 (MODIFY_EXPR, gt, idx,
+		      build2 (PLUS_EXPR, gt, idx, build_int_cst (gt, 1))));
+      fc.add (goto_label (top));
+      fc.add (label_stmt (brk));
+      fc.loops.pop_back ();
+      fc.pop_scope ();
+      return;
+    }
+  /* Reference iteration: for x in &arr  */
+  bool by_ref = false;
+  Expr *src = it;
+  if (src->kind == E_PREFIX && src->op == T_AMP)
+    {
+      by_ref = true;
+      src = src->a;
+      if (!fixed_array_ref_ok (fc, src))
+	{
+	  fc.pop_scope ();
+	  return;
+	}
+    }
+  Value coll;
+  bool need_lvalue = s->val_mut || by_ref;
+  if (need_lvalue)
+    coll = lower_lvalue (fc, src);
+  else
+    coll = lower_expr (fc, src);
+  if (!coll.ok ())
+    {
+      fc.pop_scope ();
+      return;
+    }
+  VType *ct = unalias (coll.type);
+  if (ct->kind == TK_PTR && (unalias (ct->elem)->kind == TK_ARRAY
+			     || unalias (ct->elem)->kind == TK_MAP
+			     || unalias (ct->elem)->kind == TK_FIXED))
+    {
+      coll = deref (coll);
+      ct = unalias (coll.type);
+      need_lvalue = true;
+    }
+  tree top, brk, cont;
+  if (ct->kind == TK_ARRAY || ct->kind == TK_FIXED || ct->kind == TK_STRING)
+    {
+      tree it_gt = v_int_type ();
+      tree idx = fc.tmp (it_gt);
+      fc.add (build2 (MODIFY_EXPR, it_gt, idx, build_int_cst (it_gt, 0)));
+      tree len;
+      tree base;	/* For arrays: header copy or pointer to it.  */
+      VType *elem;
+      if (ct->kind == TK_FIXED)
+	{
+	  elem = ct->elem;
+	  len = build_int_cst (it_gt, ct->len);
+	  if (need_lvalue)
+	    base = save_to_tmp (fc, build_fold_addr_expr (coll.t));
+	  else
+	    base = save_to_tmp (fc, coll.t);
+	}
+      else if (ct->kind == TK_STRING)
+	{
+	  elem = bt.u8;
+	  base = save_to_tmp (fc, coll.t);
+	  len = str_field (base, "len");
+	}
+      else
+	{
+	  elem = ct->elem;
+	  base = save_to_tmp (fc, coll.t);
+	  len = arr_field (base, "len");
+	}
+      for_loop_frame (fc, s, top, brk, cont);
+      fc.add (label_stmt (top));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (GE_EXPR, boolean_type_node, idx, len),
+		      goto_label (brk), build_empty_stmt (s->loc)));
+      fc.push_scope ();
+      if (!s->key_var.empty () && s->key_var != "_")
+	declare_local (fc, s->key_var, bt.int_, idx, false, s->loc);
+      if (!s->val_var.empty () && s->val_var != "_")
+	{
+	  tree elt;
+	  tree egt = gcc_type (elem);
+	  if (ct->kind == TK_FIXED)
+	    {
+	      tree arr = need_lvalue ? build_simple_mem_ref (base) : base;
+	      elt = build4 (ARRAY_REF, egt, arr, idx, NULL_TREE, NULL_TREE);
+	    }
+	  else if (ct->kind == TK_STRING)
+	    elt = fold_convert (egt, build_simple_mem_ref
+				(fold_build_pointer_plus
+				 (str_field (base, "str"), idx)));
+	  else
+	    elt = build_simple_mem_ref
+		    (fold_build_pointer_plus
+		     (fold_convert (build_pointer_type (egt),
+				    arr_field (base, "data")),
+		      fold_build2 (MULT_EXPR, sizetype,
+				   fold_convert (sizetype, idx),
+				   TYPE_SIZE_UNIT (egt))));
+	  if (s->val_mut || by_ref)
+	    {
+	      tree pt = build_pointer_type (egt);
+	      tree p = fc.make_var (pt, s->val_var.c_str ());
+	      fc.add (build2 (MODIFY_EXPR, pt, p, build_fold_addr_expr (elt)));
+	      if (by_ref && !s->val_mut)
+		fc.declare (s->val_var, ptr_to (elem), p, false, s->loc);
+	      else
+		{
+		  LocalVar *lv = fc.declare (s->val_var, elem, p, true, s->loc);
+		  lv->is_ref = true;
+		}
+	    }
+	  else
+	    declare_local (fc, s->val_var, elem, elt, false, s->loc);
+	}
+      fc.add (lower_block (fc, s->body));
+      fc.pop_scope ();
+      fc.add (label_stmt (cont));
+      fc.add (build2 (MODIFY_EXPR, it_gt, idx,
+		      build2 (PLUS_EXPR, it_gt, idx,
+			      build_int_cst (it_gt, 1))));
+      fc.add (goto_label (top));
+      fc.add (label_stmt (brk));
+      fc.loops.pop_back ();
+      fc.pop_scope ();
+      return;
+    }
+  if (ct->kind == TK_MAP)
+    {
+      tree m = save_to_tmp (fc, coll.t);
+      /* Like V: when the body deletes from the map, the loop goes over a
+	 copy of it, made when the loop starts; otherwise it sees the
+	 changes.  */
+      if (s->expr && body_deletes_from (s->body, expr_to_string (s->expr)))
+	m = save_to_tmp (fc, build_call_n (rt ("__v_map_clone"), 1, m));
+      tree it_gt = v_int_type ();
+      tree idx = fc.tmp (it_gt);
+      tree kp = fc.tmp (ptr_type_node);
+      tree vp = fc.tmp (ptr_type_node);
+      fc.add (build2 (MODIFY_EXPR, it_gt, idx, build_int_cst (it_gt, 0)));
+      for_loop_frame (fc, s, top, brk, cont);
+      fc.add (label_stmt (top));
+      tree next = build_call_n (rt ("__v_map_next"), 4, m, idx,
+				build_fold_addr_expr (kp),
+				build_fold_addr_expr (vp));
+      fc.add (build2 (MODIFY_EXPR, it_gt, idx, next));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (LT_EXPR, boolean_type_node, idx,
+			      build_int_cst (it_gt, 0)),
+		      goto_label (brk), build_empty_stmt (s->loc)));
+      fc.push_scope ();
+      VType *kt = ct->elem, *vt = ct->elem2;
+      if (!s->key_var.empty () && s->key_var != "_")
+	{
+	  tree kv = build_simple_mem_ref (fold_convert
+					  (build_pointer_type (gcc_type (kt)),
+					   kp));
+	  declare_local (fc, s->key_var, kt, kv, false, s->loc);
+	}
+      if (!s->val_var.empty () && s->val_var != "_")
+	{
+	  tree vpt = build_pointer_type (gcc_type (vt));
+	  if (s->val_mut || by_ref)
+	    {
+	      tree p = fc.make_var (vpt, s->val_var.c_str ());
+	      fc.add (build2 (MODIFY_EXPR, vpt, p, fold_convert (vpt, vp)));
+	      if (by_ref && !s->val_mut)
+		fc.declare (s->val_var, ptr_to (vt), p, false, s->loc);
+	      else
+		{
+		  LocalVar *lv = fc.declare (s->val_var, vt, p, true, s->loc);
+		  lv->is_ref = true;
+		}
+	    }
+	  else
+	    declare_local (fc, s->val_var, vt,
+			   build_simple_mem_ref (fold_convert (vpt, vp)),
+			   false, s->loc);
+	}
+      fc.add (lower_block (fc, s->body));
+      fc.pop_scope ();
+      fc.add (label_stmt (cont));
+      fc.add (goto_label (top));
+      fc.add (label_stmt (brk));
+      fc.loops.pop_back ();
+      fc.pop_scope ();
+      return;
+    }
+  /* Custom iterators: a type with a `next() ?T` method.  */
+  FnInfo *next = find_method (coll.type, "next", nullptr);
+  if (next)
+    {
+      resolve_fn (next);
+      if (next->ret->kind != TK_OPTION)
+	{
+	  error_at (it->loc, "the %<next%> method of %qs must return an "
+			     "option", coll.type->name.c_str ());
+	  fc.pop_scope ();
+	  return;
+	}
+      /* Iterate over a mutable copy.  */
+      tree iter = fc.tmp (gcc_type (coll.type));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (iter), iter, coll.t));
+      Value iv (iter, coll.type);
+      iv.lvalue = true;
+      iv.is_mut = true;
+      tree idx = NULL_TREE;
+      tree it_gt = v_int_type ();
+      if (!s->key_var.empty ())
+	{
+	  idx = fc.tmp (it_gt);
+	  fc.add (build2 (MODIFY_EXPR, it_gt, idx, build_int_cst (it_gt, 0)));
+	}
+      for_loop_frame (fc, s, top, brk, cont);
+      fc.add (label_stmt (top));
+      Value r = call_method_value (fc, next, iv, std::vector<Value> (),
+				   it->loc);
+      if (!r.ok ())
+	{
+	  fc.loops.pop_back ();
+	  fc.pop_scope ();
+	  return;
+	}
+      tree opt = save_to_tmp (fc, r.t);
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (NE_EXPR, boolean_type_node, opt_state (opt),
+			      build_int_cst (unsigned_char_type_node, 0)),
+		      goto_label (brk), build_empty_stmt (s->loc)));
+      fc.push_scope ();
+      if (idx && s->key_var != "_")
+	declare_local (fc, s->key_var, bt.int_, idx, false, s->loc);
+      if (!s->val_var.empty () && s->val_var != "_")
+	declare_local (fc, s->val_var, next->ret->elem, opt_data (opt),
+		       s->val_mut, s->loc);
+      fc.add (lower_block (fc, s->body));
+      fc.pop_scope ();
+      fc.add (label_stmt (cont));
+      if (idx)
+	fc.add (build2 (MODIFY_EXPR, it_gt, idx,
+			build2 (PLUS_EXPR, it_gt, idx,
+				build_int_cst (it_gt, 1))));
+      fc.add (goto_label (top));
+      fc.add (label_stmt (brk));
+      fc.loops.pop_back ();
+      fc.pop_scope ();
+      return;
+    }
+  error_at (it->loc, "cannot iterate over a value of type %qs",
+	    coll.type->name.c_str ());
+  fc.pop_scope ();
+}
+
+/* ---------------------------------------------------------------------
+   Constants and globals.  */
+
+static tree
+global_var_decl (const std::string &symbol, tree type, bool external)
+{
+  tree v = build_decl (UNKNOWN_LOCATION, VAR_DECL,
+		       get_identifier (symbol.c_str ()), type);
+  TREE_PUBLIC (v) = 1;
+  TREE_STATIC (v) = !external;
+  DECL_EXTERNAL (v) = external;
+  TREE_USED (v) = 1;
+  DECL_CONTEXT (v) = translation_unit_decl ();
+  if (!external)
+    add_global_decl (v);
+  return v;
+}
+
+tree
+mutable_global (const std::string &name, tree type)
+{
+  return global_var_decl (name, type, false);
+}
+
+void
+resolve_const (ConstInfo *c)
+{
+  c->used = true;
+  if (c->resolved)
+    return;
+  if (c->resolving)
+    {
+      error_at (c->decl->loc, "constant %qs depends on itself",
+		c->decl->name.c_str ());
+      c->type = bt.err;
+      c->resolved = true;
+      return;
+    }
+  c->resolving = true;
+  FnCtx fc;
+  fc.mod = c->mod;
+  fc.file = c->decl->file;
+  fc.discard = true;
+  fc.push_scope ();
+  fc.push_stmts ();
+  Value v = lower_expr (fc, c->decl->value);
+  tree st = fc.pop_stmts ();
+  /* A constant declared with an untyped integer or float literal
+     expression keeps behaving like a literal, as V's documentation says
+     (`const bias = 1023` compares with a u64 and assigns to an f32).  */
+  if (v.ok () && (v.type->kind == TK_INT_LIT || v.type->kind == TK_FLOAT_LIT)
+      && tsi_end_p (tsi_start (st))
+      && (TREE_CODE (v.t) == INTEGER_CST || TREE_CODE (v.t) == REAL_CST))
+    {
+      c->type = v.type;
+      c->folded = v.t;
+      c->resolving = false;
+      c->resolved = true;
+      return;
+    }
+  v = default_literal (v);
+  c->type = v.ok () ? v.type : bt.err;
+  if (v.ok ())
+    {
+      bool simple = tsi_end_p (tsi_start (st));
+      tree t = v.t;
+      bool is_const = simple && (TREE_CODE (t) == INTEGER_CST
+				 || TREE_CODE (t) == REAL_CST
+				 || (TREE_CODE (t) == CONSTRUCTOR
+				     && TREE_CONSTANT (t)
+				     && unalias (v.type)->kind == TK_STRING));
+      if (is_const)
+	c->folded = t;
+      else
+	{
+	  std::string sym = (c->mod->cprefix.empty () ? std::string ("")
+			     : c->mod->cprefix + "__") + c->decl->name;
+	  c->var = global_var_decl (sym, gcc_type (c->type),
+				    !c->mod->is_current);
+	  TREE_READONLY (c->var) = 0;
+	  c->needs_init = c->mod->is_current;
+	}
+    }
+  c->resolving = false;
+  c->resolved = true;
+}
+
+static void
+resolve_global (GlobalInfo *g)
+{
+  if (g->resolved)
+    return;
+  g->resolved = true;
+  GlobalDecl *gd = g->decl;
+  TypeCtx ctx;
+  ctx.mod = g->mod;
+  ctx.file = gd->file;
+  if (gd->type)
+    g->type = resolve_type (gd->type, ctx);
+  else if (gd->value)
+    {
+      FnCtx fc;
+      fc.mod = g->mod;
+      fc.file = gd->file;
+      fc.discard = true;
+      fc.push_scope ();
+      fc.push_stmts ();
+      Value v = default_literal (lower_expr (fc, gd->value));
+      fc.pop_stmts ();
+      g->type = v.ok () ? v.type : bt.err;
+    }
+  else
+    g->type = bt.err;
+  if (is_error (g->type))
+    return;
+  if (g->type->kind == TK_SHARED)
+    g->is_shared = true;
+  std::string sym;
+  const Attr *exp = find_attr (gd->attrs, "export");
+  if (g->is_c_extern)
+    sym = gd->name;
+  else if (exp)
+    sym = exp->arg;
+  else
+    sym = (g->mod->cprefix.empty () ? std::string ("")
+	   : g->mod->cprefix + "__") + gd->name;
+  bool external = g->is_c_extern || !g->mod->is_current;
+  g->var = global_var_decl (sym, gcc_type (g->type), external);
+  if (find_attr (gd->attrs, "weak"))
+    DECL_WEAK (g->var) = 1;
+  if (gd->is_const)
+    TREE_READONLY (g->var) = 1;
+}
+
+GlobalInfo *
+find_global (Module *m, const std::string &name)
+{
+  auto it = m->globals.find (name);
+  if (it == m->globals.end ())
+    return nullptr;
+  resolve_global (it->second);
+  return it->second;
+}
+
+tree
+global_value (GlobalInfo *g)
+{
+  resolve_global (g);
+  return g->var;
+}
+
+/* Names referenced by an expression (for constant initialization
+   order).  */
+
+static void
+referenced_names (Expr *e, std::set<std::string> &out)
+{
+  if (!e)
+    return;
+  if (e->kind == E_IDENT)
+    out.insert (e->name);
+  referenced_names (e->a, out);
+  referenced_names (e->b, out);
+  referenced_names (e->c, out);
+  for (auto *x : e->args)
+    referenced_names (x, out);
+  for (auto *x : e->rargs)
+    referenced_names (x, out);
+  for (auto &br : e->ifs)
+    referenced_names (br.cond, out);
+}
+
+static void
+init_const (FnCtx &fc, ConstInfo *c, std::set<ConstInfo *> &done)
+{
+  if (done.count (c))
+    return;
+  done.insert (c);
+  resolve_const (c);
+  if (!c->needs_init)
+    return;
+  std::set<std::string> names;
+  referenced_names (c->decl->value, names);
+  for (auto &n : names)
+    {
+      ConstInfo *d = find_const (c->mod, n);
+      if (d && d != c)
+	init_const (fc, d, done);
+    }
+  FileUnit *saved_file = fc.file;
+  fc.file = c->decl->file;
+  Value v = lower_expr (fc, c->decl->value, c->type);
+  v = convert_to (fc, v, c->type, c->decl->loc);
+  fc.file = saved_file;
+  if (v.ok ())
+    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (c->var), c->var, v.t));
+}
+
+/* The module initialization function: initializes the imported modules,
+   the constants and globals that need run-time initialization, and calls
+   the module's init().  */
+
+static tree
+module_init_decl (Module *m)
+{
+  if (m->init_decl)
+    return m->init_decl;
+  tree fntype = build_function_type_list (void_type_node, NULL_TREE);
+  std::string name = m->cprefix + "____v_init";
+  if (m->is_current)
+    m->init_decl = new_function (name, fntype, false);
+  else
+    {
+      tree d = build_decl (UNKNOWN_LOCATION, FUNCTION_DECL,
+			   get_identifier (name.c_str ()), fntype);
+      DECL_EXTERNAL (d) = 1;
+      TREE_PUBLIC (d) = 1;
+      DECL_CONTEXT (d) = translation_unit_decl ();
+      m->init_decl = d;
+    }
+  return m->init_decl;
+}
+
+tree
+build_module_init_call (Module *m)
+{
+  return build_call_n (module_init_decl (m), 0);
+}
+
+static void
+emit_module_init (Module *m)
+{
+  tree fndecl = module_init_decl (m);
+  FnCtx fc;
+  fc.mod = m;
+  fc.file = m->files.empty () ? nullptr : m->files[0];
+  fc.fndecl = fndecl;
+  fc.ret = bt.void_;
+  current_function_decl = fndecl;
+  allocate_struct_function (fndecl, false);
+  fc.push_scope ();
+  fc.push_stmts ();
+  /* Run once.  */
+  tree flag = build_decl (UNKNOWN_LOCATION, VAR_DECL,
+			  get_identifier ("__v_init_done"), boolean_type_node);
+  TREE_STATIC (flag) = 1;
+  DECL_CONTEXT (flag) = fndecl;
+  DECL_ARTIFICIAL (flag) = 1;
+  TREE_USED (flag) = 1;
+  fc.vars.push_back (flag);
+  fc.add (build3 (COND_EXPR, void_type_node, flag,
+		  build1 (RETURN_EXPR, void_type_node, NULL_TREE),
+		  build_empty_stmt (UNKNOWN_LOCATION)));
+  fc.add (build2 (MODIFY_EXPR, boolean_type_node, flag, boolean_true_node));
+  for (auto *d : m->deps)
+    if (d != m)
+      fc.add (build_module_init_call (d));
+  std::set<ConstInfo *> done;
+  /* A compile-time evaluation helper initializes only the constants that
+     its code uses.  */
+  bool helper = ctfe_child_mode ();
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      if (d->kind == D_CONST)
+	{
+	  ConstInfo *c = find_const (m, d->name);
+	  if (c && (!helper || c->used))
+	    init_const (fc, c, done);
+	}
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      if (d->kind == D_GLOBAL)
+	{
+	  GlobalInfo *g = find_global (m, d->name);
+	  if (!g || g->is_c_extern || !g->var)
+	    continue;
+	  GlobalDecl *gd = g->decl;
+	  fc.file = gd->file;
+	  if (g->is_shared)
+	    {
+	      /* Allocate the shared block.  */
+	      tree pt = TREE_TYPE (g->var);
+	      tree blk_t = TREE_TYPE (pt);
+	      fc.add (build2 (MODIFY_EXPR, pt, g->var,
+			      fold_convert (pt, build_alloc
+					    (TYPE_SIZE_UNIT (blk_t)))));
+	      tree mf = TYPE_FIELDS (blk_t);
+	      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+			      build3 (COMPONENT_REF, ptr_type_node,
+				      build_simple_mem_ref (g->var), mf,
+				      NULL_TREE),
+			      build_call_n (rt ("__v_mutex_new"), 0)));
+	      continue;
+	    }
+	  if (gd->value)
+	    {
+	      Value v = lower_expr (fc, gd->value, g->type);
+	      v = convert_to (fc, v, g->type, gd->loc);
+	      if (v.ok ())
+		{
+		  if (TREE_CONSTANT (v.t) && (TREE_CODE (v.t) == INTEGER_CST
+					      || TREE_CODE (v.t) == REAL_CST))
+		    DECL_INITIAL (g->var) = v.t;
+		  else
+		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var,
+				    v.t));
+		}
+	    }
+	  else
+	    {
+	      Value z = zero_val (g->type);
+	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
+			       && CONSTRUCTOR_NELTS (z.t) == 0)
+		  && !integer_zerop (z.t))
+		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var, z.t));
+	    }
+	}
+  fc.file = m->files.empty () ? nullptr : m->files[0];
+  /* Compile-time evaluation does not run the init() functions.  */
+  if (m->has_init_fn && !helper && !flag_v_ctfe_dep)
+    {
+      FnInfo *f = m->fns["init"];
+      fc.add (build_call_n (get_fn_decl (f), 0));
+    }
+  if (m->has_cleanup_fn)
+    {
+      FnInfo *f = m->fns["cleanup"];
+      tree fd = get_fn_decl (f);
+      fc.add (build_call_n (rt ("__v_register_cleanup"), 1,
+			    build_fold_addr_expr (fd)));
+    }
+  tree body = fc.pop_stmts ();
+  finish_function (fndecl, body, fc.vars);
+}
+
+void
+lower_module_init (Module *m)
+{
+  emit_module_init (m);
+}
+
+/* The C entry point.  */
+
+static void
+emit_main (Module *m, FnInfo *vmain)
+{
+  tree argv_t = build_pointer_type (build_pointer_type (char_type_node));
+  tree fntype = build_function_type_list (integer_type_node,
+					  integer_type_node, argv_t,
+					  NULL_TREE);
+  bool freestanding = opts.freestanding;
+  tree fndecl = new_function (freestanding && !flag_v_main ? "v_main"
+			      : "main", fntype, false);
+  tree pargc = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			   get_identifier ("argc"), integer_type_node);
+  DECL_ARG_TYPE (pargc) = integer_type_node;
+  DECL_CONTEXT (pargc) = fndecl;
+  tree pargv = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			   get_identifier ("argv"), argv_t);
+  DECL_ARG_TYPE (pargv) = argv_t;
+  DECL_CONTEXT (pargv) = fndecl;
+  DECL_CHAIN (pargc) = pargv;
+  DECL_ARGUMENTS (fndecl) = pargc;
+  current_function_decl = fndecl;
+  allocate_struct_function (fndecl, false);
+  std::vector<tree> vars;
+  tree body = alloc_stmt_list ();
+  /* Bit 8: the program has debug information (for panic reports).  */
+  int gc_mode = flag_v_gc_mode
+		| (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0);
+  append_to_statement_list_force
+    (build_call_n (rt ("__v_rt_init"), 3, pargc,
+		   fold_convert (ptr_type_node, pargv),
+		   build_int_cst (integer_type_node, gc_mode)), &body);
+  append_to_statement_list_force (build_module_init_call (m), &body);
+  if (vmain)
+    append_to_statement_list_force (build_call_n (get_fn_decl (vmain), 0),
+				    &body);
+  append_to_statement_list_force (build_call_n (rt ("__v_rt_cleanup"), 0),
+				  &body);
+  tree res = DECL_RESULT (fndecl);
+  append_to_statement_list_force
+    (build1 (RETURN_EXPR, void_type_node,
+	     build2 (MODIFY_EXPR, integer_type_node, res,
+		     integer_zero_node)), &body);
+  finish_function (fndecl, body, vars);
+
+  /* _vinit_caller / _vcleanup_caller for programs that start elsewhere
+     (shared libraries, freestanding code).  */
+  tree vfn = build_function_type_list (void_type_node, NULL_TREE);
+  tree ic = new_function ("_vinit_caller", vfn, false);
+  DECL_WEAK (ic) = 1;
+  current_function_decl = ic;
+  allocate_struct_function (ic, false);
+  tree ib = alloc_stmt_list ();
+  append_to_statement_list_force
+    (build_call_n (rt ("__v_rt_init"), 3, integer_zero_node,
+		   null_pointer_node,
+		   build_int_cst (integer_type_node, gc_mode)), &ib);
+  append_to_statement_list_force (build_module_init_call (m), &ib);
+  std::vector<tree> v2;
+  finish_function (ic, ib, v2);
+  tree cc = new_function ("_vcleanup_caller", vfn, false);
+  DECL_WEAK (cc) = 1;
+  current_function_decl = cc;
+  allocate_struct_function (cc, false);
+  tree cb = alloc_stmt_list ();
+  append_to_statement_list_force (build_call_n (rt ("__v_rt_cleanup"), 0),
+				  &cb);
+  std::vector<tree> v3;
+  finish_function (cc, cb, v3);
+}
+
+/* Test mode: a main that runs every test_ function.  */
+
+static void
+emit_test_main (Module *m)
+{
+  tree argv_t = build_pointer_type (build_pointer_type (char_type_node));
+  tree fntype = build_function_type_list (integer_type_node,
+					  integer_type_node, argv_t,
+					  NULL_TREE);
+  tree fndecl = new_function ("main", fntype, false);
+  tree pargc = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			   get_identifier ("argc"), integer_type_node);
+  DECL_ARG_TYPE (pargc) = integer_type_node;
+  DECL_CONTEXT (pargc) = fndecl;
+  tree pargv = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			   get_identifier ("argv"), argv_t);
+  DECL_ARG_TYPE (pargv) = argv_t;
+  DECL_CONTEXT (pargv) = fndecl;
+  DECL_CHAIN (pargc) = pargv;
+  DECL_ARGUMENTS (fndecl) = pargc;
+  current_function_decl = fndecl;
+  allocate_struct_function (fndecl, false);
+  tree body = alloc_stmt_list ();
+  append_to_statement_list_force
+    (build_call_n (rt ("__v_rt_init"), 3, pargc,
+		   fold_convert (ptr_type_node, pargv),
+		   build_int_cst (integer_type_node,
+				  flag_v_gc_mode
+				  | (debug_info_level > DINFO_LEVEL_NONE
+				     ? 0x100 : 0))), &body);
+  append_to_statement_list_force (build_module_init_call (m), &body);
+  std::vector<FnInfo *> tests;
+  FnInfo *begin = nullptr, *end = nullptr;
+  for (auto *f : m->all_fns)
+    {
+      if (!f->decl || f->decl->is_method || f->is_c || !f->decl->body)
+	continue;
+      if (f->name.compare (0, 5, "test_") == 0)
+	tests.push_back (f);
+      else if (f->name == "testsuite_begin")
+	begin = f;
+      else if (f->name == "testsuite_end")
+	end = f;
+    }
+  if (begin)
+    append_to_statement_list_force (build_call_n (get_fn_decl (begin), 0),
+				    &body);
+  for (auto *t : tests)
+    {
+      resolve_fn (t);
+      tree call = build_call_n (get_fn_decl (t), 0);
+      if (t->ret && (t->ret->kind == TK_RESULT || t->ret->kind == TK_OPTION))
+	{
+	  /* A test returning an error fails.  */
+	  tree tmp = build_decl (UNKNOWN_LOCATION, VAR_DECL, NULL_TREE,
+				 TREE_TYPE (call));
+	  DECL_CONTEXT (tmp) = fndecl;
+	  DECL_ARTIFICIAL (tmp) = 1;
+	  std::vector<tree> dummy;
+	  append_to_statement_list_force
+	    (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, call), &body);
+	  append_to_statement_list_force
+	    (build3 (COND_EXPR, void_type_node,
+		     build2 (NE_EXPR, boolean_type_node, opt_state (tmp),
+			     build_int_cst (unsigned_char_type_node, 0)),
+		     build_call_n (rt ("__v_panic"), 1,
+				   build_v_string ("test " + t->name
+						   + " returned an error")),
+		     build_empty_stmt (UNKNOWN_LOCATION)), &body);
+	  DECL_CHAIN (tmp) = NULL_TREE;
+	  /* Declare it in the outer bind.  */
+	  static std::vector<tree> extra;
+	  extra.push_back (tmp);
+	}
+      else
+	append_to_statement_list_force (call, &body);
+    }
+  if (end)
+    append_to_statement_list_force (build_call_n (get_fn_decl (end), 0),
+				    &body);
+  append_to_statement_list_force (build_call_n (rt ("__v_rt_cleanup"), 0),
+				  &body);
+  tree res = DECL_RESULT (fndecl);
+  append_to_statement_list_force
+    (build1 (RETURN_EXPR, void_type_node,
+	     build2 (MODIFY_EXPR, integer_type_node, res,
+		     integer_zero_node)), &body);
+  std::vector<tree> vars;
+  /* Collect temporaries created above.  */
+  for (tree_stmt_iterator i = tsi_start (body); !tsi_end_p (i); tsi_next (&i))
+    {
+      tree t = tsi_stmt (i);
+      if (TREE_CODE (t) == MODIFY_EXPR && VAR_P (TREE_OPERAND (t, 0))
+	  && DECL_ARTIFICIAL (TREE_OPERAND (t, 0))
+	  && DECL_CONTEXT (TREE_OPERAND (t, 0)) == fndecl)
+	vars.push_back (TREE_OPERAND (t, 0));
+    }
+  finish_function (fndecl, body, vars);
+}
+
+void
+emit_pending ()
+{
+  while (true)
+    {
+      if (!comp.pending_bodies.empty ())
+	{
+	  FnInfo *f = comp.pending_bodies.back ();
+	  comp.pending_bodies.pop_back ();
+	  if (f->emit_body && !f->body_emitted)
+	    emit_fn_body (f);
+	  continue;
+	}
+      if (!jobs.empty ())
+	{
+	  std::function<void ()> j = jobs.back ();
+	  jobs.pop_back ();
+	  j ();
+	  continue;
+	}
+      break;
+    }
+}
+
+/* Synthesize `fn main` from top-level statements (script mode).  */
+
+static void
+make_script_main (Module *m)
+{
+  std::vector<Stmt *> script;
+  FileUnit *where = nullptr;
+  for (auto *fu : m->files)
+    for (auto *s : fu->script)
+      {
+	script.push_back (s);
+	if (!where)
+	  where = fu;
+      }
+  if (script.empty ())
+    return;
+  bool have_main = false;
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      if (d->kind == D_FN && d->name == "main"
+	  && !static_cast<FnDecl *> (d)->is_method)
+	have_main = true;
+  if (have_main)
+    {
+      error_at (script[0]->loc, "statements outside of functions are only "
+				"allowed when there is no %<fn main%>");
+      return;
+    }
+  if (m->path != "main")
+    {
+      error_at (script[0]->loc, "statements outside of functions are only "
+				"allowed in the main module");
+      return;
+    }
+  FnDecl *fd = new FnDecl ();
+  fd->name = "main";
+  fd->loc = script[0]->loc;
+  fd->file = where;
+  fd->mod = m;
+  fd->body = new Block ();
+  fd->body->stmts = script;
+  where->decls.push_back (fd);
+}
+
+void
+compile_files (unsigned n, const char **names)
+{
+  init_runtime_decls ();
+  Module *m = start_compilation (n, names);
+  if (!m || seen_error ())
+    return;
+
+  /* Compile-time evaluation: a helper program, or the requests of this
+     module.  */
+  ctfe_collect (m);
+  if (seen_error ())
+    return;
+  if (ctfe_child_mode ())
+    {
+      ctfe_emit_child (m);
+      return;
+    }
+  ctfe_run (m);
+
+  /* Lower every function with a body in this module.  */
+  for (auto *f : m->all_fns)
+    {
+      if (f->is_generic || !f->decl || !f->decl->body || f->is_c)
+	continue;
+      if (f->recv && f->recv->is_generic_template)
+	continue;
+      f->emit_body = true;
+      get_fn_decl (f);
+    }
+  emit_pending ();
+
+  /* Constants and globals of this module.  */
+  for (auto &kv : m->consts)
+    resolve_const (kv.second);
+  for (auto &kv : m->globals)
+    resolve_global (kv.second);
+
+  emit_module_init (m);
+  emit_pending ();
+
+  if (m->path == "main")
+    {
+      FnInfo *vmain = m->fns.count ("main") ? m->fns["main"] : nullptr;
+      if (flag_v_test)
+	emit_test_main (m);
+      else if (vmain && flag_v_main)
+	emit_main (m, vmain);
+      else if (vmain && opts.freestanding)
+	emit_main (m, vmain);
+      else if (!vmain && flag_v_main && !opts.freestanding)
+	/* A program without `fn main` and without top level statements
+	   does nothing (V's implicit main).  */
+	emit_main (m, nullptr);
+    }
+  emit_pending ();
+}
+
+Module *setup_script (Module *m);
+
+Module *
+setup_script (Module *m)
+{
+  make_script_main (m);
+  return m;
+}
+
+} // namespace vfe

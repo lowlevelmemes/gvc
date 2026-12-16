@@ -1,0 +1,1214 @@
+/* v-comptime.cc -- Compile time features of V: $if, $for, reflection,
+   pseudo variables, $embed_file, $env, $d, $res, $zero.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "fold-const.h"
+#include "tree-iterator.h"
+#include "gimple-expr.h"
+#include "v-lower.h"
+#include <time.h>
+
+namespace vfe {
+
+std::string target_os_name ();
+
+/* ---------------------------------------------------------------------
+   Pseudo variables.  */
+
+static std::string
+abs_path (const std::string &p)
+{
+  if (!p.empty () && p[0] == '/')
+    return p;
+  char buf[4096];
+  if (getcwd (buf, sizeof buf))
+    return std::string (buf) + "/" + p;
+  return p;
+}
+
+static time_t
+build_time ()
+{
+  const char *sde = getenv ("SOURCE_DATE_EPOCH");
+  if (sde && *sde)
+    return (time_t) strtoll (sde, nullptr, 10);
+  return time (nullptr);
+}
+
+Value
+lower_at_ident (FnCtx &fc, Expr *e)
+{
+  const std::string &n = e->name;
+  std::string s;
+  expanded_location x = expand_location (e->loc);
+  std::string file = x.file ? x.file : "";
+  if (n == "FN")
+    s = fc.fn ? fc.fn->name : "";
+  else if (n == "METHOD")
+    s = fc.fn ? (fc.fn->recv ? fc.fn->recv->name + "." + fc.fn->name
+			     : fc.fn->name) : "";
+  else if (n == "MOD")
+    s = fc.mod ? fc.mod->path : "main";
+  else if (n == "STRUCT")
+    s = fc.fn && fc.fn->recv ? fc.fn->recv->name : "";
+  else if (n == "FILE")
+    s = abs_path (file);
+  else if (n == "DIR")
+    {
+      std::string a = abs_path (file);
+      size_t sl = a.rfind ('/');
+      s = sl == std::string::npos ? "." : a.substr (0, sl);
+    }
+  else if (n == "LINE")
+    s = std::to_string (x.line);
+  else if (n == "COLUMN")
+    s = std::to_string (x.column);
+  else if (n == "FILE_LINE")
+    s = file + ":" + std::to_string (x.line);
+  else if (n == "LOCATION")
+    s = file + ":" + std::to_string (x.line) + ", " + fn_display_name (fc);
+  else if (n == "VEXE")
+    s = "gvc";
+  else if (n == "VEXEROOT" || n == "VROOT")
+    s = "";
+  else if (n == "VHASH" || n == "VCURRENTHASH" || n == "VMODHASH")
+    s = "gcc";
+  else if (n == "VMOD_FILE")
+    s = "";
+  else if (n == "VMODROOT")
+    s = fc.mod ? fc.mod->dir : ".";
+  else if (n == "VMODULE")
+    s = fc.mod ? fc.mod->path : "main";
+  else if (n == "BUILD_DATE" || n == "BUILD_TIME" || n == "BUILD_TIMESTAMP")
+    {
+      time_t t = build_time ();
+      struct tm tmv;
+      gmtime_r (&t, &tmv);
+      char buf[64];
+      if (n == "BUILD_DATE")
+	strftime (buf, sizeof buf, "%Y-%m-%d", &tmv);
+      else if (n == "BUILD_TIME")
+	strftime (buf, sizeof buf, "%H:%M:%S", &tmv);
+      else
+	snprintf (buf, sizeof buf, "%lld", (long long) t);
+      s = buf;
+    }
+  else if (n == "OS")
+    s = target_os_name ();
+  else if (n == "CCOMPILER")
+    s = "gcc";
+  else if (n == "BACKEND")
+    s = "gcc";
+  else if (n == "PLATFORM")
+    {
+      s = comptime_ident_true ("amd64", false) ? "amd64"
+	  : comptime_ident_true ("arm64", false) ? "arm64"
+	  : comptime_ident_true ("i386", false) ? "i386"
+	  : comptime_ident_true ("rv64", false) ? "rv64" : "unknown";
+    }
+  else
+    {
+      error_at (e->loc, "unknown pseudo variable %<@%s%>", n.c_str ());
+      return error_value ();
+    }
+  return Value (build_v_string (s), bt.string);
+}
+
+/* ---------------------------------------------------------------------
+   Compile-time conditions.  */
+
+static VType *
+comptime_type_of (FnCtx &fc, Expr *x)
+{
+  /* field.typ, m.return_type, v.typ, T, a variable.  */
+  if (x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT
+      && fc.ct.count (x->a->name))
+    {
+      auto &b = fc.ct[x->a->name];
+      if (x->name == "typ" || x->name == "type")
+	return b.type;
+      if (x->name == "return_type")
+	return b.method ? (resolve_fn (b.method), b.method->ret) : nullptr;
+      if (x->name == "unaliased_typ")
+	return b.type ? unalias (b.type) : nullptr;
+    }
+  VType *t = nullptr;
+  if (is_type_expr (fc, x, &t))
+    return t;
+  if (x->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (x->name);
+      if (lv)
+	return lv->type;
+    }
+  return nullptr;
+}
+
+static bool
+type_matches (VType *t, TypeRef *tr, FnCtx &fc)
+{
+  if (!t)
+    return false;
+  if (tr->kind == TR_NAME && !tr->name.empty () && tr->name[0] == '$')
+    {
+      const std::string &g = tr->name;
+      VType *u = unalias (t);
+      if (g == "$int")
+	return u->kind == TK_INT || u->kind == TK_INT_LIT;
+      if (g == "$float")
+	return u->kind == TK_FLOAT || u->kind == TK_FLOAT_LIT;
+      if (g == "$array")
+	return u->kind == TK_ARRAY || u->kind == TK_FIXED;
+      if (g == "$array_dynamic")
+	return u->kind == TK_ARRAY;
+      if (g == "$array_fixed")
+	return u->kind == TK_FIXED;
+      if (g == "$map")
+	return u->kind == TK_MAP;
+      if (g == "$struct")
+	return u->kind == TK_STRUCT;
+      if (g == "$enum")
+	return u->kind == TK_ENUM;
+      if (g == "$sumtype")
+	return u->kind == TK_SUM;
+      if (g == "$interface")
+	return u->kind == TK_IFACE;
+      if (g == "$alias")
+	return t->kind == TK_ALIAS;
+      if (g == "$function")
+	return u->kind == TK_FN;
+      if (g == "$option")
+	return u->kind == TK_OPTION;
+      if (g == "$string")
+	return u->kind == TK_STRING;
+      if (g == "$pointer")
+	return u->kind == TK_PTR;
+      if (g == "$voidptr")
+	return u->kind == TK_VOIDPTR;
+      if (g == "$shared")
+	return u->kind == TK_SHARED;
+      return false;
+    }
+  VType *want = fc.resolve (tr);
+  if (is_error (want))
+    return false;
+  if (want == t)
+    return true;
+  /* Interfaces: implementation check.  */
+  if (unalias (want)->kind == TK_IFACE && unalias (t)->kind != TK_IFACE)
+    return type_implements (t, unalias (want));
+  if (unalias (want)->kind == TK_SUM)
+    return sum_variant_index (unalias (want), t) >= 0;
+  return false;
+}
+
+/* The text of V, a string literal value, if it is one.  */
+
+static bool
+string_cst_text (const Value &v, std::string &out)
+{
+  if (!v.ok () || unalias (v.type)->kind != TK_STRING
+      || TREE_CODE (v.t) != CONSTRUCTOR
+      || CONSTRUCTOR_NELTS (v.t) < 2)
+    return false;
+  tree p = CONSTRUCTOR_ELT (v.t, 0)->value;
+  STRIP_NOPS (p);
+  if (TREE_CODE (p) != ADDR_EXPR)
+    return false;
+  tree sc = TREE_OPERAND (p, 0);
+  if (TREE_CODE (sc) == ARRAY_REF)
+    sc = TREE_OPERAND (sc, 0);
+  tree len = CONSTRUCTOR_ELT (v.t, 1)->value;
+  if (TREE_CODE (sc) != STRING_CST || TREE_CODE (len) != INTEGER_CST)
+    return false;
+  HOST_WIDE_INT n = tree_to_shwi (len);
+  if (n < 0 || n > TREE_STRING_LENGTH (sc))
+    return false;
+  out.assign (TREE_STRING_POINTER (sc), n);
+  return true;
+}
+
+static std::string
+trim_set (const std::string &s, const std::string &set, bool left, bool right)
+{
+  size_t b = 0, e = s.size ();
+  if (left)
+    while (b < e && set.find (s[b]) != std::string::npos)
+      b++;
+  if (right)
+    while (e > b && set.find (s[e - 1]) != std::string::npos)
+      e--;
+  return s.substr (b, e - b);
+}
+
+/* The compile-time value of the string expression E: literals,
+   reflection names and constants, and pure string method chains of
+   them.  */
+
+bool
+comptime_string (FnCtx &fc, Expr *e, std::string &out)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_PAREN)
+    return comptime_string (fc, e->a, out);
+  if (e->kind == E_IDENT)
+    {
+      /* Reflection strings, and immutable locals initialized from
+	 compile-time strings.  */
+      auto it = fc.ct.find (e->name);
+      if (it != fc.ct.end () && it->second.kind == "string")
+	{
+	  out = it->second.str;
+	  return true;
+	}
+      if (LocalVar *lv = fc.lookup_var (e->name))
+	return !lv->is_mut && lv->init_expr && lv->init_expr != e
+	       && comptime_string (fc, lv->init_expr, out);
+    }
+  if (e->kind == E_INFIX && e->op == T_PLUS)
+    {
+      std::string a, b;
+      if (!comptime_string (fc, e->a, a) || !comptime_string (fc, e->b, b))
+	return false;
+      out = a + b;
+      return true;
+    }
+  if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR)
+    {
+      std::string r;
+      if (!comptime_string (fc, e->a->a, r))
+	return false;
+      std::vector<std::string> a;
+      for (auto *x : e->args)
+	{
+	  std::string t;
+	  if (!comptime_string (fc, x, t))
+	    return false;
+	  a.push_back (t);
+	}
+      const std::string &m = e->a->name;
+      auto lower = [] (std::string x)
+	{
+	  for (auto &c : x)
+	    c = TOLOWER (c);
+	  return x;
+	};
+      auto upper = [] (std::string x)
+	{
+	  for (auto &c : x)
+	    c = TOUPPER (c);
+	  return x;
+	};
+      if (m == "to_lower" && a.empty ())
+	out = lower (r);
+      else if (m == "to_upper" && a.empty ())
+	out = upper (r);
+      else if (m == "trim_space" && a.empty ())
+	out = trim_set (r, " \t\n\v\f\r", true, true);
+      else if (m == "trim" && a.size () == 1)
+	out = trim_set (r, a[0], true, true);
+      else if (m == "trim_left" && a.size () == 1)
+	out = trim_set (r, a[0], true, false);
+      else if (m == "trim_right" && a.size () == 1)
+	out = trim_set (r, a[0], false, true);
+      else if (m == "trim_string_left" && a.size () == 1)
+	out = r.compare (0, a[0].size (), a[0]) == 0 ? r.substr (a[0].size ())
+						       : r;
+      else if (m == "trim_string_right" && a.size () == 1)
+	out = (r.size () >= a[0].size ()
+	       && r.compare (r.size () - a[0].size (), a[0].size (), a[0]) == 0)
+	      ? r.substr (0, r.size () - a[0].size ()) : r;
+      else if ((m == "all_before" || m == "all_before_last") && a.size () == 1)
+	{
+	  size_t pos = m == "all_before" ? r.find (a[0]) : r.rfind (a[0]);
+	  out = pos == std::string::npos ? r : r.substr (0, pos);
+	}
+      else if ((m == "all_after" || m == "all_after_last") && a.size () == 1)
+	{
+	  size_t pos = m == "all_after" ? r.find (a[0]) : r.rfind (a[0]);
+	  out = pos == std::string::npos ? r : r.substr (pos + a[0].size ());
+	}
+      else if (m == "replace" && a.size () == 2)
+	{
+	  out.clear ();
+	  if (a[0].empty ())
+	    out = r;
+	  else
+	    for (size_t i = 0; i < r.size ();)
+	      if (r.compare (i, a[0].size (), a[0]) == 0)
+		{
+		  out += a[1];
+		  i += a[0].size ();
+		}
+	      else
+		out += r[i++];
+	}
+      else
+	return false;
+      return true;
+    }
+  bool saved = fc.discard;
+  fc.discard = true;
+  fc.push_stmts ();
+  Value v = lower_expr (fc, e);
+  fc.pop_stmts ();
+  fc.discard = saved;
+  return string_cst_text (v, out);
+}
+
+/* The compile-time value of the integer expression E.  */
+
+static bool
+comptime_int (FnCtx &fc, Expr *e, long long &out)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_SELECTOR && e->name == "len")
+    {
+      std::string s;
+      if (comptime_string (fc, e->a, s))
+	{
+	  out = (long long) s.size ();
+	  return true;
+	}
+    }
+  if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
+      && e->a->name == "count" && e->args.size () == 1)
+    {
+      std::string s, sub;
+      if (comptime_string (fc, e->a->a, s)
+	  && comptime_string (fc, e->args[0], sub) && !sub.empty ())
+	{
+	  long long n = 0;
+	  for (size_t p = s.find (sub); p != std::string::npos;
+	       p = s.find (sub, p + sub.size ()))
+	    n++;
+	  out = n;
+	  return true;
+	}
+    }
+  bool saved = fc.discard;
+  fc.discard = true;
+  fc.push_stmts ();
+  Value v = lower_expr (fc, e);
+  fc.pop_stmts ();
+  fc.discard = saved;
+  if (v.ok () && TREE_CODE (v.t) == INTEGER_CST)
+    {
+      out = tree_to_shwi (v.t);
+      return true;
+    }
+  return false;
+}
+
+bool
+eval_comptime_cond (FnCtx &fc, Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_PAREN:
+      return eval_comptime_cond (fc, e->a);
+    case E_PREFIX:
+      if (e->op == T_NOT)
+	return !eval_comptime_cond (fc, e->a);
+      break;
+    case E_INFIX:
+      if (e->op == T_AND)
+	return eval_comptime_cond (fc, e->a) && eval_comptime_cond (fc, e->b);
+      if (e->op == T_OR)
+	return eval_comptime_cond (fc, e->a) || eval_comptime_cond (fc, e->b);
+      if (e->op == T_EQ || e->op == T_NE || e->op == T_LT || e->op == T_GT
+	  || e->op == T_LE || e->op == T_GE)
+	{
+	  /* Comparisons of compile-time strings and integers.  */
+	  std::string sa, sb;
+	  if (comptime_string (fc, e->a, sa) && comptime_string (fc, e->b, sb))
+	    {
+	      int c = sa.compare (sb);
+	      switch (e->op)
+		{
+		case T_EQ: return c == 0;
+		case T_NE: return c != 0;
+		case T_LT: return c < 0;
+		case T_GT: return c > 0;
+		case T_LE: return c <= 0;
+		default: return c >= 0;
+		}
+	    }
+	  long long ia, ib;
+	  if (comptime_int (fc, e->a, ia) && comptime_int (fc, e->b, ib))
+	    switch (e->op)
+	      {
+	      case T_EQ: return ia == ib;
+	      case T_NE: return ia != ib;
+	      case T_LT: return ia < ib;
+	      case T_GT: return ia > ib;
+	      case T_LE: return ia <= ib;
+	      default: return ia >= ib;
+	      }
+	}
+      if (e->op == T_EQ || e->op == T_NE)
+	{
+	  /* Comparisons of reflection strings/ints.  */
+	  fc.push_stmts ();
+	  Value a = lower_expr (fc, e->a);
+	  Value b = lower_expr (fc, e->b, a.ok () ? a.type : nullptr);
+	  fc.pop_stmts ();
+	  if (a.ok () && b.ok ())
+	    {
+	      tree ta = a.t, tb = b.t;
+	      if (TREE_CODE (ta) == INTEGER_CST && TREE_CODE (tb) == INTEGER_CST)
+		return (tree_int_cst_equal (ta, tb) != 0) == (e->op == T_EQ);
+	      if (TREE_CODE (ta) == CONSTRUCTOR && TREE_CODE (tb) == CONSTRUCTOR
+		  && unalias (a.type)->kind == TK_STRING)
+		{
+		  /* Compare the literal texts.  */
+		  tree pa = CONSTRUCTOR_ELT (ta, 0)->value;
+		  tree pb = CONSTRUCTOR_ELT (tb, 0)->value;
+		  STRIP_NOPS (pa);
+		  STRIP_NOPS (pb);
+		  if (TREE_CODE (pa) == ADDR_EXPR && TREE_CODE (pb) == ADDR_EXPR)
+		    {
+		      tree sa = TREE_OPERAND (pa, 0), sb = TREE_OPERAND (pb, 0);
+		      if (TREE_CODE (sa) == STRING_CST
+			  && TREE_CODE (sb) == STRING_CST)
+			{
+			  bool eq = TREE_STRING_LENGTH (sa)
+				    == TREE_STRING_LENGTH (sb)
+				    && memcmp (TREE_STRING_POINTER (sa),
+					       TREE_STRING_POINTER (sb),
+					       TREE_STRING_LENGTH (sa)) == 0;
+			  return eq == (e->op == T_EQ);
+			}
+		    }
+		}
+	    }
+	  error_at (e->loc, "condition cannot be evaluated at compile time");
+	  return false;
+	}
+      break;
+    case E_IS:
+      {
+	VType *t = comptime_type_of (fc, e->a);
+	bool r = type_matches (t, e->type, fc);
+	return e->flag ? !r : r;
+      }
+    case E_CALL:
+      /* field.name.starts_with('x') and similar.  */
+      if (e->a && e->a->kind == E_SELECTOR && e->args.size () == 1
+	  && (e->a->name == "starts_with" || e->a->name == "ends_with"
+	      || e->a->name == "contains"))
+	{
+	  std::string r, a;
+	  if (comptime_string (fc, e->a->a, r)
+	      && comptime_string (fc, e->args[0], a))
+	    {
+	      if (e->a->name == "starts_with")
+		return r.compare (0, a.size (), a) == 0;
+	      if (e->a->name == "ends_with")
+		return r.size () >= a.size ()
+		       && r.compare (r.size () - a.size (), a.size (), a) == 0;
+	      return r.find (a) != std::string::npos;
+	    }
+	}
+      {
+	fc.push_stmts ();
+	Value v = lower_expr (fc, e, bt.bool_);
+	fc.pop_stmts ();
+	if (v.ok () && TREE_CODE (v.t) == INTEGER_CST)
+	  return !integer_zerop (v.t);
+	break;
+      }
+    default:
+      break;
+    }
+  return eval_static_condition (e);
+}
+
+void
+lower_comptime_if (FnCtx &fc, Stmt *s)
+{
+  if (eval_comptime_cond (fc, s->expr))
+    fc.add (lower_block (fc, s->body));
+  else if (s->else_stmt)
+    {
+      if (s->else_stmt->kind == S_COMPTIME_IF)
+	lower_comptime_if (fc, s->else_stmt);
+      else
+	fc.add (lower_block (fc, s->else_stmt->body));
+    }
+}
+
+/* ---------------------------------------------------------------------
+   $for  */
+
+static VType *
+comptime_subject_type (FnCtx &fc, Expr *e)
+{
+  VType *t = nullptr;
+  if (is_type_expr (fc, e, &t))
+    return t;
+  if (e->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (e->name);
+      if (lv)
+	return lv->type;
+    }
+  fc.push_stmts ();
+  Value v = lower_expr (fc, e);
+  fc.pop_stmts ();
+  return v.ok () ? v.type : nullptr;
+}
+
+void
+lower_comptime_for (FnCtx &fc, Stmt *s)
+{
+  Expr *src = s->expr;
+  /* $for part in 'a/b'.split('/'): unrolled, each part a literal.  */
+  if (src->kind == E_CALL && src->a && src->a->kind == E_SELECTOR
+      && (src->a->name == "split" || src->a->name == "split_any"
+	  || src->a->name == "fields"))
+    {
+      std::string str, sep;
+      const std::string &m = src->a->name;
+      if (!comptime_string (fc, src->a->a, str)
+	  || (m != "fields" && (src->args.size () != 1
+				|| !comptime_string (fc, src->args[0], sep))))
+	{
+	  error_at (src->loc, "%<$for%> needs a compile-time string");
+	  return;
+	}
+      std::vector<std::string> parts;
+      if (m == "fields")
+	{
+	  std::string cur;
+	  for (char c : str)
+	    if (ISSPACE (c))
+	      {
+		if (!cur.empty ())
+		  parts.push_back (cur);
+		cur.clear ();
+	      }
+	    else
+	      cur += c;
+	  if (!cur.empty ())
+	    parts.push_back (cur);
+	}
+      else if (m == "split_any")
+	{
+	  std::string cur;
+	  for (char c : str)
+	    if (sep.find (c) != std::string::npos)
+	      {
+		parts.push_back (cur);
+		cur.clear ();
+	      }
+	    else
+	      cur += c;
+	  parts.push_back (cur);
+	}
+      else if (sep.empty ())
+	for (char c : str)
+	  parts.push_back (std::string (1, c));
+      else
+	{
+	  size_t b = 0;
+	  for (size_t p = str.find (sep); p != std::string::npos;
+	       p = str.find (sep, b))
+	    {
+	      parts.push_back (str.substr (b, p - b));
+	      b = p + sep.size ();
+	    }
+	  parts.push_back (str.substr (b));
+	}
+      for (auto &part : parts)
+	{
+	  auto saved = fc.ct.count (s->val_var) ? fc.ct[s->val_var]
+						 : FnCtx::ComptimeBinding ();
+	  bool had = fc.ct.count (s->val_var);
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "string";
+	  b.str = part;
+	  fc.ct[s->val_var] = b;
+	  fc.add (lower_block (fc, s->body));
+	  if (had)
+	    fc.ct[s->val_var] = saved;
+	  else
+	    fc.ct.erase (s->val_var);
+	}
+      return;
+    }
+  if (src->kind != E_SELECTOR)
+    {
+      error_at (src->loc, "unsupported %<$for%> source");
+      return;
+    }
+  std::string what = src->name;
+  auto run = [&] (FnCtx::ComptimeBinding b) {
+    auto saved = fc.ct.count (s->val_var) ? fc.ct[s->val_var]
+					   : FnCtx::ComptimeBinding ();
+    bool had = fc.ct.count (s->val_var);
+    fc.ct[s->val_var] = b;
+    fc.add (lower_block (fc, s->body));
+    if (had)
+      fc.ct[s->val_var] = saved;
+    else
+      fc.ct.erase (s->val_var);
+  };
+  if (what == "params" && src->a->kind == E_IDENT && fc.ct.count
+						       (src->a->name))
+    {
+      FnInfo *m = fc.ct[src->a->name].method;
+      if (!m)
+	return;
+      resolve_fn (m);
+      for (size_t i = 0; i < m->params.size (); i++)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "param";
+	  b.type = m->params[i];
+	  b.str = m->param_names[i];
+	  b.index = (int) i;
+	  run (b);
+	}
+      return;
+    }
+  VType *t = comptime_subject_type (fc, src->a);
+  if (!t || is_error (t))
+    {
+      error_at (src->loc, "cannot reflect on %qs",
+		expr_to_string (src->a).c_str ());
+      return;
+    }
+  VType *u = unalias (t);
+  if (what == "fields")
+    {
+      if (u->kind != TK_STRUCT)
+	{
+	  error_at (src->loc, "%qs is not a struct", t->name.c_str ());
+	  return;
+	}
+      resolve_struct (u);
+      for (auto &f : u->st->fields)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "field";
+	  b.owner = u;
+	  b.field = &f;
+	  b.type = f.type;
+	  b.str = f.name;
+	  run (b);
+	}
+      return;
+    }
+  if (what == "methods")
+    {
+      std::vector<std::pair<std::string, FnInfo *> > ms;
+      for (auto &kv : t->methods)
+	if (kv.first.compare (0, 7, "static:") != 0 && kv.second->decl
+	    && !kv.second->decl->is_operator)
+	  ms.push_back (kv);
+      std::sort (ms.begin (), ms.end (),
+		 [] (const std::pair<std::string, FnInfo *> &a,
+		     const std::pair<std::string, FnInfo *> &b) {
+		   return a.second->decl->loc < b.second->decl->loc;
+		 });
+      for (auto &kv : ms)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "method";
+	  b.owner = t;
+	  b.method = kv.second;
+	  b.str = kv.first;
+	  resolve_fn (kv.second);
+	  b.type = kv.second->ret;
+	  run (b);
+	}
+      return;
+    }
+  if (what == "values")
+    {
+      if (u->kind != TK_ENUM)
+	{
+	  error_at (src->loc, "%qs is not an enum", t->name.c_str ());
+	  return;
+	}
+      resolve_enum (u);
+      for (size_t i = 0; i < u->en->names.size (); i++)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "value";
+	  b.owner = t;
+	  b.index = (int) i;
+	  b.str = u->en->names[i];
+	  b.type = t;
+	  run (b);
+	}
+      return;
+    }
+  if (what == "variants")
+    {
+      if (u->kind != TK_SUM)
+	{
+	  error_at (src->loc, "%qs is not a sum type", t->name.c_str ());
+	  return;
+	}
+      const std::vector<VType *> &vs = sum_variants (u);
+      for (size_t i = 0; i < vs.size (); i++)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "variant";
+	  b.owner = t;
+	  b.index = (int) i;
+	  b.type = vs[i];
+	  b.str = vs[i] ? vs[i]->name : "";
+	  run (b);
+	}
+      return;
+    }
+  if (what == "attributes")
+    {
+      if (!u->decl)
+	return;
+      for (auto &a : u->decl->attrs)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "attr";
+	  b.owner = t;
+	  b.attr = &a;
+	  b.str = a.name;
+	  run (b);
+	}
+      return;
+    }
+  error_at (src->loc, "unsupported %<$for%> source %qs", what.c_str ());
+}
+
+/* An attribute as reflection shows it: `name`, `name: arg` or
+   `name: 'arg'`.  */
+
+static std::string
+attr_text (const Attr &a)
+{
+  if (!a.has_arg)
+    return a.name;
+  if (a.arg_is_string)
+    return a.name + ": '" + a.arg + "'";
+  return a.name + ": " + a.arg;
+}
+
+/* field.name, m.name, e.value, ...  */
+
+Value
+lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
+{
+  (void) expected;
+  if (e->kind == E_COMPTIME_SELECTOR)
+    {
+      /* obj.$(field.name) / obj.$method  */
+      Value obj = lower_lvalue (fc, e->a);
+      if (!obj.ok ())
+	return obj;
+      std::string name;
+      if (e->b)
+	{
+	  if (e->b->kind == E_SELECTOR && e->b->a->kind == E_IDENT
+	      && fc.ct.count (e->b->a->name))
+	    name = fc.ct[e->b->a->name].str;
+	  else if (e->b->kind == E_STRING)
+	    name = e->b->name;
+	  else
+	    {
+	      error_at (e->loc, "%<$(...)%> needs a compile-time name");
+	      return error_value ();
+	    }
+	  return field_access (fc, obj, name, e->loc);
+	}
+      if (fc.ct.count (e->name))
+	{
+	  name = fc.ct[e->name].str;
+	  return field_access (fc, obj, name, e->loc);
+	}
+      error_at (e->loc, "unknown compile-time selector");
+      return error_value ();
+    }
+  auto &b = fc.ct[e->a->name];
+  const std::string &n = e->name;
+  if (n == "name")
+    return Value (build_v_string (b.str), bt.string);
+  if (b.kind == "field")
+    {
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  if (b.field && b.field->attrs)
+	    for (auto &a : *b.field->attrs)
+	      elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+      if (n == "is_pub")
+	return Value (build_bool (b.field->is_pub), bt.bool_);
+      if (n == "is_mut")
+	return Value (build_bool (b.field->is_mut), bt.bool_);
+      if (n == "is_embed")
+	return Value (build_bool (b.field->is_embed), bt.bool_);
+      if (n == "is_array")
+	return Value (build_bool (unalias (b.type)->kind == TK_ARRAY),
+		      bt.bool_);
+      if (n == "is_map")
+	return Value (build_bool (unalias (b.type)->kind == TK_MAP), bt.bool_);
+      if (n == "is_struct")
+	return Value (build_bool (unalias (b.type)->kind == TK_STRUCT),
+		      bt.bool_);
+      if (n == "is_option")
+	return Value (build_bool (unalias (b.type)->kind == TK_OPTION),
+		      bt.bool_);
+      if (n == "is_enum")
+	return Value (build_bool (unalias (b.type)->kind == TK_ENUM),
+		      bt.bool_);
+    }
+  if (b.kind == "value")
+    {
+      VType *u = unalias (b.owner);
+      if (n == "value")
+	return Value (build_int_cst (gcc_type (u), u->en->values[b.index]),
+		      b.owner);
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  for (auto &a : *u->en->attrs[b.index])
+	    elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+    }
+  if (b.kind == "method")
+    {
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  for (auto &a : b.method->decl->attrs)
+	    elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+    }
+  if (n == "typ" || n == "type")
+    {
+      /* A type index: a stable hash of the name.  */
+      unsigned h = 0;
+      std::string tn = b.type ? b.type->name : "";
+      for (char ch : tn)
+	h = h * 31 + (unsigned char) ch;
+      return Value (isize_cst (h & 0x7fffffff), bt.int_);
+    }
+  error_at (e->loc, "unknown compile-time property %qs", n.c_str ());
+  return error_value ();
+}
+
+/* ---------------------------------------------------------------------
+   $calls  */
+
+static bool
+read_whole_file (const std::string &path, std::string &out)
+{
+  FILE *f = fopen (path.c_str (), "rb");
+  if (!f)
+    return false;
+  char buf[65536];
+  size_t n;
+  while ((n = fread (buf, 1, sizeof buf, f)) > 0)
+    out.append (buf, n);
+  fclose (f);
+  return true;
+}
+
+static bool
+string_arg (Expr *a, std::string &out)
+{
+  if (a && a->kind == E_STRING)
+    {
+      out = a->name;
+      return true;
+    }
+  return false;
+}
+
+Value
+lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
+{
+  const std::string &n = e->name;
+  if (n == "embed_file")
+    {
+      std::string path;
+      if (e->args.empty ()
+	  || (!string_arg (e->args[0], path)
+	      && !comptime_string (fc, e->args[0], path)))
+	{
+	  error_at (e->loc, "%<$embed_file%> needs a compile-time string "
+			    "path");
+	  return error_value ();
+	}
+      /* @DIR: the directory of the source file.  */
+      {
+	std::string f = loc_file (e->loc);
+	size_t sl = f.rfind ('/');
+	std::string dir = sl == std::string::npos ? std::string (".")
+						 : f.substr (0, sl);
+	for (size_t p = path.find ("@DIR"); p != std::string::npos;
+	     p = path.find ("@DIR", p + dir.size ()))
+	  path.replace (p, 4, dir);
+      }
+      std::string full = path;
+      if (path.empty () || path[0] != '/')
+	{
+	  std::string f = loc_file (e->loc);
+	  size_t sl = f.rfind ('/');
+	  full = (sl == std::string::npos ? std::string (".") : f.substr (0, sl))
+		 + "/" + path;
+	}
+      std::string data;
+      if (!read_whole_file (full, data))
+	{
+	  error_at (e->loc, "cannot embed %qs: file not found", full.c_str ());
+	  return error_value ();
+	}
+      VType *edt = comp.builtin && comp.builtin->types.count ("EmbedFileData")
+		   ? comp.builtin->types["EmbedFileData"] : nullptr;
+      if (!edt)
+	{
+	  error_at (e->loc, "the builtin module has no EmbedFileData");
+	  return error_value ();
+	}
+      resolve_struct (edt);
+      complete_struct (edt);
+      vec<constructor_elt, va_gc> *ce = NULL;
+      for (auto &f : edt->st->fields)
+	{
+	  if (f.name == "path")
+	    CONSTRUCTOR_APPEND_ELT (ce, f.field, build_v_string (full));
+	  else if (f.name == "len")
+	    CONSTRUCTOR_APPEND_ELT (ce, f.field, isize_cst (data.size ()));
+	  else if (f.name == "content")
+	    CONSTRUCTOR_APPEND_ELT (ce, f.field, build_v_string (data));
+	}
+      return Value (build_constructor (gcc_type (edt), ce), edt);
+    }
+  if (n == "env")
+    {
+      std::string var;
+      if (e->args.empty () || !string_arg (e->args[0], var))
+	{
+	  error_at (e->loc, "%<$env%> needs a string literal");
+	  return error_value ();
+	}
+      const char *v = getenv (var.c_str ());
+      return Value (build_v_string (v ? v : ""), bt.string);
+    }
+  if (n == "d")
+    {
+      std::string var;
+      if (e->args.size () != 2 || !string_arg (e->args[0], var))
+	{
+	  error_at (e->loc, "%<$d%> needs a name and a default value");
+	  return error_value ();
+	}
+      auto it = opts.defines.find (var);
+      Expr *def = e->args[1];
+      if (it == opts.defines.end ())
+	return lower_expr (fc, def, expected);
+      const std::string &val = it->second;
+      switch (def->kind)
+	{
+	case E_STRING:
+	  return Value (build_v_string (val), bt.string);
+	case E_BOOL:
+	  return Value (build_bool (val == "true" || val == "1"), bt.bool_);
+	case E_INT:
+	  {
+	    Expr tmp;
+	    tmp.kind = E_INT;
+	    tmp.name = val;
+	    tmp.loc = e->loc;
+	    return lower_expr (fc, &tmp, expected ? expected : bt.i64);
+	  }
+	case E_FLOAT:
+	  {
+	    Expr tmp;
+	    tmp.kind = E_FLOAT;
+	    tmp.name = val;
+	    tmp.loc = e->loc;
+	    return lower_expr (fc, &tmp, expected ? expected : bt.f64);
+	  }
+	case E_CHAR:
+	  {
+	    Expr tmp;
+	    tmp.kind = E_CHAR;
+	    tmp.name = val;
+	    tmp.loc = e->loc;
+	    return lower_expr (fc, &tmp, expected);
+	  }
+	default:
+	  return lower_expr (fc, def, expected);
+	}
+    }
+  if (n == "compile_error" || n == "compile_warn")
+    {
+      std::string msg;
+      if (!e->args.empty ())
+	string_arg (e->args[0], msg);
+      if (n == "compile_error")
+	error_at (e->loc, "%s", msg.c_str ());
+      else
+	warning_at (e->loc, 0, "%s", msg.c_str ());
+      return Value (build_empty_stmt (e->loc), bt.void_);
+    }
+  if (n == "res")
+    {
+      if (!fc.fndecl || !fc.fn)
+	{
+	  error_at (e->loc, "%<$res%> outside of a function");
+	  return error_value ();
+	}
+      tree res = DECL_RESULT (fc.fndecl);
+      VType *rt_ = fc.ret;
+      if (rt_ && (rt_->kind == TK_OPTION || rt_->kind == TK_RESULT))
+	{
+	  res = build3 (COMPONENT_REF, TREE_TYPE (TYPE_FIELDS
+						  (TREE_TYPE (res))), res,
+			TYPE_FIELDS (TREE_TYPE (res)), NULL_TREE);
+	  error_at (e->loc, "%<$res%> is not supported for functions "
+			    "returning options or results");
+	  return error_value ();
+	}
+      if (!e->args.empty ())
+	{
+	  bool ok = true;
+	  TypeCtx ctx = fc.tctx ();
+	  long long idx = const_int_value (e->args[0], ctx, &ok);
+	  VType *tt = unalias (rt_);
+	  if (!ok || tt->kind != TK_TUPLE || idx < 0
+	      || idx >= (long long) tt->elems.size ())
+	    {
+	      error_at (e->loc, "invalid %<$res%> index");
+	      return error_value ();
+	    }
+	  tree f = TYPE_FIELDS (TREE_TYPE (res));
+	  for (long long i = 0; i < idx; i++)
+	    f = DECL_CHAIN (f);
+	  return Value (build3 (COMPONENT_REF, TREE_TYPE (f), res, f,
+				NULL_TREE), tt->elems[idx]);
+	}
+      return Value (res, rt_);
+    }
+  if (n == "zero" || n == "new")
+    {
+      if (e->args.size () != 1)
+	{
+	  error_at (e->loc, "%<$%s%> needs a type", n.c_str ());
+	  return error_value ();
+	}
+      VType *t = typeof_meta_type (fc, e->args[0]);
+      if (!t && (!is_type_expr (fc, e->args[0], &t) || !t))
+	{
+	  error_at (e->loc, "%<$%s%> needs a type", n.c_str ());
+	  return error_value ();
+	}
+      Value z;
+      if (unalias (t)->kind == TK_STRUCT)
+	{
+	  Expr fake;
+	  fake.kind = E_STRUCT_INIT;
+	  fake.loc = e->loc;
+	  z = lower_struct_init (fc, &fake, t);
+	}
+      else
+	z = zero_val (t);
+      if (n == "zero")
+	return z;
+      return heap_box (fc, z);
+    }
+  if (n == "comptime")
+    return ctfe_lower_call (fc, e, expected);
+  if (n == "pkgconfig")
+    return Value (boolean_false_node, bt.bool_);
+  if (n == "dbg")
+    {
+      warning_at (e->loc, 0, "%<$dbg%> is ignored: gvc has no V debugger; "
+		  "debug the program with gdb instead");
+      return Value (build_empty_stmt (e->loc), bt.void_);
+    }
+  if (n == "tmpl" || n == "html" || n == "veb")
+    {
+      error_at (e->loc, "%<$%s%> templates are not supported by gvc",
+		n.c_str ());
+      return error_value ();
+    }
+  error_at (e->loc, "unknown compile-time function %<$%s%>", n.c_str ());
+  return error_value ();
+}
+
+
+/* The value of an attribute reflection variable: a builtin VAttribute.  */
+
+Value
+reflected_attribute (FnCtx &fc, const Attr *a, location_t loc)
+{
+  VType *vt = comp.builtin && comp.builtin->types.count ("VAttribute")
+	      ? comp.builtin->types["VAttribute"] : nullptr;
+  if (!vt || !a)
+    {
+      error_at (loc, "attribute reflection needs builtin VAttribute");
+      return error_value ();
+    }
+  VType *u = unalias (vt);
+  resolve_struct (u);
+  tree gt = gcc_type (vt);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  int kind = 0;
+  if (a->cond)
+    kind = 4;
+  else if (a->has_arg && a->arg_is_string)
+    kind = 1;
+  else if (a->has_arg && (a->arg == "true" || a->arg == "false"))
+    kind = 3;
+  else if (a->has_arg && !a->arg.empty () && ISDIGIT (a->arg[0]))
+    kind = 2;
+  for (auto &f : u->st->fields)
+    {
+      tree v;
+      if (f.name == "name")
+	v = build_v_string (a->name);
+      else if (f.name == "has_arg")
+	v = build_bool (a->has_arg);
+      else if (f.name == "arg")
+	v = build_v_string (a->arg);
+      else if (f.name == "kind")
+	v = build_int_cst (gcc_type (f.type), kind);
+      else
+	continue;
+      CONSTRUCTOR_APPEND_ELT (ce, f.field, v);
+    }
+  (void) fc;
+  return Value (build_constructor (gt, ce), vt);
+}
+
+} // namespace vfe

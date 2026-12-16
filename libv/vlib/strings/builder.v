@@ -1,0 +1,199 @@
+// Copyright (C) 2026 Free Software Foundation, Inc.
+// This file is part of the GNU V run-time library (libv), under the GPLv3
+// with the GCC Runtime Library Exception, version 3.1.
+//
+// Module strings provides string builders and string utility functions.
+module strings
+
+// Builder accumulates bytes efficiently, to make a string at the end.
+pub type Builder = []u8
+
+// new_builder returns a new Builder with room for `initial_size` bytes.
+pub fn new_builder(initial_size int) Builder {
+	return Builder([]u8{cap: initial_size})
+}
+
+// write_u8 appends the byte `data`.
+@[inline]
+pub fn (mut b Builder) write_u8(data u8) {
+	b << data
+}
+
+// write_byte appends the byte `data`.
+@[inline]
+pub fn (mut b Builder) write_byte(data u8) {
+	b << data
+}
+
+// write_rune appends the UTF-8 encoding of `r`.
+pub fn (mut b Builder) write_rune(r rune) {
+	s := r.str()
+	unsafe { b.push_many(s.str, s.len) }
+}
+
+// write_runes appends the UTF-8 encodings of `runes`.
+pub fn (mut b Builder) write_runes(runes []rune) {
+	for r in runes {
+		b.write_rune(r)
+	}
+}
+
+// write_string appends the string `s`.
+@[inline]
+pub fn (mut b Builder) write_string(s string) {
+	if s.len == 0 {
+		return
+	}
+	unsafe { b.push_many(s.str, s.len) }
+}
+
+// write_string2 appends the strings `s1` and `s2`.
+pub fn (mut b Builder) write_string2(s1 string, s2 string) {
+	b.write_string(s1)
+	b.write_string(s2)
+}
+
+// writeln appends the string `s` and a newline.
+pub fn (mut b Builder) writeln(s string) {
+	b.write_string(s)
+	b << `\n`
+}
+
+// writeln2 appends the strings `s1` and `s2`, and a newline.
+pub fn (mut b Builder) writeln2(s1 string, s2 string) {
+	b.write_string(s1)
+	b.write_string(s2)
+	b << `\n`
+}
+
+// write appends the bytes of `data`, and returns their number.
+pub fn (mut b Builder) write(data []u8) !int {
+	if data.len == 0 {
+		return 0
+	}
+	unsafe { b.push_many(data.data, data.len) }
+	return data.len
+}
+
+// write_ptr appends `len` bytes from `ptr`.
+@[unsafe]
+pub fn (mut b Builder) write_ptr(ptr &u8, len int) {
+	if len == 0 {
+		return
+	}
+	unsafe { b.push_many(ptr, len) }
+}
+
+// write_decimal appends the decimal representation of `n`.
+pub fn (mut b Builder) write_decimal(n i64) {
+	b.write_string(n.str())
+}
+
+// drain_builder appends the contents of `other` and empties it.
+pub fn (mut b Builder) drain_builder(mut other Builder, other_new_cap int) {
+	if other.len > 0 {
+		unsafe { b.push_many(other.data, other.len) }
+	}
+	other = new_builder(other_new_cap)
+}
+
+// byte_at returns the byte at index `n`.
+@[inline]
+pub fn (b &Builder) byte_at(n int) u8 {
+	return unsafe { (&[]u8(b))[n] }
+}
+
+// last_n returns the last `n` bytes as a string.
+pub fn (b &Builder) last_n(n int) string {
+	if n > b.len {
+		return ''
+	}
+	return b.spart(b.len - n, n)
+}
+
+// after returns the bytes from index `n` on, as a string.
+pub fn (b &Builder) after(n int) string {
+	if n >= b.len {
+		return ''
+	}
+	return b.spart(n, b.len - n)
+}
+
+// spart returns `len` bytes from index `start` as a string.
+pub fn (b &Builder) spart(start_pos int, n int) string {
+	unsafe {
+		mut x := malloc_noscan(n + 1)
+		vmemcpy(x, &u8(b.data) + start_pos, n)
+		x[n] = 0
+		return tos(x, n)
+	}
+}
+
+// cut_last removes the last `n` bytes and returns them as a string.
+pub fn (mut b Builder) cut_last(n int) string {
+	cut_pos := b.len - n
+	res := b.spart(cut_pos, n)
+	b.trim(cut_pos)
+	return res
+}
+
+// cut_to removes the bytes from index `pos` on and returns them.
+pub fn (mut b Builder) cut_to(pos int) string {
+	if pos > b.len {
+		return ''
+	}
+	return b.cut_last(b.len - pos)
+}
+
+// go_back removes the last `n` bytes.
+pub fn (mut b Builder) go_back(n int) {
+	b.trim(b.len - n)
+}
+
+// go_back_to removes the bytes from index `pos` on.
+pub fn (mut b Builder) go_back_to(pos int) {
+	b.trim(pos)
+}
+
+// indexn returns the index of the first `x`, or -1.
+pub fn (b &Builder) index_u8(x u8) int {
+	for i in 0 .. b.len {
+		if b.byte_at(i) == x {
+			return i
+		}
+	}
+	return -1
+}
+
+// clear empties the builder, keeping its capacity.
+pub fn (mut b Builder) clear() {
+	b.trim(0)
+}
+
+// ensure_cap grows the capacity of the builder to at least `n` bytes.
+pub fn (mut b Builder) ensure_cap(n int) {
+	if n <= b.cap {
+		return
+	}
+	b.grow_cap(n - b.cap)
+}
+
+// str returns the contents of the builder as a string, and empties it.
+pub fn (mut b Builder) str() string {
+	s := []u8(b).bytestr()
+	b.trim(0)
+	return s
+}
+
+// reuse_as_plain_u8_array returns the builder as a []u8, and empties it.
+pub fn (mut b Builder) reuse_as_plain_u8_array() []u8 {
+	res := []u8(b).clone()
+	b.trim(0)
+	return res
+}
+
+// free frees the memory of the builder.
+@[unsafe]
+pub fn (mut b Builder) free() {
+	b = new_builder(0)
+}

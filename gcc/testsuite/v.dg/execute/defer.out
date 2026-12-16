@@ -1,0 +1,18 @@
+Loop start.
+Loop iteration: 1
+Deferred execution for 1. Defer 2.
+Deferred execution for 1. Defer 1.
+Loop iteration: 2
+Deferred execution for 2. Defer 2.
+Deferred execution for 2. Defer 1.
+Loop iteration: 3
+Deferred execution for 3. Defer 2.
+Deferred execution for 3. Defer 1.
+Loop done.
+reading
+deferred in read
+42
+inner block
+after block
+at function end
+Program finish.

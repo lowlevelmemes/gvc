@@ -1,0 +1,2558 @@
+/* v-ctrl.cc -- Lowering of V control flow expressions, literals,
+   string conversion and closures.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "fold-const.h"
+#include "tree-iterator.h"
+#include "gimple-expr.h"
+#include "function.h"
+#include "builtins.h"
+#include "v-lower.h"
+
+namespace vfe {
+
+static tree
+find_field (tree type, const char *name)
+{
+  for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
+    if (DECL_NAME (f) && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)), name) == 0)
+      return f;
+  return NULL_TREE;
+}
+
+static tree
+component (tree obj, const char *name)
+{
+  tree f = find_field (TREE_TYPE (obj), name);
+  gcc_assert (f);
+  return build3 (COMPONENT_REF, TREE_TYPE (f), obj, f, NULL_TREE);
+}
+
+/* ---------------------------------------------------------------------
+   Smart casts.  */
+
+static bool
+type_pattern (FnCtx &fc, Expr *p, VType *subject, VType **t, int *variant)
+{
+  *variant = -1;
+  VType *us = unalias (subject);
+  /* Named variants: Expr.Count or Count.  */
+  if (us->kind == TK_SUM && !us->variant_names.empty ())
+    {
+      std::string vn;
+      if (p->kind == E_SELECTOR && p->a && p->a->kind == E_IDENT)
+	vn = p->name;
+      else if (p->kind == E_IDENT)
+	vn = p->name;
+      else if (p->kind == E_TYPE && p->type && p->type->kind == TR_NAME)
+	vn = p->type->name;
+      for (size_t i = 0; i < us->variant_names.size (); i++)
+	if (!vn.empty () && us->variant_names[i] == vn)
+	  {
+	    *variant = (int) i;
+	    *t = sum_variants (us)[i];
+	    return true;
+	  }
+    }
+  VType *pt = nullptr;
+  if (p->kind == E_NONE)
+    {
+      *t = bt.none;
+      return true;
+    }
+  if (!is_type_expr (fc, p, &pt) || !pt)
+    return false;
+  *t = pt;
+  if (us->kind == TK_SUM)
+    *variant = sum_variant_index (us, pt);
+  return true;
+}
+
+static void
+push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
+	   int variant)
+{
+  std::string path;
+  if (!expr_path (subject_expr, path))
+    return;
+  SmartCast c;
+  c.path = path;
+  c.from = from;
+  c.to = to;
+  c.variant = variant;
+  if (fc.scopes.empty ())
+    fc.push_scope ();
+  fc.scopes.back ().casts.push_back (c);
+}
+
+void
+add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
+{
+  if (!cond)
+    return;
+  while (cond->kind == E_PAREN)
+    cond = cond->a;
+  if (cond->kind == E_INFIX && cond->op == T_AND && when)
+    {
+      add_cond_smartcasts (fc, cond->a, true);
+      add_cond_smartcasts (fc, cond->b, true);
+      return;
+    }
+  if (cond->kind == E_INFIX && cond->op == T_OR && !when)
+    {
+      add_cond_smartcasts (fc, cond->a, false);
+      add_cond_smartcasts (fc, cond->b, false);
+      return;
+    }
+  if (cond->kind == E_PREFIX && cond->op == T_NOT)
+    {
+      add_cond_smartcasts (fc, cond->a, !when);
+      return;
+    }
+  if (cond->kind == E_IS && cond->flag != when)
+    {
+      VType *st = expr_static_type (fc, cond->a);
+      if (!st)
+	return;
+      VType *us = unalias (st);
+      if (us->kind == TK_PTR)
+	us = unalias (us->elem);
+      if (us->kind != TK_SUM && us->kind != TK_IFACE)
+	return;
+      VType *to = nullptr;
+      int variant = -1;
+      if (!cond->name.empty () && us->kind == TK_SUM)
+	{
+	  for (size_t i = 0; i < us->variant_names.size (); i++)
+	    if (us->variant_names[i] == cond->name)
+	      {
+		variant = (int) i;
+		to = sum_variants (us)[i];
+	      }
+	}
+      else
+	{
+	  if (us->kind == TK_SUM && cond->type && cond->type->kind == TR_NAME
+	      && (cond->type->mod.empty ()
+		  || lookup_type_name ("", cond->type->mod, fc.tctx (),
+				       cond->loc, true) == us))
+	    for (size_t i = 0; i < us->variant_names.size (); i++)
+	      if (us->variant_names[i] == cond->type->name)
+		{
+		  variant = (int) i;
+		  to = sum_variants (us)[i];
+		}
+	  if (!to)
+	    {
+	      to = fc.resolve (cond->type);
+	      if (is_error (to))
+		return;
+	      if (us->kind == TK_SUM)
+		variant = sum_variant_index (us, to);
+	    }
+	}
+      if (to && unalias (to)->kind == TK_VOID)
+	return;
+      push_cast (fc, cond->a, unalias (st)->kind == TK_PTR
+			      ? unalias (st)->elem : st, to, variant);
+      return;
+    }
+  /* x != none (when true) or x == none (when false).  */
+  if (cond->kind == E_INFIX && (cond->op == T_NE || cond->op == T_EQ)
+      && (cond->b->kind == E_NONE) && ((cond->op == T_NE) == when))
+    {
+      VType *st = expr_static_type (fc, cond->a);
+      if (st && unalias (st)->kind == TK_OPTION)
+	push_cast (fc, cond->a, st, unalias (st)->elem, -1);
+    }
+}
+
+static bool
+block_exits (Block *b)
+{
+  if (!b || b->stmts.empty ())
+    return false;
+  Stmt *s = b->stmts.back ();
+  if (s->kind == S_RETURN || s->kind == S_BREAK || s->kind == S_CONTINUE
+      || s->kind == S_GOTO)
+    return true;
+  if (s->kind == S_EXPR && s->expr->kind == E_CALL && s->expr->a
+      && s->expr->a->kind == E_IDENT
+      && (s->expr->a->name == "panic" || s->expr->a->name == "exit"))
+    return true;
+  return false;
+}
+
+/* ---------------------------------------------------------------------
+   if.  */
+
+struct IfResult
+{
+  tree var = NULL_TREE;
+  VType *type = nullptr;
+  bool any_value = false;
+};
+
+static void
+branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
+	      VType *expected)
+{
+  if (as_stmt)
+    {
+      lower_stmts (fc, body ? body->stmts : std::vector<Stmt *> (), 0);
+      return;
+    }
+  Value v = lower_block_value (fc, body, res.type ? res.type : expected,
+			       false);
+  if (v.noreturn)
+    return;
+  if (!v.ok () || v.type->kind == TK_VOID)
+    {
+      if (v.t && v.t != error_mark_node)
+	fc.add (v.t);
+      return;
+    }
+  if (!res.var)
+    {
+      VType *t = res.type ? res.type : expected;
+      if (!t || unalias (t)->kind == TK_INT_LIT
+	  || unalias (t)->kind == TK_FLOAT_LIT)
+	t = default_literal (v).type;
+      if (v.type->kind == TK_NONE && !expected)
+	{
+	  error_at (body->loc, "cannot infer the type of %<none%>");
+	  return;
+	}
+      res.type = t;
+      res.var = fc.tmp_for (t);
+    }
+  v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION);
+  if (!v.ok ())
+    return;
+  res.any_value = true;
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res.var), res.var, v.t));
+}
+
+static tree guard_condition (FnCtx &fc, IfBranch &br, Value *payload,
+			     tree *err_out, VType **payload_type);
+
+static void
+lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
+		VType *expected)
+{
+  IfBranch &br = e->ifs[i];
+  if (!br.cond)
+    {
+      fc.push_scope ();
+      branch_value (fc, br.body, res, as_stmt, expected);
+      fc.pop_scope ();
+      return;
+    }
+  if (br.is_guard)
+    {
+      Value payload;
+      tree err = NULL_TREE;
+      VType *pt = nullptr;
+      tree cond = guard_condition (fc, br, &payload, &err, &pt);
+      if (cond == error_mark_node)
+	return;
+      fc.push_stmts ();
+      fc.push_scope ();
+      if (pt)
+	{
+	  VType *upt = unalias (pt);
+	  if (br.guard_vars.size () > 1)
+	    {
+	      if (upt->kind != TK_TUPLE
+		  || upt->elems.size () != br.guard_vars.size ())
+		error_at (br.loc, "the guard expression does not produce %u "
+				  "values", (unsigned) br.guard_vars.size ());
+	      else
+		{
+		  tree tmp = save_to_tmp (fc, payload.t);
+		  tree f = TYPE_FIELDS (TREE_TYPE (tmp));
+		  for (size_t k = 0; k < br.guard_vars.size ();
+		       k++, f = DECL_CHAIN (f))
+		    {
+		      if (br.guard_vars[k] == "_")
+			continue;
+		      tree v = fc.make_var (TREE_TYPE (f),
+					    br.guard_vars[k].c_str ());
+		      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v,
+				      build3 (COMPONENT_REF, TREE_TYPE (f), tmp,
+					      f, NULL_TREE)));
+		      fc.declare (br.guard_vars[k], upt->elems[k], v,
+				  br.guard_mut[k], br.loc);
+		    }
+		}
+	    }
+	  else if (br.guard_vars[0] != "_")
+	    {
+	      tree v = fc.make_var (gcc_type (pt), br.guard_vars[0].c_str ());
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, payload.t));
+	      fc.declare (br.guard_vars[0], pt, v, br.guard_mut[0], br.loc);
+	    }
+	}
+      branch_value (fc, br.body, res, as_stmt, expected);
+      fc.pop_scope ();
+      tree then_t = fc.pop_stmts ();
+      fc.push_stmts ();
+      if (i + 1 < e->ifs.size ())
+	{
+	  fc.push_scope ();
+	  if (err)
+	    fc.declare ("err", bt.ierror, err, false, br.loc);
+	  lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
+	  fc.pop_scope ();
+	}
+      tree else_t = fc.pop_stmts ();
+      fc.add (build3 (COND_EXPR, void_type_node, cond, then_t, else_t));
+      return;
+    }
+  Value c = lower_expr (fc, br.cond, bt.bool_);
+  c = convert_to (fc, c, bt.bool_, br.cond->loc, "if condition");
+  if (!c.ok ())
+    return;
+  fc.push_stmts ();
+  fc.push_scope ();
+  add_cond_smartcasts (fc, br.cond, true);
+  branch_value (fc, br.body, res, as_stmt, expected);
+  fc.pop_scope ();
+  tree then_t = fc.pop_stmts ();
+  fc.push_stmts ();
+  if (i + 1 < e->ifs.size ())
+    {
+      fc.push_scope ();
+      add_cond_smartcasts (fc, br.cond, false);
+      lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
+      fc.pop_scope ();
+    }
+  tree else_t = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node, c.t, then_t, else_t));
+}
+
+Value
+lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
+{
+  if (e->is_comptime)
+    {
+      for (auto &br : e->ifs)
+	{
+	  if (!br.cond || eval_comptime_cond (fc, br.cond))
+	    {
+	      if (as_stmt)
+		{
+		  fc.add (lower_block (fc, br.body));
+		  return Value (build_empty_stmt (e->loc), bt.void_);
+		}
+	      return lower_block_value (fc, br.body, expected);
+	    }
+	}
+      return Value (build_empty_stmt (e->loc), bt.void_);
+    }
+  IfResult res;
+  if (!as_stmt && expected && unalias (expected)->kind != TK_VOID)
+    res.type = nullptr;
+  lower_if_chain (fc, e, 0, res, as_stmt, as_stmt ? nullptr : expected);
+  if (as_stmt)
+    {
+      /* `if x !is T { return }` narrows x afterwards.  */
+      if (e->ifs.size () == 1 && !e->ifs[0].is_guard
+	  && block_exits (e->ifs[0].body))
+	add_cond_smartcasts (fc, e->ifs[0].cond, false);
+      return Value (build_empty_stmt (e->loc), bt.void_);
+    }
+  if (!res.var)
+    {
+      Value v (build_empty_stmt (e->loc), bt.void_);
+      bool all_exit = true;
+      for (auto &br : e->ifs)
+	if (!block_exits (br.body))
+	  all_exit = false;
+      v.noreturn = all_exit && e->ifs.back ().cond == nullptr;
+      return v;
+    }
+  if (e->ifs.back ().cond)
+    error_at (e->loc, "%<if%> expression needs an %<else%> branch");
+  Value r (res.var, res.type);
+  return r;
+}
+
+/* The condition of an if guard; sets *PAYLOAD to the unwrapped value.  */
+
+static tree
+guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
+		 VType **payload_type)
+{
+  Expr *x = br.cond;
+  /* Map and array lookups.  */
+  if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE)
+    {
+      Value base = lower_expr (fc, x->a);
+      if (!base.ok ())
+	return error_mark_node;
+      while (unalias (base.type)->kind == TK_PTR)
+	base = deref (base);
+      VType *t = unalias (base.type);
+      if (t->kind == TK_MAP)
+	{
+	  Value key = lower_expr (fc, x->b, t->elem);
+	  key = convert_to (fc, key, t->elem, x->b->loc);
+	  if (!key.ok ())
+	    return error_mark_node;
+	  tree kp = map_key_ptr (fc, key, t->elem);
+	  tree p = save_to_tmp (fc, build_call_n (rt ("__v_map_get"), 2,
+						  base.t, kp));
+	  tree vpt = build_pointer_type (gcc_type (t->elem2));
+	  *payload = Value (build_simple_mem_ref (fold_convert (vpt, p)),
+			    t->elem2);
+	  *payload_type = t->elem2;
+	  return build2 (NE_EXPR, boolean_type_node, p, null_pointer_node);
+	}
+      if (t->kind == TK_ARRAY)
+	{
+	  Value idx = lower_expr (fc, x->b, bt.int_);
+	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  if (!idx.ok ())
+	    return error_mark_node;
+	  tree a = save_to_tmp (fc, base.t);
+	  tree i = save_to_tmp (fc, idx.t);
+	  Value el = index_array (fc, Value (a, base.type), Value (i, bt.int_),
+				  x->loc, false);
+	  *payload = el;
+	  *payload_type = t->elem;
+	  return build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			 build2 (GE_EXPR, boolean_type_node, i,
+				 isize_cst (0)),
+			 build2 (LT_EXPR, boolean_type_node, i,
+				 arr_field (a, "len")));
+	}
+    }
+  if (x->kind == E_PREFIX && x->op == T_ARROW)
+    {
+      Value ch = lower_expr (fc, x->a);
+      if (!ch.ok () || unalias (ch.type)->kind != TK_CHAN)
+	return error_mark_node;
+      VType *et = unalias (ch.type)->elem;
+      tree out = fc.tmp_for (et);
+      mark_addressable (out);
+      tree st = build_call_n (rt ("__v_chan_pop"), 2, ch.t,
+			      build_fold_addr_expr (out));
+      *payload = Value (out, et);
+      *payload_type = et;
+      return build2 (EQ_EXPR, boolean_type_node, st, integer_zero_node);
+    }
+  Value v = lower_expr (fc, x);
+  if (!v.ok ())
+    return error_mark_node;
+  VType *t = unalias (v.type);
+  if (t->kind != TK_OPTION && t->kind != TK_RESULT)
+    {
+      error_at (x->loc, "if guard expression must be an option, a result, a "
+			"map or array lookup or a channel receive, not %qs",
+		v.type->name.c_str ());
+      return error_mark_node;
+    }
+  tree o = save_to_tmp (fc, v.t);
+  if (unalias (t->elem)->kind != TK_VOID)
+    {
+      *payload = Value (opt_data (o), t->elem);
+      *payload_type = t->elem;
+    }
+  if (t->kind == TK_RESULT)
+    *err_out = res_err (o);
+  return build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+		 build_int_cst (unsigned_char_type_node, 0));
+}
+
+/* ---------------------------------------------------------------------
+   match.  */
+
+Value
+lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
+{
+  Value subj;
+  bool is_path = false;
+  {
+    std::string p;
+    is_path = expr_path (e->a, p);
+  }
+  if (is_path)
+    subj = lower_lvalue (fc, e->a);
+  else
+    subj = lower_expr (fc, e->a);
+  if (!subj.ok ())
+    return error_value ();
+  while (unalias (subj.type)->kind == TK_PTR
+	 && (unalias (unalias (subj.type)->elem)->kind == TK_SUM
+	     || unalias (unalias (subj.type)->elem)->kind == TK_IFACE))
+    subj = deref (subj);
+  VType *st = unalias (subj.type);
+  bool type_match = st->kind == TK_SUM || st->kind == TK_IFACE;
+  if (subj.type->kind == TK_INT_LIT)
+    subj = default_literal (subj);
+  tree s = subj.t;
+  if (!subj.lvalue || TREE_SIDE_EFFECTS (s))
+    s = save_to_tmp (fc, s);
+  Value sv (s, subj.type);
+  sv.lvalue = subj.lvalue;
+  sv.is_mut = subj.is_mut;
+  if (type_match && !DECL_P (s))
+    mark_addressable (s);
+  IfResult res;
+  /* Exhaustive matches without else: the last branch needs no test.  */
+  bool has_else = false;
+  for (auto &br : e->matches)
+    if (br.is_else)
+      has_else = true;
+  std::function<void (size_t)> chain = [&] (size_t i) {
+    if (i >= e->matches.size ())
+      return;
+    MatchBranch &br = e->matches[i];
+    bool last_exhaustive = !has_else && i + 1 == e->matches.size ()
+			   && (type_match || st->kind == TK_ENUM);
+    if (br.is_else || last_exhaustive)
+      {
+	fc.push_scope ();
+	if (last_exhaustive && type_match && br.patterns.size () == 1)
+	  {
+	    VType *t = nullptr;
+	    int variant = -1;
+	    if (type_pattern (fc, br.patterns[0], subj.type, &t, &variant)
+		&& t && unalias (t)->kind != TK_VOID)
+	      {
+		push_cast (fc, e->a, unalias (subj.type), t, variant);
+		if (!br.bind_name.empty () && variant >= 0)
+		  {
+		    SmartCast c;
+		    c.from = subj.type;
+		    c.to = t;
+		    c.variant = variant;
+		    Value pv = smartcast_value (fc, sv, c);
+		    tree v = fc.make_var (gcc_type (t), br.bind_name.c_str ());
+		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, pv.t));
+		    fc.declare (br.bind_name, t, v, false, br.loc);
+		  }
+	      }
+	  }
+	branch_value (fc, br.body, res, as_stmt, expected);
+	fc.pop_scope ();
+	return;
+      }
+    tree cond = NULL_TREE;
+    VType *cast_to = nullptr;
+    int cast_variant = -1;
+    for (Expr *p : br.patterns)
+      {
+	tree c = NULL_TREE;
+	if (type_match)
+	  {
+	    VType *t = nullptr;
+	    int variant = -1;
+	    if (!type_pattern (fc, p, subj.type, &t, &variant))
+	      {
+		error_at (p->loc, "expected a type in a match on %qs",
+			  subj.type->name.c_str ());
+		continue;
+	      }
+	    if (st->kind == TK_SUM)
+	      {
+		if (variant < 0)
+		  {
+		    error_at (p->loc, "%qs is not a variant of %qs",
+			      t->name.c_str (), subj.type->name.c_str ());
+		    continue;
+		  }
+		c = build2 (EQ_EXPR, boolean_type_node,
+			    component (s, "_typ"),
+			    build_int_cst (unsigned_type_node, variant));
+	      }
+	    else
+	      {
+		VType *ct = unalias (t)->kind == TK_PTR ? t->elem : t;
+		if (unalias (ct)->kind == TK_IFACE)
+		  c = build_call_n (rt ("__v_iface_is"), 2,
+				    build_fold_addr_expr (s),
+				    build_fold_addr_expr (typeinfo_decl
+							  (unalias (ct))));
+		else
+		  {
+		    tree itab = fold_convert (build_pointer_type
+					      (ptr_type_node),
+					      component (s, "_itab"));
+		    c = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+				build2 (NE_EXPR, boolean_type_node,
+					fold_convert (ptr_type_node,
+						      component (s, "_itab")),
+					null_pointer_node),
+				build2 (EQ_EXPR, boolean_type_node,
+					build_simple_mem_ref (itab),
+					fold_convert (ptr_type_node,
+						      build_fold_addr_expr
+						      (typeinfo_decl (ct)))));
+		  }
+	      }
+	    if (br.patterns.size () == 1)
+	      {
+		cast_to = t;
+		cast_variant = variant;
+	      }
+	  }
+	else if (p->kind == E_RANGE)
+	  {
+	    Value lo = lower_expr (fc, p->a, sv.type);
+	    Value hi = lower_expr (fc, p->b, sv.type);
+	    if (!lo.ok () || !hi.ok ())
+	      continue;
+	    Value c1 = build_compare (fc, T_GE, sv, lo, p->loc);
+	    Value c2 = build_compare (fc, p->flag ? T_LE : T_LT, sv, hi,
+				      p->loc);
+	    if (!c1.ok () || !c2.ok ())
+	      continue;
+	    c = build2 (TRUTH_ANDIF_EXPR, boolean_type_node, c1.t, c2.t);
+	  }
+	else
+	  {
+	    Value pv = lower_expr (fc, p, sv.type);
+	    if (!pv.ok ())
+	      continue;
+	    if (unalias (sv.type)->kind == TK_BOOL
+		&& e->a->kind == E_BOOL)
+	      {
+		pv = convert_to (fc, pv, bt.bool_, p->loc);
+		if (!pv.ok ())
+		  continue;
+		c = e->a->flag ? pv.t
+			       : build1 (TRUTH_NOT_EXPR, boolean_type_node,
+					 pv.t);
+	      }
+	    else
+	      {
+		Value eq = build_eq (fc, sv, pv, p->loc, false);
+		if (!eq.ok ())
+		  continue;
+		c = eq.t;
+	      }
+	  }
+	if (c)
+	  cond = cond ? build2 (TRUTH_ORIF_EXPR, boolean_type_node, cond, c)
+		      : c;
+      }
+    if (!cond)
+      cond = boolean_false_node;
+    fc.push_stmts ();
+    fc.push_scope ();
+    if (cast_to && unalias (cast_to)->kind != TK_VOID)
+      {
+	push_cast (fc, e->a, unalias (subj.type), cast_to, cast_variant);
+	if (!br.bind_name.empty () && cast_variant >= 0)
+	  {
+	    SmartCast c;
+	    c.from = subj.type;
+	    c.to = cast_to;
+	    c.variant = cast_variant;
+	    Value pv = smartcast_value (fc, sv, c);
+	    tree v = fc.make_var (gcc_type (cast_to), br.bind_name.c_str ());
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, pv.t));
+	    fc.declare (br.bind_name, cast_to, v, false, br.loc);
+	  }
+      }
+    branch_value (fc, br.body, res, as_stmt, expected);
+    fc.pop_scope ();
+    tree then_t = fc.pop_stmts ();
+    fc.push_stmts ();
+    chain (i + 1);
+    tree else_t = fc.pop_stmts ();
+    fc.add (build3 (COND_EXPR, void_type_node, cond, then_t, else_t));
+  };
+  /* Move the else branch to the end.  */
+  std::stable_sort (e->matches.begin (), e->matches.end (),
+		    [] (const MatchBranch &a, const MatchBranch &b) {
+		      return !a.is_else && b.is_else;
+		    });
+  chain (0);
+  if (as_stmt)
+    return Value (build_empty_stmt (e->loc), bt.void_);
+  if (!res.var)
+    {
+      Value v (build_empty_stmt (e->loc), bt.void_);
+      bool all_exit = true;
+      for (auto &br : e->matches)
+	if (!block_exits (br.body))
+	  all_exit = false;
+      v.noreturn = all_exit;
+      return v;
+    }
+  return Value (res.var, res.type);
+}
+
+/* ---------------------------------------------------------------------
+   or blocks and propagation.  */
+
+static Value
+propagate (FnCtx &fc, tree o, VType *ot, location_t loc, bool is_result)
+{
+  VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
+  tree fail_cond = build2 (NE_EXPR, boolean_type_node, opt_state (o),
+			   build_int_cst (unsigned_char_type_node, 0));
+  fc.push_stmts ();
+  if (ret->kind == TK_OPTION || ret->kind == TK_RESULT)
+    {
+      Value r;
+      if (ret->kind == TK_RESULT && is_result)
+	{
+	  /* Forward the error.  */
+	  tree gt = gcc_type (fc.ret);
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
+				  build_int_cst (unsigned_char_type_node, 2));
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "err"), res_err (o));
+	  r = Value (build_constructor (gt, ce), fc.ret);
+	}
+      else if (ret->kind == TK_RESULT)
+	{
+	  /* none converted to an error.  */
+	  tree gt = gcc_type (fc.ret);
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
+				  build_int_cst (unsigned_char_type_node, 2));
+	  r = Value (build_constructor (gt, ce), fc.ret);
+	}
+      else
+	r = option_none (fc.ret);
+      fc.add (build_return (fc, r.t));
+    }
+  else
+    {
+      /* In main (or a function without an option), panic.  */
+      if (is_result)
+	{
+	  Value err (res_err (o), bt.ierror);
+	  Value msg = to_string (fc, err, loc);
+	  if (msg.ok ())
+	    fc.add (build_panic_str (msg.t, loc));
+	}
+      else
+	fc.add (build_panic ("none", loc));
+    }
+  tree fail = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node, fail_cond, fail,
+		  build_empty_stmt (loc)));
+  if (unalias (ot->elem)->kind == TK_VOID)
+    return Value (build_empty_stmt (loc), bt.void_);
+  return Value (opt_data (o), ot->elem);
+}
+
+Value
+lower_or (FnCtx &fc, Expr *e, VType *expected)
+{
+  Expr *x = e->a;
+  /* Map/array lookups with or blocks.  */
+  if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE
+      && e->or_kind == OR_BLOCK)
+    {
+      IfBranch br;
+      br.cond = x;
+      br.loc = e->loc;
+      Value payload;
+      tree err = NULL_TREE;
+      VType *pt = nullptr;
+      tree cond = guard_condition (fc, br, &payload, &err, &pt);
+      if (cond == error_mark_node)
+	return error_value ();
+      tree res = fc.tmp_for (pt);
+      fc.push_stmts ();
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, payload.t));
+      tree ok = fc.pop_stmts ();
+      fc.push_stmts ();
+      fc.push_scope ();
+      Value bv = lower_block_value (fc, e->block, pt, false);
+      fc.pop_scope ();
+      if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+	{
+	  bv = convert_to (fc, bv, pt, e->loc);
+	  if (bv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, bv.t));
+	}
+      tree fail = fc.pop_stmts ();
+      fc.add (build3 (COND_EXPR, void_type_node, cond, ok, fail));
+      return Value (res, pt);
+    }
+  if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE
+      && e->or_kind != OR_BLOCK)
+    {
+      /* arr[i]! / m[k]? : propagate absence.  */
+      IfBranch br;
+      br.cond = x;
+      Value payload;
+      tree err = NULL_TREE;
+      VType *pt = nullptr;
+      tree cond = guard_condition (fc, br, &payload, &err, &pt);
+      if (cond == error_mark_node)
+	return error_value ();
+      fc.push_stmts ();
+      VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
+      if (ret->kind == TK_OPTION)
+	fc.add (build_return (fc, option_none (fc.ret).t));
+      else if (ret->kind == TK_RESULT)
+	{
+	  tree gt = gcc_type (fc.ret);
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
+				  build_int_cst (unsigned_char_type_node, 2));
+	  fc.add (build_return (fc, build_constructor (gt, ce)));
+	}
+      else
+	fc.add (build_panic ("index out of range", e->loc));
+      tree fail = fc.pop_stmts ();
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build1 (TRUTH_NOT_EXPR, boolean_type_node, cond), fail,
+		      build_empty_stmt (e->loc)));
+      return payload;
+    }
+  if (x->kind == E_PREFIX && x->op == T_ARROW && e->or_kind == OR_BLOCK)
+    {
+      IfBranch br;
+      br.cond = x;
+      Value payload;
+      tree err = NULL_TREE;
+      VType *pt = nullptr;
+      tree cond = guard_condition (fc, br, &payload, &err, &pt);
+      if (cond == error_mark_node)
+	return error_value ();
+      tree st = save_to_tmp (fc, cond);
+      fc.push_stmts ();
+      fc.push_scope ();
+      Value bv = lower_block_value (fc, e->block, pt, false);
+      fc.pop_scope ();
+      if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+	{
+	  bv = convert_to (fc, bv, pt, e->loc);
+	  if (bv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (payload.t), payload.t,
+			    bv.t));
+	}
+      tree fail = fc.pop_stmts ();
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build1 (TRUTH_NOT_EXPR, boolean_type_node, st), fail,
+		      build_empty_stmt (e->loc)));
+      return payload;
+    }
+  Value v = lower_expr (fc, x);
+  if (!v.ok ())
+    return v;
+  VType *t = unalias (v.type);
+  if (t->kind != TK_OPTION && t->kind != TK_RESULT)
+    {
+      if (e->or_kind == OR_BLOCK)
+	error_at (e->loc, "%<or%> block used on an expression of type %qs, "
+			  "which is not an option or a result",
+		  v.type->name.c_str ());
+      else
+	error_at (e->loc, "%qs used on an expression of type %qs, which is "
+			  "not an option or a result",
+		  e->or_kind == OR_PROPAGATE_OPT ? "?" : "!",
+		  v.type->name.c_str ());
+      return error_value ();
+    }
+  tree o = save_to_tmp (fc, v.t);
+  if (!DECL_P (o))
+    {
+      tree t2 = fc.tmp (TREE_TYPE (o));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t2), t2, o));
+      o = t2;
+    }
+  if (e->or_kind != OR_BLOCK)
+    return propagate (fc, o, t, e->loc, t->kind == TK_RESULT);
+  /* or { ... }  */
+  VType *et = t->elem;
+  bool is_void = unalias (et)->kind == TK_VOID;
+  tree res = is_void ? NULL_TREE : fc.tmp_for (et);
+  fc.push_stmts ();
+  if (res)
+    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, opt_data (o)));
+  tree ok = fc.pop_stmts ();
+  fc.push_stmts ();
+  fc.push_scope ();
+  if (t->kind == TK_RESULT)
+    fc.declare ("err", bt.ierror, res_err (o), false, e->loc);
+  Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false);
+  fc.pop_scope ();
+  if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+    {
+      bv = convert_to (fc, bv, et, e->loc);
+      if (bv.ok ())
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, bv.t));
+    }
+  else if (bv.ok () && bv.t && bv.type->kind != TK_VOID)
+    fc.add (bv.t);
+  tree fail = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			  build_int_cst (unsigned_char_type_node, 0)),
+		  ok, fail));
+  (void) expected;
+  if (is_void)
+    return Value (build_empty_stmt (e->loc), bt.void_);
+  return Value (res, et);
+}
+
+/* ---------------------------------------------------------------------
+   select and lock.  */
+
+Value
+lower_select (FnCtx &fc, Expr *e)
+{
+  std::vector<SelectBranch *> ops;
+  SelectBranch *timeout = nullptr;
+  SelectBranch *els = nullptr;
+  for (auto &br : e->selects)
+    {
+      if (br.is_else)
+	els = &br;
+      else if (br.timeout)
+	timeout = &br;
+      else
+	ops.push_back (&br);
+    }
+  size_t n = ops.size ();
+  tree arr_p = fc.tmp (build_array_type_nelts (ptr_type_node, n ? n : 1));
+  tree arr_i = fc.tmp (build_array_type_nelts (integer_type_node,
+					       n ? n : 1));
+  tree arr_d = fc.tmp (build_array_type_nelts (ptr_type_node, n ? n : 1));
+  mark_addressable (arr_p);
+  mark_addressable (arr_i);
+  mark_addressable (arr_d);
+  struct OpInfo
+  {
+    tree buf;
+    VType *et;
+    Stmt *stmt;
+    bool is_push;
+  };
+  std::vector<OpInfo> infos;
+  for (size_t i = 0; i < n; i++)
+    {
+      Stmt *s = ops[i]->stmt;
+      OpInfo info;
+      info.stmt = s;
+      info.is_push = false;
+      Expr *chan_e = nullptr;
+      Expr *val_e = nullptr;
+      if (s->kind == S_EXPR && s->expr->kind == E_INFIX
+	  && s->expr->op == T_ARROW)
+	{
+	  info.is_push = true;
+	  chan_e = s->expr->a;
+	  val_e = s->expr->b;
+	}
+      else
+	{
+	  Expr *rx = s->kind == S_EXPR ? s->expr
+		     : (s->rhs.empty () ? nullptr : s->rhs[0]);
+	  if (!rx || rx->kind != E_PREFIX || rx->op != T_ARROW)
+	    {
+	      error_at (ops[i]->loc, "invalid select branch");
+	      return error_value ();
+	    }
+	  chan_e = rx->a;
+	}
+      Value ch = lower_expr (fc, chan_e);
+      if (!ch.ok () || unalias (ch.type)->kind != TK_CHAN)
+	{
+	  error_at (ops[i]->loc, "select branches need channels");
+	  return error_value ();
+	}
+      info.et = unalias (ch.type)->elem;
+      info.buf = fc.tmp_for (info.et);
+      mark_addressable (info.buf);
+      if (info.is_push)
+	{
+	  Value v = lower_expr (fc, val_e, info.et);
+	  v = convert_to (fc, v, info.et, val_e->loc);
+	  if (!v.ok ())
+	    return error_value ();
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (info.buf), info.buf, v.t));
+	}
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+		      build4 (ARRAY_REF, ptr_type_node, arr_p, size_int (i),
+			      NULL_TREE, NULL_TREE), ch.t));
+      fc.add (build2 (MODIFY_EXPR, integer_type_node,
+		      build4 (ARRAY_REF, integer_type_node, arr_i,
+			      size_int (i), NULL_TREE, NULL_TREE),
+		      build_int_cst (integer_type_node, info.is_push)));
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+		      build4 (ARRAY_REF, ptr_type_node, arr_d, size_int (i),
+			      NULL_TREE, NULL_TREE),
+		      build_fold_addr_expr (info.buf)));
+      infos.push_back (info);
+    }
+  tree tmo = build_int_cst (gcc_type (bt.i64), -1);
+  if (els)
+    tmo = build_int_cst (gcc_type (bt.i64), 0);
+  if (timeout)
+    {
+      Value t = lower_expr (fc, timeout->timeout, bt.i64);
+      t = convert_to (fc, t, bt.i64, timeout->loc);
+      if (t.ok ())
+	tmo = t.t;
+    }
+  tree idx = save_to_tmp (fc, build_call_n (rt ("__v_chan_select"), 5,
+					    isize_cst (n),
+					    build_fold_addr_expr (arr_p),
+					    build_fold_addr_expr (arr_i),
+					    build_fold_addr_expr (arr_d),
+					    tmo));
+  tree chainv = build_empty_stmt (e->loc);
+  if (timeout || els)
+    {
+      SelectBranch *tb = timeout ? timeout : els;
+      tree b = lower_block (fc, tb->body);
+      chainv = build3 (COND_EXPR, void_type_node,
+		       build2 (EQ_EXPR, boolean_type_node, idx,
+			       isize_cst (-1)), b, chainv);
+    }
+  for (size_t i = n; i-- > 0;)
+    {
+      fc.push_stmts ();
+      fc.push_scope ();
+      Stmt *s = infos[i].stmt;
+      if (!infos[i].is_push)
+	{
+	  if (s->kind == S_DECL && !s->lhs.empty ()
+	      && s->lhs[0]->kind == E_IDENT)
+	    {
+	      tree v = fc.make_var (gcc_type (infos[i].et),
+				    s->lhs[0]->name.c_str ());
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, infos[i].buf));
+	      fc.declare (s->lhs[0]->name, infos[i].et, v,
+			  s->lhs_mut.empty () ? false : (bool) s->lhs_mut[0],
+			  s->loc);
+	    }
+	  else if (s->kind == S_ASSIGN && !s->lhs.empty ())
+	    {
+	      Value r = lower_assign_value (fc, s->lhs[0],
+					    Value (infos[i].buf, infos[i].et),
+					    s->loc);
+	      if (r.t)
+		fc.add (r.t);
+	    }
+	}
+      lower_stmts (fc, ops[i]->body->stmts, 0);
+      fc.pop_scope ();
+      tree b = fc.pop_stmts ();
+      chainv = build3 (COND_EXPR, void_type_node,
+		       build2 (EQ_EXPR, boolean_type_node, idx,
+			       isize_cst (i)), b, chainv);
+    }
+  fc.add (chainv);
+  return Value (build2 (NE_EXPR, boolean_type_node, idx, isize_cst (-2)),
+		bt.bool_);
+}
+
+/* The shared block pointer of a shared value expression.  */
+
+static bool
+shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
+{
+  if (x->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (x->name);
+      if (lv && lv->is_shared)
+	{
+	  *blk = lv->decl;
+	  *name = x->name;
+	  return true;
+	}
+      extern GlobalInfo *find_global (Module *m, const std::string &n);
+      if (fc.mod)
+	if (GlobalInfo *g = find_global (fc.mod, x->name))
+	  if (g->is_shared)
+	    {
+	      *blk = g->var;
+	      *name = x->name;
+	      return true;
+	    }
+    }
+  if (x->kind == E_SELECTOR)
+    {
+      Value obj = lower_lvalue (fc, x->a);
+      if (!obj.ok ())
+	return false;
+      while (unalias (obj.type)->kind == TK_PTR)
+	obj = deref (obj);
+      VType *t = unalias (obj.type);
+      if (t->kind == TK_STRUCT)
+	{
+	  resolve_struct (t);
+	  for (auto &f : t->st->fields)
+	    if (f.name == x->name && unalias (f.type)->kind == TK_SHARED)
+	      {
+		complete_struct (t);
+		*blk = build3 (COMPONENT_REF, TREE_TYPE (f.field), obj.t,
+			       f.field, NULL_TREE);
+		expr_path (x, *name);
+		return true;
+	      }
+	}
+    }
+  return false;
+}
+
+Value
+lower_lock (FnCtx &fc, Expr *e, VType *expected)
+{
+  struct Locked
+  {
+    tree blk;
+    bool read;
+    std::string name;
+  };
+  std::vector<Locked> locks;
+  auto collect = [&] (std::vector<Expr *> &xs, bool read) {
+    for (auto *x : xs)
+      {
+	tree blk;
+	std::string name;
+	if (!shared_block (fc, x, &blk, &name))
+	  {
+	    error_at (x->loc, "%qs is not a shared variable",
+		      expr_to_string (x).c_str ());
+	    continue;
+	  }
+	Locked l;
+	l.blk = save_to_tmp (fc, blk);
+	l.read = read;
+	l.name = name;
+	locks.push_back (l);
+      }
+  };
+  collect (e->args, false);
+  collect (e->rargs, true);
+  for (auto &l : locks)
+    fc.add (build_call_n (rt (l.read ? "__v_mutex_rlock" : "__v_mutex_lock"),
+			  1, component (build_simple_mem_ref (l.blk), "mtx")));
+  fc.push_stmts ();
+  fc.push_scope ();
+  for (auto &l : locks)
+    {
+      tree val = component (build_simple_mem_ref (l.blk), "val");
+      mark_addressable (l.blk);
+      fc.scopes.back ().locked[l.name] = save_to_tmp
+	(fc, build_fold_addr_expr (val));
+    }
+  Value v = lower_block_value (fc, e->block, expected, false);
+  tree res = NULL_TREE;
+  if (v.ok () && v.type->kind != TK_VOID && !v.noreturn)
+    {
+      res = fc.tmp_for (v.type);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, v.t));
+    }
+  fc.pop_scope ();
+  tree body = fc.pop_stmts ();
+  tree unlock = alloc_stmt_list ();
+  for (auto it = locks.rbegin (); it != locks.rend (); ++it)
+    append_to_statement_list_force
+      (build_call_n (rt (it->read ? "__v_mutex_runlock" : "__v_mutex_unlock"),
+		     1, component (build_simple_mem_ref (it->blk), "mtx")),
+       &unlock);
+  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, body, unlock));
+  if (res)
+    return Value (res, v.type);
+  return Value (build_empty_stmt (e->loc), bt.void_);
+}
+
+/* ---------------------------------------------------------------------
+   Conversion to strings.  */
+
+static Value
+quoted (FnCtx &fc, tree s, char q)
+{
+  (void) fc;
+  return Value (build_call_n (rt ("__v_string_quote"), 2, s,
+			      build_int_cst (integer_type_node, q)),
+		bt.string);
+}
+
+Value
+to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
+{
+  if (!v.ok ())
+    return v;
+  v = default_literal (v);
+  VType *t = v.type;
+  VType *u = unalias (t);
+  FnInfo *custom = nullptr;
+  if (bt.ierror && u == unalias (bt.ierror))
+    {
+      /* Errors print as their message, and their code when it is
+	 positive: `msg; code: 42`.  */
+      Value o = v;
+      if (!o.lvalue)
+	o.t = save_to_tmp (fc, o.t);
+      Value m = call_iface_method (fc, o, "msg", std::vector<Value> (), loc);
+      Value c = call_iface_method (fc, o, "code", std::vector<Value> (), loc);
+      if (!m.ok () || !c.ok ())
+	return error_value ();
+      tree ms = save_to_tmp (fc, m.t);
+      tree cs = save_to_tmp (fc, fold_convert (gcc_type (bt.i64), c.t));
+      tree st = gcc_type (bt.string);
+      tree with_code
+	= build_call_n (rt ("__v_string_concat"), 2,
+			build_call_n (rt ("__v_string_concat"), 2, ms,
+				      build_v_string ("; code: ")),
+			build_call_n (rt ("__v_i64_str"), 1, cs));
+      tree pos = fold_build2 (GT_EXPR, boolean_type_node, cs,
+			      build_zero_cst (TREE_TYPE (cs)));
+      return Value (fold_build3 (COND_EXPR, st, pos, with_code, ms),
+		    bt.string);
+    }
+  if (has_custom_str (t, &custom))
+    {
+      Value r = call_method_value (fc, custom, v, std::vector<Value> (),
+				   loc);
+      return r;
+    }
+  switch (u->kind)
+    {
+    case TK_STRING:
+      if (quote)
+	return quoted (fc, v.t, '\'');
+      return Value (v.t, bt.string);
+    case TK_INT:
+      if (u->is_rune)
+	{
+	  Value r (build_call_n (rt ("__v_rune_str"), 1,
+				 fold_convert (unsigned_type_node, v.t)),
+		   bt.string);
+	  if (quote)
+	    return quoted (fc, r.t, '`');
+	  return r;
+	}
+      if (u->bits == 128)
+	return Value (build_call_n (rt (u->is_signed ? "__v_i128_str"
+					: "__v_u128_str"), 1,
+				    v.t), bt.string);
+      if (u->is_signed)
+	return Value (build_call_n (rt ("__v_i64_str"), 1,
+				    fold_convert (gcc_type (bt.i64), v.t)),
+		      bt.string);
+      return Value (build_call_n (rt ("__v_u64_str"), 1,
+				  fold_convert (gcc_type (bt.u64), v.t)),
+		    bt.string);
+    case TK_FLOAT:
+      if (u->bits == 32)
+	return Value (build_call_n (rt ("__v_f32_str"), 1, v.t), bt.string);
+      return Value (build_call_n (rt ("__v_f64_str"), 1, v.t), bt.string);
+    case TK_BOOL:
+      return Value (build_call_n (rt ("__v_bool_str"), 1, v.t), bt.string);
+    case TK_VOIDPTR:
+    case TK_NIL:
+    case TK_FN:
+    case TK_CHAN:
+    case TK_THREAD:
+      return Value (build_call_n (rt ("__v_ptr_str"), 1,
+				  fold_convert (ptr_type_node, v.t)),
+		    bt.string);
+    case TK_NONE:
+      return Value (build_v_string ("none"), bt.string);
+    case TK_VOID:
+      error_at (loc, "cannot print a value of type %<void%>");
+      return error_value ();
+    case TK_PTR:
+      {
+	VType *e = unalias (u->elem);
+	if (e->kind == TK_STRUCT || e->kind == TK_ARRAY || e->kind == TK_MAP
+	    || e->kind == TK_SUM || e->kind == TK_FIXED)
+	  {
+	    tree fn = str_fn_decl (t);
+	    return Value (build_call_n (fn, 2, v.t,
+					build_int_cst (integer_type_node,
+						       indent)), bt.string);
+	  }
+	return Value (build_call_n (rt ("__v_ptr_str"), 1,
+				    fold_convert (ptr_type_node, v.t)),
+		      bt.string);
+      }
+    case TK_ENUM:
+      return Value (build_call_n (enum_name_fn (u), 1, v.t), bt.string);
+    default:
+      {
+	tree fn = str_fn_decl (t);
+	if (!fn)
+	  {
+	    error_at (loc, "cannot convert %qs to a string",
+		      t->name.c_str ());
+	    return error_value ();
+	  }
+	return Value (build_call_n (fn, 2, v.t,
+				    build_int_cst (integer_type_node, indent)),
+		      bt.string);
+      }
+    }
+}
+
+/* ---------------------------------------------------------------------
+   String interpolation.  */
+
+struct FmtSpec
+{
+  bool left = false, zero = false, plus = false;
+  Expr *width_expr = nullptr;
+  long long width = -1;
+  Expr *prec_expr = nullptr;
+  long long prec = -1;
+  char type = 0;
+};
+
+static bool
+parse_fmt (const std::string &s, FmtSpec &f, location_t loc)
+{
+  size_t i = 0;
+  while (i < s.size () && (s[i] == '-' || s[i] == '0' || s[i] == '+'))
+    {
+      if (s[i] == '-')
+	f.left = true;
+      else if (s[i] == '0')
+	f.zero = true;
+      else
+	f.plus = true;
+      i++;
+    }
+  auto read_num = [&] (long long &out, Expr *&ex) {
+    if (i < s.size () && s[i] == '(')
+      {
+	size_t j = i + 1;
+	int depth = 1;
+	while (j < s.size () && depth > 0)
+	  {
+	    if (s[j] == '(')
+	      depth++;
+	    else if (s[j] == ')')
+	      depth--;
+	    j++;
+	  }
+	ex = parse_expr_string (s.substr (i + 1, j - i - 2), loc);
+	i = j;
+	return;
+      }
+    if (i < s.size () && ISDIGIT (s[i]))
+      {
+	out = 0;
+	while (i < s.size () && ISDIGIT (s[i]))
+	  out = out * 10 + (s[i++] - '0');
+      }
+  };
+  read_num (f.width, f.width_expr);
+  if (i < s.size () && s[i] == '.')
+    {
+      i++;
+      f.prec = 0;
+      read_num (f.prec, f.prec_expr);
+    }
+  if (i < s.size ())
+    f.type = s[i++];
+  if (i != s.size ())
+    {
+      error_at (loc, "invalid format specifier %qs", s.c_str ());
+      return false;
+    }
+  return true;
+}
+
+static tree
+fmt_flags (const FmtSpec &f)
+{
+  return build_int_cst (integer_type_node,
+			(f.left ? 1 : 0) | (f.zero ? 2 : 0) | (f.plus ? 4 : 0));
+}
+
+static Value
+format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
+{
+  FmtSpec f;
+  if (!parse_fmt (spec, f, loc))
+    return error_value ();
+  tree width = isize_cst (f.width);
+  tree prec = isize_cst (f.prec);
+  if (f.width_expr)
+    {
+      Value w = convert_to (fc, lower_expr (fc, f.width_expr, bt.int_),
+			    bt.int_, loc);
+      if (w.ok ())
+	width = w.t;
+    }
+  if (f.prec_expr)
+    {
+      Value p = convert_to (fc, lower_expr (fc, f.prec_expr, bt.int_),
+			    bt.int_, loc);
+      if (p.ok ())
+	prec = p.t;
+    }
+  v = default_literal (v);
+  VType *u = unalias (v.type);
+  if (f.type == 'r' || f.type == 'R')
+    {
+      Value s = to_string (fc, v, loc);
+      if (!s.ok ())
+	return s;
+      tree r = build_call_n (rt ("__v_string_repeat"), 2, s.t,
+			     f.width < 0 ? isize_cst (1) : width);
+      if (f.type == 'R')
+	r = build_call_n (rt ("__v_string_to_upper"), 1, r);
+      return Value (r, bt.string);
+    }
+  if (u->kind == TK_FLOAT || (u->kind == TK_INT && (f.type == 'f'
+						    || f.type == 'F'
+						    || f.type == 'e'
+						    || f.type == 'E'
+						    || f.type == 'g'
+						    || f.type == 'G')))
+    {
+      return Value (build_call_n (rt ("__v_fmt_float"), 6,
+				  fold_convert (double_type_node, v.t),
+				  build_int_cst (integer_type_node, f.type),
+				  prec, width, fmt_flags (f),
+				  build_int_cst (integer_type_node,
+						 u->kind == TK_FLOAT
+						 && u->bits == 32)),
+		    bt.string);
+    }
+  if ((u->kind == TK_INT && !(u->is_rune && f.type == 0)) || u->kind == TK_ENUM
+      || (u->kind == TK_BOOL && f.type == 'd'))
+    {
+      if (u->kind == TK_ENUM && f.type == 0)
+	goto as_string;
+      int base = 10;
+      int upper = 0;
+      switch (f.type)
+	{
+	case 'x': base = 16; break;
+	case 'X': base = 16; upper = 1; break;
+	case 'o': base = 8; break;
+	case 'b': base = 2; break;
+	case 'c':
+	  return Value (build_call_n (rt ("__v_fmt_rune"), 3,
+				      fold_convert (unsigned_type_node, v.t),
+				      width, fmt_flags (f)), bt.string);
+	default: break;
+	}
+      bool sgn = u->kind == TK_INT ? u->is_signed : true;
+      if (u->kind == TK_INT && u->bits == 128)
+	return Value (build_call_n (rt ("__v_fmt_int128"), 6,
+				    fold_convert (gcc_type (bt.u128), v.t),
+				    build_int_cst (integer_type_node, sgn),
+				    build_int_cst (integer_type_node, base),
+				    build_int_cst (integer_type_node, upper),
+				    width, fmt_flags (f)), bt.string);
+      return Value (build_call_n (rt ("__v_fmt_int"), 6,
+				  fold_convert (gcc_type (bt.i64), v.t),
+				  build_int_cst (integer_type_node, sgn),
+				  build_int_cst (integer_type_node, base),
+				  build_int_cst (integer_type_node, upper),
+				  width, fmt_flags (f)), bt.string);
+    }
+as_string:
+  Value s = to_string (fc, v, loc);
+  if (!s.ok ())
+    return s;
+  if (f.width < 0 && !f.width_expr)
+    return s;
+  return Value (build_call_n (rt ("__v_fmt_str"), 3, s.t, width,
+			      fmt_flags (f)), bt.string);
+}
+
+Value
+lower_string_interp (FnCtx &fc, Expr *e)
+{
+  std::vector<tree> parts;
+  for (size_t i = 0; i < e->names.size (); i++)
+    {
+      if (!e->names[i].empty ())
+	parts.push_back (build_v_string (e->names[i]));
+      if (i < e->args.size ())
+	{
+	  Value v = lower_expr (fc, e->args[i]);
+	  if (!v.ok ())
+	    return error_value ();
+	  const std::string &fmt = i < e->fmts.size () ? e->fmts[i]
+						      : std::string ();
+	  Value s = fmt.empty () ? to_string (fc, v, e->args[i]->loc)
+				 : format_value (fc, v, fmt, e->args[i]->loc);
+	  if (!s.ok ())
+	    return error_value ();
+	  parts.push_back (s.t);
+	}
+    }
+  if (parts.empty ())
+    return Value (build_v_string (""), bt.string);
+  if (parts.size () == 1)
+    return Value (parts[0], bt.string);
+  if (parts.size () == 2)
+    return Value (build_call_n (rt ("__v_string_concat"), 2, parts[0],
+				parts[1]), bt.string);
+  tree st = gcc_string_type ();
+  tree arr = fc.tmp (build_array_type_nelts (st, parts.size ()));
+  mark_addressable (arr);
+  for (size_t i = 0; i < parts.size (); i++)
+    fc.add (build2 (MODIFY_EXPR, st,
+		    build4 (ARRAY_REF, st, arr, size_int (i), NULL_TREE,
+			    NULL_TREE), parts[i]));
+  return Value (build_call_n (rt ("__v_string_concat_n"), 2,
+			      isize_cst (parts.size ()),
+			      build_fold_addr_expr (arr)), bt.string);
+}
+
+/* ---------------------------------------------------------------------
+   Struct literals.  */
+
+static Value
+lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
+{
+  if (f.def)
+    {
+      /* Defaults are written in the declaring module.  */
+      Module *sm = fc.mod;
+      FileUnit *sf = fc.file;
+      std::map<std::string, VType *> ss = fc.subst;
+      if (owner->decl)
+	{
+	  fc.mod = owner->decl->mod ? owner->decl->mod : fc.mod;
+	  fc.file = owner->decl->file ? owner->decl->file : fc.file;
+	}
+      if (owner->st && !owner->st->subst.empty ())
+	fc.subst = owner->st->subst;
+      Value v = lower_expr (fc, f.def, f.type);
+      v = convert_to (fc, v, f.type, f.loc, "field default");
+      fc.mod = sm;
+      fc.file = sf;
+      fc.subst = ss;
+      return v;
+    }
+  VType *ft = unalias (f.type);
+  if (ft->kind == TK_STRUCT && !ft->is_c)
+    {
+      /* Nested struct: its own defaults apply.  */
+      Expr fake;
+      fake.kind = E_STRUCT_INIT;
+      fake.loc = f.loc;
+      return lower_struct_init (fc, &fake, f.type);
+    }
+  return zero_val (f.type);
+}
+
+Value
+lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
+{
+  VType *t = nullptr;
+  if (e->type)
+    {
+      if (e->type->kind == TR_ANON_STRUCT && !e->type->anon)
+	{
+	  /* Anonymous struct literal: the expected type gives the
+	     layout.  */
+	  if (!expected)
+	    {
+	      /* Infer an anonymous struct type from the field values.  */
+	      if (e->positional)
+		{
+		  error_at (e->loc, "cannot infer the type of an anonymous "
+				    "struct literal");
+		  return error_value ();
+		}
+	      std::vector<Value> vals;
+	      std::string key;
+	      for (size_t i = 0; i < e->args.size (); i++)
+		{
+		  Value v = default_literal (lower_expr (fc, e->args[i]));
+		  if (!v.ok ())
+		    return error_value ();
+		  vals.push_back (v);
+		  key += e->names[i] + ":" + v.type->cname + ";";
+		}
+	      static std::map<std::string, VType *> anon_types;
+	      static int anon_n;
+	      VType *at = anon_types[key];
+	      if (!at)
+		{
+		  at = new VType ();
+		  at->kind = TK_STRUCT;
+		  at->name = "struct";
+		  at->cname = "_VAnonLit" + std::to_string (++anon_n);
+		  at->mod = fc.mod;
+		  at->st = new StructInfo ();
+		  at->st->resolved = true;
+		  for (size_t i = 0; i < vals.size (); i++)
+		    {
+		      FieldInfo fi;
+		      fi.name = e->names[i];
+		      fi.type = vals[i].type;
+		      fi.is_pub = fi.is_mut = true;
+		      at->st->fields.push_back (fi);
+		    }
+		  anon_types[key] = at;
+		}
+	      complete_struct (at);
+	      vec<constructor_elt, va_gc> *ce = NULL;
+	      for (size_t i = 0; i < vals.size (); i++)
+		CONSTRUCTOR_APPEND_ELT (ce, at->st->fields[i].field, vals[i].t);
+	      return Value (build_constructor (gcc_type (at), ce), at);
+	    }
+	  t = expected;
+	}
+      else
+	t = fc.resolve (e->type);
+    }
+  else
+    t = expected;
+  if (!t || is_error (t))
+    {
+      if (!t)
+	error_at (e->loc, "cannot infer the type of the struct literal");
+      return error_value ();
+    }
+  VType *u = unalias (t);
+  if (u->kind == TK_PTR)
+    {
+      /* Short init for a &T parameter: allocate.  */
+      Value v = lower_struct_init (fc, e, u->elem);
+      if (!v.ok ())
+	return v;
+      return heap_box (fc, v);
+    }
+  if (u->kind == TK_OPTION)
+    {
+      if (e->args.empty () && !e->c)
+	return option_none (t);
+      Value v = lower_struct_init (fc, e, u->elem);
+      return wrap_option (fc, v, t, e->loc);
+    }
+  if (u->kind == TK_MAP)
+    {
+      e->kind = E_MAP_LIT;
+      return lower_map_lit (fc, e, t);
+    }
+  if (u->kind == TK_ARRAY || u->kind == TK_FIXED)
+    {
+      e->kind = E_ARRAY_INIT;
+      return lower_array_lit (fc, e, t);
+    }
+  if (u->kind == TK_STRING && !e->positional)
+    {
+      /* string{str: p, len: n} in low level code.  */
+      tree gt = gcc_string_type ();
+      vec<constructor_elt, va_gc> *ce = NULL;
+      for (size_t i = 0; i < e->names.size (); i++)
+	{
+	  tree f = NULL_TREE;
+	  for (tree x = TYPE_FIELDS (gt); x; x = DECL_CHAIN (x))
+	    if (e->names[i] == IDENTIFIER_POINTER (DECL_NAME (x)))
+	      f = x;
+	  if (!f)
+	    {
+	      error_at (e->args[i]->loc, "string has no field %qs",
+			e->names[i].c_str ());
+	      return error_value ();
+	    }
+	  VType *ft = e->names[i] == "str" ? bt.byteptr : bt.int_;
+	  Value v = convert_to (fc, lower_expr (fc, e->args[i], ft), ft,
+				e->args[i]->loc);
+	  if (!v.ok ())
+	    return error_value ();
+	  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (TREE_TYPE (f), v.t));
+	}
+      return Value (build_constructor (gt, ce), t);
+    }
+  if (u->kind == TK_SUM || u->kind == TK_IFACE)
+    {
+      error_at (e->loc, "cannot initialize %qs with a struct literal",
+		t->name.c_str ());
+      return error_value ();
+    }
+  if (u->kind != TK_STRUCT)
+    {
+      if (e->args.empty ())
+	return zero_val (t);
+      error_at (e->loc, "%qs is not a struct", t->name.c_str ());
+      return error_value ();
+    }
+  if (u->is_generic_template)
+    {
+      error_at (e->loc, "generic struct %qs needs type arguments",
+		t->name.c_str ());
+      return error_value ();
+    }
+  resolve_struct (u);
+  complete_struct (u);
+  tree gt = gcc_type (u);
+  /* Gather explicit initializers.  */
+  std::map<std::string, Expr *> named;
+  std::map<std::string, std::vector<std::pair<std::string, Expr *> > >
+    promoted;
+  if (e->positional)
+    {
+      size_t k = 0;
+      for (auto &f : u->st->fields)
+	{
+	  if (k >= e->args.size ())
+	    break;
+	  named[f.name] = e->args[k++];
+	}
+      if (k < e->args.size ())
+	error_at (e->loc, "too many values in the literal of %qs",
+		  t->name.c_str ());
+    }
+  else
+    for (size_t i = 0; i < e->names.size (); i++)
+      {
+	const std::string &n = e->names[i];
+	bool direct = false;
+	for (auto &f : u->st->fields)
+	  if (f.name == n)
+	    direct = true;
+	if (direct)
+	  {
+	    named[n] = e->args[i];
+	    continue;
+	  }
+	/* A field promoted from an embedded struct.  */
+	bool found = false;
+	for (auto &f : u->st->fields)
+	  if (f.is_embed && unalias (f.type)->kind == TK_STRUCT)
+	    {
+	      VType *et = unalias (f.type);
+	      resolve_struct (et);
+	      std::function<bool (VType *)> has = [&] (VType *s) -> bool {
+		resolve_struct (s);
+		for (auto &g : s->st->fields)
+		  {
+		    if (g.name == n)
+		      return true;
+		    if (g.is_embed && unalias (g.type)->kind == TK_STRUCT
+			&& has (unalias (g.type)))
+		      return true;
+		  }
+		return false;
+	      };
+	      if (has (et))
+		{
+		  promoted[f.name].push_back (std::make_pair (n, e->args[i]));
+		  found = true;
+		  break;
+		}
+	    }
+	if (!found)
+	  error_at (e->args[i]->loc, "struct %qs has no field %qs",
+		    t->name.c_str (), n.c_str ());
+      }
+  tree base = NULL_TREE;
+  /* The struct of BASE, when it is another struct type than T: its fields
+     supply the same named fields of T.  */
+  VType *base_st = nullptr;
+  if (e->c)
+    {
+      Value b = lower_expr (fc, e->c, t);
+      if (!b.ok ())
+	return error_value ();
+      while (unalias (b.type)->kind == TK_PTR
+	     && unalias (unalias (b.type)->elem)->kind == TK_STRUCT)
+	b = deref (b);
+      VType *ub = unalias (b.type);
+      if (ub != u && ub->kind == TK_STRUCT && ub->st)
+	{
+	  resolve_struct (ub);
+	  base_st = ub;
+	}
+      else
+	{
+	  b = convert_to (fc, b, t, e->c->loc, "struct update");
+	  if (!b.ok ())
+	    return error_value ();
+	}
+      base = save_to_tmp (fc, b.t);
+    }
+  vec<constructor_elt, va_gc> *ce = NULL;
+  bool bad = false;
+  for (auto &f : u->st->fields)
+    {
+      Value v;
+      auto it = named.find (f.name);
+      if (it != named.end ())
+	{
+	  v = lower_expr (fc, it->second, f.type);
+	  v = convert_to (fc, v, f.type, it->second->loc, "field value");
+	}
+      else if (promoted.count (f.name))
+	{
+	  /* Build the embedded struct from promoted field values.  */
+	  Expr *sub = new_expr (E_STRUCT_INIT, e->loc);
+	  for (auto &p : promoted[f.name])
+	    {
+	      sub->names.push_back (p.first);
+	      sub->args.push_back (p.second);
+	    }
+	  v = lower_struct_init (fc, sub, f.type);
+	}
+      else if (base && !base_st)
+	v = Value (build3 (COMPONENT_REF, TREE_TYPE (f.field), base, f.field,
+			   NULL_TREE), f.type);
+      else if (base_st && [&] () {
+		 for (auto &bf : base_st->st->fields)
+		   if (bf.name == f.name)
+		     return true;
+		 return false;
+	       } ())
+	{
+	  for (auto &bf : base_st->st->fields)
+	    if (bf.name == f.name)
+	      {
+		Value bv (build3 (COMPONENT_REF, TREE_TYPE (bf.field), base,
+				  bf.field, NULL_TREE), bf.type);
+		v = convert_to (fc, bv, f.type, e->c->loc, "struct update");
+		break;
+	      }
+	}
+      else
+	{
+	  if (f.attrs && find_attr (*f.attrs, "required"))
+	    error_at (e->loc, "field %<%s.%s%> must be initialized",
+		      t->name.c_str (), f.name.c_str ());
+	  if (u->st->is_union)
+	    continue;
+	  VType *ft = unalias (f.type);
+	  if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT)
+	    continue;
+	  v = lower_field_default (fc, f, u);
+	}
+      if (!v.ok ())
+	{
+	  bad = true;
+	  continue;
+	}
+      if (!v.t)
+	continue;
+      CONSTRUCTOR_APPEND_ELT (ce, f.field, v.t);
+    }
+  if (bad)
+    return error_value ();
+  tree c = build_constructor (gt, ce);
+  bool all_const = true;
+  if (ce)
+    for (auto &elt : *ce)
+      if (!TREE_CONSTANT (elt.value))
+	all_const = false;
+  if (all_const && ce)
+    TREE_CONSTANT (c) = 1;
+  return Value (c, t);
+}
+
+/* ---------------------------------------------------------------------
+   Arrays.  */
+
+Value
+make_array_from (FnCtx &fc, VType *arr_type, const std::vector<tree> &elems)
+{
+  VType *et = unalias (arr_type)->elem;
+  if (elems.empty ())
+    return Value (build_constructor (gcc_array_type (), NULL), arr_type);
+  tree egt = gcc_type (et);
+  tree at = build_array_type_nelts (egt, elems.size ());
+  vec<constructor_elt, va_gc> *ce = NULL;
+  for (size_t i = 0; i < elems.size (); i++)
+    CONSTRUCTOR_APPEND_ELT (ce, size_int (i), elems[i]);
+  tree tmp = fc.tmp (at);
+  mark_addressable (tmp);
+  fc.add (build2 (MODIFY_EXPR, at, tmp, build_constructor (at, ce)));
+  return Value (build_call_n (rt ("__v_array_from"), 4,
+			      isize_cst (elems.size ()), elem_size_tree (et),
+			      build_fold_addr_expr (tmp),
+			      build_int_cst (integer_type_node,
+					     !type_contains_pointers (et))),
+		arr_type);
+}
+
+static bool
+mentions_index (Expr *e)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_IDENT && e->name == "index")
+    return true;
+  if (e->kind == E_FN_LIT)
+    return false;
+  if (mentions_index (e->a) || mentions_index (e->b) || mentions_index (e->c))
+    return true;
+  for (auto *x : e->args)
+    if (mentions_index (x))
+      return true;
+  for (auto *x : e->rargs)
+    if (mentions_index (x))
+      return true;
+  return false;
+}
+
+static Value
+lower_array_init (FnCtx &fc, Expr *e, VType *expected)
+{
+  VType *t = e->type ? fc.resolve (e->type) : expected;
+  if (!t || is_error (t))
+    return error_value ();
+  VType *u = unalias (t);
+  Expr *len_e = nullptr, *cap_e = nullptr, *init_e = nullptr;
+  for (size_t i = 0; i < e->names.size (); i++)
+    {
+      if (e->names[i] == "len")
+	len_e = e->args[i];
+      else if (e->names[i] == "cap")
+	cap_e = e->args[i];
+      else if (e->names[i] == "init")
+	init_e = e->args[i];
+      else
+	error_at (e->args[i]->loc, "unknown array init field %qs",
+		  e->names[i].c_str ());
+    }
+  if (e->positional && !e->args.empty ())
+    {
+      error_at (e->loc, "array elements must be written inside %<[...]%>");
+      return error_value ();
+    }
+  VType *et = u->elem;
+  tree egt = gcc_type (et);
+  if (u->kind == TK_FIXED)
+    {
+      tree gt = gcc_type (t);
+      tree tmp = fc.tmp (gt);
+      Value z = zero_val (t);
+      fc.add (build2 (MODIFY_EXPR, gt, tmp, z.t));
+      VType *uet = unalias (et);
+      bool need_fill = init_e || uet->kind == TK_STRING
+		       || (uet->kind == TK_STRUCT && !uet->is_c);
+      if (need_fill && u->len > 0)
+	{
+	  tree idx = fc.tmp (v_int_type ());
+	  fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+	  tree top = local_label (fc), brk = local_label (fc);
+	  fc.add (build1 (LABEL_EXPR, void_type_node, top));
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (GE_EXPR, boolean_type_node, idx,
+				  isize_cst (u->len)),
+			  build1 (GOTO_EXPR, void_type_node, brk),
+			  build_empty_stmt (e->loc)));
+	  fc.push_scope ();
+	  fc.declare ("index", bt.int_, idx, false, e->loc);
+	  Value v;
+	  if (init_e)
+	    v = lower_expr (fc, init_e, et);
+	  else if (uet->kind == TK_STRUCT)
+	    {
+	      Expr fake;
+	      fake.kind = E_STRUCT_INIT;
+	      fake.loc = e->loc;
+	      v = lower_struct_init (fc, &fake, et);
+	    }
+	  else
+	    v = zero_val (et);
+	  fc.pop_scope ();
+	  v = convert_to (fc, v, et, e->loc);
+	  if (v.ok ())
+	    fc.add (build2 (MODIFY_EXPR, egt,
+			    build4 (ARRAY_REF, egt, tmp, idx, NULL_TREE,
+				    NULL_TREE), v.t));
+	  fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+			  build2 (PLUS_EXPR, v_int_type (), idx,
+				  isize_cst (1))));
+	  fc.add (build1 (GOTO_EXPR, void_type_node, top));
+	  fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+	}
+      return Value (tmp, t);
+    }
+  if (u->kind != TK_ARRAY)
+    {
+      error_at (e->loc, "%qs is not an array type", t->name.c_str ());
+      return error_value ();
+    }
+  tree len = isize_cst (0), cap = isize_cst (0);
+  if (len_e)
+    {
+      Value l = convert_to (fc, lower_expr (fc, len_e, bt.int_), bt.int_,
+			    len_e->loc);
+      if (!l.ok ())
+	return error_value ();
+      len = save_to_tmp (fc, l.t);
+    }
+  if (cap_e)
+    {
+      Value c = convert_to (fc, lower_expr (fc, cap_e, bt.int_), bt.int_,
+			    cap_e->loc);
+      if (!c.ok ())
+	return error_value ();
+      cap = c.t;
+    }
+  tree noscan = build_int_cst (integer_type_node,
+			       !type_contains_pointers (et));
+  VType *uet = unalias (et);
+  if (!len_e)
+    return Value (build_call_n (rt ("__v_array_new"), 4, len, cap,
+				elem_size_tree (et), noscan), t);
+  /* Evaluate the initializer for every element when it mentions `index'
+     or creates values with their own storage (arrays, maps).  */
+  VType *uet0 = unalias (et);
+  bool per_elem = init_e
+		  && (mentions_index (init_e)
+		      || uet0->kind == TK_ARRAY || uet0->kind == TK_MAP
+		      || (uet0->kind == TK_STRUCT && type_contains_pointers (et)));
+  if (per_elem)
+    {
+      tree arr = fc.tmp (gcc_array_type ());
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (arr), arr,
+		      build_call_n (rt ("__v_array_new"), 4, len, cap,
+				    elem_size_tree (et), noscan)));
+      tree idx = fc.tmp (v_int_type ());
+      fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+      tree top = local_label (fc), brk = local_label (fc);
+      fc.add (build1 (LABEL_EXPR, void_type_node, top));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (GE_EXPR, boolean_type_node, idx, len),
+		      build1 (GOTO_EXPR, void_type_node, brk),
+		      build_empty_stmt (e->loc)));
+      fc.push_scope ();
+      fc.declare ("index", bt.int_, idx, false, e->loc);
+      Value v = lower_expr (fc, init_e, et);
+      fc.pop_scope ();
+      v = convert_to (fc, v, et, init_e->loc);
+      if (!v.ok ())
+	return error_value ();
+      tree p = fold_build_pointer_plus (array_data_ptr (arr, et),
+					fold_build2 (MULT_EXPR, sizetype,
+						     fold_convert (sizetype,
+								   idx),
+						     TYPE_SIZE_UNIT (egt)));
+      fc.add (build2 (MODIFY_EXPR, egt, build_simple_mem_ref (p), v.t));
+      fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+		      build2 (PLUS_EXPR, v_int_type (), idx, isize_cst (1))));
+      fc.add (build1 (GOTO_EXPR, void_type_node, top));
+      fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+      return Value (arr, t);
+    }
+  Value init;
+  if (init_e)
+    init = lower_expr (fc, init_e, et);
+  else if (uet->kind == TK_STRING)
+    init = zero_val (et);
+  else if (uet->kind == TK_STRUCT && !uet->is_c)
+    {
+      Expr fake;
+      fake.kind = E_STRUCT_INIT;
+      fake.loc = e->loc;
+      init = lower_struct_init (fc, &fake, et);
+    }
+  if (init.t)
+    {
+      init = convert_to (fc, init, et, e->loc);
+      if (!init.ok ())
+	return error_value ();
+      tree tmp = fc.tmp (egt);
+      mark_addressable (tmp);
+      fc.add (build2 (MODIFY_EXPR, egt, tmp, init.t));
+      return Value (build_call_n (rt ("__v_array_new_init"), 5, len, cap,
+				  elem_size_tree (et),
+				  build_fold_addr_expr (tmp), noscan), t);
+    }
+  return Value (build_call_n (rt ("__v_array_new"), 4, len, cap,
+			      elem_size_tree (et), noscan), t);
+}
+
+Value
+lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
+{
+  if (e->kind == E_ARRAY_INIT)
+    return lower_array_init (fc, e, expected);
+  VType *ex = expected ? unalias (expected) : nullptr;
+  if (ex && ex->kind == TK_OPTION)
+    ex = unalias (ex->elem);
+  VType *et = nullptr;
+  bool fixed = e->flag;
+  if (ex && (ex->kind == TK_ARRAY || ex->kind == TK_FIXED))
+    {
+      et = ex->elem;
+      if (ex->kind == TK_FIXED)
+	fixed = true;
+    }
+  if (e->args.empty ())
+    {
+      if (!et)
+	{
+	  error_at (e->loc, "cannot infer the type of an empty array; use "
+			    "%<[]Type{}%>");
+	  return error_value ();
+	}
+      if (fixed)
+	return zero_val (expected);
+      return Value (build_constructor (gcc_array_type (), NULL),
+		    ex == unalias (expected) ? expected : array_of (et));
+    }
+  /* Array update syntax: [...base, x].  */
+  bool has_spread = false;
+  for (auto *a : e->args)
+    if (a->kind == E_SPREAD)
+      has_spread = true;
+  std::vector<Value> vals;
+  for (auto *a : e->args)
+    {
+      Value v;
+      if (a->kind == E_SPREAD)
+	v = lower_expr (fc, a->a, et ? array_of (et) : nullptr);
+      else
+	v = lower_expr (fc, a, et);
+      if (!v.ok ())
+	return error_value ();
+      if (!et)
+	{
+	  if (a->kind == E_SPREAD)
+	    {
+	      if (unalias (v.type)->kind == TK_ARRAY)
+		et = unalias (v.type)->elem;
+	    }
+	  else
+	    et = default_literal (v).type;
+	  if (et && et->kind == TK_NONE)
+	    {
+	      error_at (a->loc, "cannot infer the array element type");
+	      return error_value ();
+	    }
+	}
+      vals.push_back (v);
+    }
+  if (!et)
+    return error_value ();
+  std::vector<tree> elems;
+  for (size_t i = 0; i < vals.size (); i++)
+    {
+      if (e->args[i]->kind == E_SPREAD)
+	continue;
+      Value c = convert_to (fc, vals[i], et, e->args[i]->loc,
+			    "array element");
+      if (!c.ok ())
+	return error_value ();
+      vals[i] = c;
+      elems.push_back (c.t);
+    }
+  if (fixed)
+    {
+      VType *ft = fixed_of (et, vals.size ());
+      tree gt = gcc_type (ft);
+      vec<constructor_elt, va_gc> *ce = NULL;
+      for (size_t i = 0; i < elems.size (); i++)
+	CONSTRUCTOR_APPEND_ELT (ce, size_int (i), elems[i]);
+      tree c = build_constructor (gt, ce);
+      bool all_const = true;
+      for (tree x : elems)
+	if (!TREE_CONSTANT (x))
+	  all_const = false;
+      TREE_CONSTANT (c) = all_const;
+      return Value (c, ex && ex->kind == TK_FIXED ? expected : ft);
+    }
+  VType *at = array_of (et);
+  if (ex && ex->kind == TK_ARRAY && unalias (ex->elem) == unalias (et))
+    at = expected;
+  if (!has_spread)
+    return make_array_from (fc, at, elems);
+  /* Build incrementally.  */
+  tree arr = fc.tmp (gcc_array_type ());
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (arr), arr,
+		  build_constructor (gcc_array_type (), NULL)));
+  mark_addressable (arr);
+  for (size_t i = 0; i < vals.size (); i++)
+    {
+      Value av (arr, at);
+      av.lvalue = true;
+      av.is_mut = true;
+      Value r = array_push (fc, av, vals[i], e->args[i]->loc,
+			    e->args[i]->kind == E_SPREAD);
+      if (r.t)
+	fc.add (r.t);
+    }
+  return Value (arr, at);
+}
+
+/* ---------------------------------------------------------------------
+   Maps.  */
+
+Value
+lower_map_lit (FnCtx &fc, Expr *e, VType *expected)
+{
+  VType *t = nullptr;
+  if (e->type)
+    t = fc.resolve (e->type);
+  else if (expected && unalias (expected)->kind == TK_MAP)
+    t = expected;
+  if (t && is_error (t))
+    return error_value ();
+  VType *kt = t ? unalias (t)->elem : nullptr;
+  VType *vt = t ? unalias (t)->elem2 : nullptr;
+  std::vector<Value> keys, vals;
+  for (size_t i = 0; i < e->args.size (); i++)
+    {
+      Value k = lower_expr (fc, e->args[i], kt);
+      Value v = lower_expr (fc, e->rargs[i], vt);
+      if (!k.ok () || !v.ok ())
+	return error_value ();
+      if (!kt)
+	kt = default_literal (k).type;
+      if (!vt)
+	vt = default_literal (v).type;
+      k = convert_to (fc, k, kt, e->args[i]->loc, "map key");
+      v = convert_to (fc, v, vt, e->rargs[i]->loc, "map value");
+      if (!k.ok () || !v.ok ())
+	return error_value ();
+      keys.push_back (k);
+      vals.push_back (v);
+    }
+  if (!kt || !vt)
+    {
+      if (e->c)
+	{
+	  Value b = lower_expr (fc, e->c);
+	  if (b.ok () && unalias (b.type)->kind == TK_MAP)
+	    {
+	      t = b.type;
+	      kt = unalias (t)->elem;
+	      vt = unalias (t)->elem2;
+	    }
+	}
+      if (!kt || !vt)
+	{
+	  error_at (e->loc, "cannot infer the type of an empty map literal");
+	  return error_value ();
+	}
+    }
+  if (!t)
+    t = map_of (kt, vt);
+  tree m = fc.tmp (ptr_type_node);
+  mark_addressable (m);
+  int kis = unalias (kt)->kind == TK_STRING;
+  if (e->c)
+    {
+      Value b = lower_expr (fc, e->c, t);
+      b = convert_to (fc, b, t, e->c->loc);
+      if (!b.ok ())
+	return error_value ();
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node, m,
+		      build_call_n (rt ("__v_map_clone"), 1, b.t)));
+    }
+  else
+    fc.add (build2 (MODIFY_EXPR, ptr_type_node, m,
+		    build_call_n (rt ("__v_map_new"), 3, elem_size_tree (kt),
+				  elem_size_tree (vt),
+				  build_int_cst (integer_type_node, kis))));
+  for (size_t i = 0; i < keys.size (); i++)
+    {
+      tree kp = map_key_ptr (fc, keys[i], kt);
+      tree vtmp = fc.tmp (gcc_type (vt));
+      mark_addressable (vtmp);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vtmp), vtmp, vals[i].t));
+      fc.add (build_call_n (rt ("__v_map_set"), 6,
+			    build_fold_addr_expr (m), kp,
+			    build_fold_addr_expr (vtmp), elem_size_tree (kt),
+			    elem_size_tree (vt),
+			    build_int_cst (integer_type_node, kis)));
+    }
+  return Value (m, t);
+}
+
+/* ---------------------------------------------------------------------
+   Anonymous functions and closures.  */
+
+static int closure_counter;
+
+struct CaptureInfo
+{
+  std::string name;
+  VType *type;
+  bool is_mut;
+  tree field;
+};
+
+static void
+emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
+		   std::map<std::string, VType *> subst,
+		   std::vector<VType *> ptypes, VType *ret,
+		   std::vector<CaptureInfo> caps, tree env_type,
+		   std::vector<std::string> pnames, Expr *lambda_body,
+		   int unsafe_depth)
+{
+  FnCtx fc;
+  fc.mod = mod;
+  fc.file = file;
+  fc.subst = subst;
+  fc.fndecl = fndecl;
+  fc.ret = ret;
+  fc.unsafe_depth = unsafe_depth;
+  current_function_decl = fndecl;
+  allocate_struct_function (fndecl, false);
+  fc.push_scope ();
+  fc.push_stmts ();
+  tree parms = NULL_TREE;
+  tree *pp = &parms;
+  tree argt = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
+  for (size_t i = 0; i < ptypes.size (); i++)
+    {
+      tree type = TREE_VALUE (argt);
+      argt = TREE_CHAIN (argt);
+      const std::string &n = pnames[i];
+      tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			   n.empty () || n == "_" ? NULL_TREE
+			   : get_identifier (n.c_str ()), type);
+      DECL_ARG_TYPE (p) = type;
+      DECL_CONTEXT (p) = fndecl;
+      TREE_USED (p) = 1;
+      *pp = p;
+      pp = &DECL_CHAIN (p);
+      if (n.empty () || n == "_")
+	continue;
+      bool is_mut = fd && i < fd->sig.params.size () && fd->sig.params[i].is_mut;
+      if (is_mut)
+	{
+	  LocalVar *lv = fc.declare (n, ptypes[i], p, true, UNKNOWN_LOCATION);
+	  lv->is_ref = true;
+	}
+      else
+	fc.declare (n, ptypes[i], p, false, UNKNOWN_LOCATION);
+    }
+  DECL_ARGUMENTS (fndecl) = parms;
+  if (env_type)
+    {
+      tree ept = build_pointer_type (env_type);
+      tree chain = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			       get_identifier ("$closure"), ept);
+      DECL_ARG_TYPE (chain) = ept;
+      DECL_CONTEXT (chain) = fndecl;
+      DECL_ARTIFICIAL (chain) = 1;
+      DECL_IGNORED_P (chain) = 1;
+      TREE_READONLY (chain) = 1;
+      TREE_USED (chain) = 1;
+      DECL_STRUCT_FUNCTION (fndecl)->static_chain_decl = chain;
+      DECL_STATIC_CHAIN (fndecl) = 1;
+      tree env = build_simple_mem_ref (chain);
+      for (auto &c : caps)
+	{
+	  tree ref = build3 (COMPONENT_REF, TREE_TYPE (c.field), env, c.field,
+			     NULL_TREE);
+	  tree p = fc.make_var (build_pointer_type (TREE_TYPE (c.field)),
+				nullptr);
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p,
+			  build_fold_addr_expr (ref)));
+	  LocalVar *lv = fc.declare (c.name, c.type, p, c.is_mut,
+				     UNKNOWN_LOCATION);
+	  lv->is_ref = true;
+	}
+    }
+  fc.push_scope ();
+  if (lambda_body)
+    {
+      Value v = lower_expr (fc, lambda_body, ret);
+      if (v.ok ())
+	{
+	  if (ret && ret->kind != TK_VOID)
+	    {
+	      v = convert_to (fc, v, ret, lambda_body->loc);
+	      if (v.ok ())
+		fc.add (build_return (fc, v.t));
+	    }
+	  else
+	    fc.add (v.t);
+	}
+    }
+  else
+    {
+      fc.fn_body_stmts = &fd->body->stmts;
+      begin_recover (fc, fd->body);
+      lower_stmts (fc, fd->body->stmts, 0);
+      /* `fn () ! { ... }` may fall off its end: success.  */
+      VType *ur = ret ? unalias (ret) : nullptr;
+      if (ur && (ur->kind == TK_OPTION || ur->kind == TK_RESULT)
+	  && unalias (ur->elem)->kind == TK_VOID)
+	{
+	  Value ok = wrap_option (fc, Value (NULL_TREE, bt.void_), ret,
+				  UNKNOWN_LOCATION);
+	  fc.add (build_return (fc, ok.t));
+	}
+    }
+  fc.pop_scope ();
+  tree body = fc.pop_stmts ();
+  body = finish_recover (fc, body, ret);
+  finish_function (fndecl, body, fc.vars);
+}
+
+static Value
+make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
+	      std::vector<bool> pmut, VType *ret,
+	      std::vector<std::string> pnames,
+	      std::vector<Capture> captures, Expr *lambda_body,
+	      location_t loc)
+{
+  VType *ft = fn_type (ptypes, pmut, ret, false, false);
+  tree fntype = TREE_TYPE (gcc_type (ft));
+  std::string base = fc.fn ? fc.fn->symbol : (fc.mod ? fc.mod->cprefix
+					       : std::string ("v"));
+  std::string name = base + "__anon_fn_" + std::to_string (++closure_counter);
+  tree decl = new_function (name, fntype, false, false);
+  DECL_SOURCE_LOCATION (decl) = loc;
+  std::vector<CaptureInfo> caps;
+  tree env_type = NULL_TREE;
+  if (!captures.empty ())
+    {
+      env_type = make_node (RECORD_TYPE);
+      tree fields = NULL_TREE;
+      tree *fp = &fields;
+      for (auto &c : captures)
+	{
+	  LocalVar *lv = fc.lookup_var (c.name);
+	  if (!lv)
+	    {
+	      error_at (c.loc, "captured variable %qs is not defined",
+			c.name.c_str ());
+	      continue;
+	    }
+	  if (is_error (lv->type))
+	    continue;
+	  CaptureInfo ci;
+	  ci.name = c.name;
+	  ci.type = lv->type;
+	  ci.is_mut = c.is_mut;
+	  tree f = build_decl (loc, FIELD_DECL,
+			       get_identifier (c.name.c_str ()),
+			       gcc_type (lv->type));
+	  DECL_CONTEXT (f) = env_type;
+	  *fp = f;
+	  fp = &DECL_CHAIN (f);
+	  ci.field = f;
+	  caps.push_back (ci);
+	}
+      TYPE_FIELDS (env_type) = fields;
+      layout_type (env_type);
+    }
+  Module *mod = fc.mod;
+  FileUnit *file = fc.file;
+  std::map<std::string, VType *> subst = fc.subst;
+  int ud = fc.unsafe_depth;
+  queue_job ([=] () {
+    emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
+		       env_type, pnames, lambda_body, ud);
+  });
+  tree fnaddr = build_fold_addr_expr (decl);
+  if (!env_type)
+    return Value (fold_convert (gcc_type (ft), fnaddr), ft);
+  /* Allocate and fill the environment.  */
+  tree ept = build_pointer_type (env_type);
+  tree env = fc.tmp (ept);
+  fc.add (build2 (MODIFY_EXPR, ept, env,
+		  fold_convert (ept, build_alloc (TYPE_SIZE_UNIT (env_type)))));
+  for (auto &c : caps)
+    {
+      LocalVar *lv = fc.lookup_var (c.name);
+      Value v;
+      if (lv->is_ref)
+	v = Value (build_simple_mem_ref (lv->decl), lv->type);
+      else if (lv->is_shared)
+	v = Value (lv->decl, lv->type);
+      else
+	v = Value (lv->decl, lv->type);
+      lv->used = true;
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (c.field),
+		      build3 (COMPONENT_REF, TREE_TYPE (c.field),
+			      build_simple_mem_ref (env), c.field, NULL_TREE),
+		      v.t));
+    }
+  return Value (closure_tramp (fc, fnaddr, env, ft), ft);
+}
+
+Value
+lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
+{
+  (void) expected;
+  FnDecl *fd = e->fn;
+  std::vector<VType *> ptypes;
+  std::vector<bool> pmut;
+  std::vector<std::string> pnames;
+  for (auto &p : fd->sig.params)
+    {
+      VType *t = fc.resolve (p.type);
+      if (p.is_variadic && unalias (t)->kind != TK_ARRAY)
+	t = array_of (t);
+      ptypes.push_back (t);
+      pmut.push_back (p.is_mut);
+      pnames.push_back (p.name);
+    }
+  VType *ret = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
+  return make_closure (fc, fd, ptypes, pmut, ret, pnames, fd->captures,
+		       nullptr, e->loc);
+}
+
+/* Collect identifiers used in E that are local variables of FC.  */
+
+static void
+lambda_captures (FnCtx &fc, Expr *e, const std::vector<std::string> &params,
+		 std::vector<Capture> &out)
+{
+  if (!e)
+    return;
+  if (e->kind == E_IDENT)
+    {
+      for (auto &p : params)
+	if (p == e->name)
+	  return;
+      for (auto &c : out)
+	if (c.name == e->name)
+	  return;
+      if (fc.lookup_var (e->name))
+	{
+	  Capture c;
+	  c.name = e->name;
+	  c.loc = e->loc;
+	  out.push_back (c);
+	}
+      return;
+    }
+  lambda_captures (fc, e->a, params, out);
+  lambda_captures (fc, e->b, params, out);
+  lambda_captures (fc, e->c, params, out);
+  for (auto *x : e->args)
+    lambda_captures (fc, x, params, out);
+  for (auto *x : e->rargs)
+    lambda_captures (fc, x, params, out);
+}
+
+Value
+lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t)
+{
+  if (e->names.size () != fn_t->params.size ())
+    {
+      error_at (e->loc, "the lambda has %u parameters, but %u are expected",
+		(unsigned) e->names.size (), (unsigned) fn_t->params.size ());
+      return error_value ();
+    }
+  std::vector<Capture> caps;
+  lambda_captures (fc, e->a, e->names, caps);
+  return make_closure (fc, nullptr, fn_t->params, fn_t->param_mut,
+		       fn_t->ret, e->names, caps, e->a, e->loc);
+}
+
+} // namespace vfe

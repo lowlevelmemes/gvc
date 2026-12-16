@@ -1,0 +1,1350 @@
+/* v-gen.cc -- Compiler generated helpers of the V front end: type
+   descriptors, interface method tables, string conversion and equality
+   functions, and closure trampolines.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v-system.h"
+#include "stringpool.h"
+#include "stor-layout.h"
+#include "fold-const.h"
+#include "tree-iterator.h"
+#include "gimple-expr.h"
+#include "function.h"
+#include "varasm.h"
+#include "builtins.h"
+#include "v-lower.h"
+
+namespace vfe {
+
+static tree
+find_field (tree type, const char *name)
+{
+  for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
+    if (DECL_NAME (f) && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)), name) == 0)
+      return f;
+  return NULL_TREE;
+}
+
+static tree
+component (tree obj, const char *name)
+{
+  tree f = find_field (TREE_TYPE (obj), name);
+  gcc_assert (f);
+  return build3 (COMPONENT_REF, TREE_TYPE (f), obj, f, NULL_TREE);
+}
+
+static std::string
+sanitize (const std::string &s)
+{
+  std::string r;
+  for (char c : s)
+    r += ISALNUM (c) || c == '_' ? c : '_';
+  return r;
+}
+
+/* A public, one-only (COMDAT) read-only variable.  */
+
+static tree
+comdat_var (const std::string &name, tree type)
+{
+  tree v = build_decl (UNKNOWN_LOCATION, VAR_DECL,
+		       get_identifier (name.c_str ()), type);
+  TREE_PUBLIC (v) = 1;
+  TREE_STATIC (v) = 1;
+  TREE_READONLY (v) = 1;
+  TREE_USED (v) = 1;
+  DECL_ARTIFICIAL (v) = 1;
+  DECL_CONTEXT (v) = translation_unit_decl ();
+  DECL_COMDAT (v) = 1;
+  make_decl_one_only (v, DECL_ASSEMBLER_NAME (v));
+  return v;
+}
+
+static tree
+build_record (const char *name, const std::vector<std::pair<const char *,
+							     tree> > &fs)
+{
+  tree rec = make_node (RECORD_TYPE);
+  tree chain = NULL_TREE;
+  for (auto it = fs.rbegin (); it != fs.rend (); ++it)
+    {
+      tree f = build_decl (BUILTINS_LOCATION, FIELD_DECL,
+			   get_identifier (it->first), it->second);
+      DECL_CONTEXT (f) = rec;
+      DECL_CHAIN (f) = chain;
+      chain = f;
+    }
+  TYPE_FIELDS (rec) = chain;
+  if (name)
+    {
+      tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
+			    get_identifier (name), rec);
+      TYPE_NAME (rec) = td;
+      TYPE_STUB_DECL (rec) = td;
+      DECL_ARTIFICIAL (td) = 1;
+    }
+  layout_type (rec);
+  return rec;
+}
+
+/* ---------------------------------------------------------------------
+   Type descriptors.  The layout must match v_typeinfo in libv.  */
+
+static tree
+method_entry_type ()
+{
+  static tree t;
+  if (!t)
+    t = build_record ("__v_method_entry",
+		      { { "name", gcc_string_type () },
+			{ "fn", ptr_type_node } });
+  return t;
+}
+
+static tree
+field_entry_type ()
+{
+  static tree t;
+  if (!t)
+    t = build_record ("__v_field_entry",
+		      { { "name", gcc_string_type () },
+			{ "offset", v_int_type () } });
+  return t;
+}
+
+static tree
+typeinfo_type ()
+{
+  static tree t;
+  if (!t)
+    t = build_record ("__v_typeinfo",
+		      { { "name", gcc_string_type () },
+			{ "size", v_int_type () },
+			{ "nmethods", v_int_type () },
+			{ "methods", build_pointer_type (method_entry_type ()) },
+			{ "nfields", v_int_type () },
+			{ "fields", build_pointer_type (field_entry_type ()) },
+			{ "is_iface", v_int_type () },
+			{ "str", ptr_type_node } });
+  return t;
+}
+
+static std::map<VType *, tree> typeinfos;
+static std::map<std::string, tree> thunks;
+
+/* A thunk calling method F of concrete type C with `void *self`.  */
+
+static tree
+method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path)
+{
+  resolve_fn (f);
+  std::string name = "__v_thunk_" + sanitize (c->cname) + "__"
+		     + sanitize (f->symbol);
+  auto it = thunks.find (name);
+  if (it != thunks.end ())
+    return it->second;
+  std::vector<tree> pts;
+  pts.push_back (ptr_type_node);
+  for (size_t i = 0; i < f->params.size (); i++)
+    {
+      tree pt = gcc_type (f->params[i]);
+      if (f->param_mut[i])
+	pt = build_pointer_type (pt);
+      pts.push_back (pt);
+    }
+  tree args = NULL_TREE;
+  for (size_t i = pts.size (); i-- > 0;)
+    args = tree_cons (NULL_TREE, pts[i], args);
+  tree ft = build_function_type (gcc_type (f->ret),
+				 chainon (args, void_list_node));
+  tree decl = new_function (name, ft, true);
+  thunks[name] = decl;
+  queue_job ([=] () {
+    current_function_decl = decl;
+    allocate_struct_function (decl, false);
+    tree parms = NULL_TREE;
+    tree *pp = &parms;
+    std::vector<tree> pds;
+    for (size_t i = 0; i < pts.size (); i++)
+      {
+	tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL, NULL_TREE, pts[i]);
+	DECL_ARG_TYPE (p) = pts[i];
+	DECL_CONTEXT (p) = decl;
+	*pp = p;
+	pp = &DECL_CHAIN (p);
+	pds.push_back (p);
+      }
+    DECL_ARGUMENTS (decl) = parms;
+    FnCtx fc;
+    fc.fndecl = decl;
+    fc.mod = f->mod;
+    fc.push_scope ();
+    fc.push_stmts ();
+    Value self (build_simple_mem_ref (fold_convert
+				      (build_pointer_type (gcc_type (c)),
+				       pds[0])), c);
+    self.lvalue = true;
+    self.is_mut = true;
+    for (auto &p : path)
+      self = field_access (fc, self, p, UNKNOWN_LOCATION);
+    vec<tree, va_gc> *av = NULL;
+    VType *rt_ = f->recv;
+    if (f->recv_ptr)
+      vec_safe_push (av, fold_convert (build_pointer_type (gcc_type (rt_)),
+				       addr_of (fc, self)));
+    else
+      {
+	tree s = self.t;
+	if (TYPE_MAIN_VARIANT (TREE_TYPE (s))
+	    != TYPE_MAIN_VARIANT (gcc_type (rt_)))
+	  s = fold_build1 (VIEW_CONVERT_EXPR, gcc_type (rt_), s);
+	vec_safe_push (av, s);
+      }
+    for (size_t i = 1; i < pds.size (); i++)
+      vec_safe_push (av, pds[i]);
+    tree call = build_call_vec_v (get_fn_decl (f), av);
+    if (f->ret->kind == TK_VOID)
+      fc.add (call);
+    else
+      fc.add (build_return (fc, call));
+    tree body = fc.pop_stmts ();
+    finish_function (decl, body, fc.vars);
+  });
+  return decl;
+}
+
+/* All methods of T (including promoted ones), for the method table.  */
+
+static void
+collect_methods (VType *t, std::vector<std::pair<FnInfo *,
+						 std::vector<std::string> > >
+		 &out, std::set<std::string> &seen,
+		 std::vector<std::string> path)
+{
+  for (VType *cur = t; cur; cur = cur->kind == TK_ALIAS ? cur->elem : nullptr)
+    {
+      for (auto &kv : cur->methods)
+	{
+	  if (kv.first.compare (0, 7, "static:") == 0)
+	    continue;
+	  FnInfo *f = kv.second;
+	  if (f->is_generic && !f->generic_of)
+	    continue;
+	  if (!f->decl || f->decl->is_operator)
+	    continue;
+	  if (seen.count (kv.first))
+	    continue;
+	  seen.insert (kv.first);
+	  out.push_back (std::make_pair (f, path));
+	}
+      if (cur->generic_of)
+	for (auto &kv : cur->generic_of->methods)
+	  {
+	    if (kv.first.compare (0, 7, "static:") == 0 || seen.count (kv.first))
+	      continue;
+	    FnInfo *f = find_method (cur, kv.first, nullptr);
+	    if (!f || (f->is_generic && !f->generic_of) || !f->decl
+		|| f->decl->is_operator)
+	      continue;
+	    seen.insert (kv.first);
+	    out.push_back (std::make_pair (f, path));
+	  }
+    }
+  VType *u = unalias (t);
+  if (u->kind == TK_STRUCT)
+    {
+      resolve_struct (u);
+      for (auto &fi : u->st->fields)
+	if (fi.is_embed)
+	  {
+	    std::vector<std::string> p2 = path;
+	    p2.push_back (fi.name);
+	    collect_methods (fi.type, out, seen, p2);
+	  }
+    }
+}
+
+static tree
+string_entry (const std::string &s)
+{
+  return build_v_string (s);
+}
+
+tree
+typeinfo_decl (VType *t)
+{
+  auto it = typeinfos.find (t);
+  if (it != typeinfos.end ())
+    return it->second;
+  tree ti_t = typeinfo_type ();
+  std::string name = "__v_typeinfo_" + sanitize (t->cname);
+  tree var = comdat_var (name, ti_t);
+  typeinfos[t] = var;
+  VType *u = unalias (t);
+  bool is_iface = u->kind == TK_IFACE;
+  /* Methods.  */
+  tree methods = null_pointer_node;
+  long long nm = 0;
+  tree fields = null_pointer_node;
+  long long nf = 0;
+  if (is_iface)
+    {
+      resolve_iface (u);
+      if (!u->iface->methods.empty ())
+	{
+	  tree at = build_array_type_nelts (method_entry_type (),
+					    u->iface->methods.size ());
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  for (size_t i = 0; i < u->iface->methods.size (); i++)
+	    {
+	      vec<constructor_elt, va_gc> *ee = NULL;
+	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (method_entry_type ()),
+				      string_entry (u->iface->methods[i].name));
+	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
+						      (method_entry_type ())),
+				      null_pointer_node);
+	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
+				      build_constructor (method_entry_type (),
+							 ee));
+	    }
+	  tree arr = comdat_var (name + "_methods", at);
+	  DECL_INITIAL (arr) = build_constructor (at, ce);
+	  add_global_decl (arr);
+	  methods = build_fold_addr_expr (arr);
+	  nm = u->iface->methods.size ();
+	}
+      if (!u->iface->fields.empty ())
+	{
+	  tree at = build_array_type_nelts (field_entry_type (),
+					    u->iface->fields.size ());
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  for (size_t i = 0; i < u->iface->fields.size (); i++)
+	    {
+	      vec<constructor_elt, va_gc> *ee = NULL;
+	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (field_entry_type ()),
+				      string_entry (u->iface->fields[i].name));
+	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
+						      (field_entry_type ())),
+				      isize_cst (0));
+	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
+				      build_constructor (field_entry_type (),
+							 ee));
+	    }
+	  tree arr = comdat_var (name + "_fields", at);
+	  DECL_INITIAL (arr) = build_constructor (at, ce);
+	  add_global_decl (arr);
+	  fields = build_fold_addr_expr (arr);
+	  nf = u->iface->fields.size ();
+	}
+    }
+  else
+    {
+      std::vector<std::pair<FnInfo *, std::vector<std::string> > > ms;
+      std::set<std::string> seen;
+      collect_methods (t, ms, seen, std::vector<std::string> ());
+      if (!ms.empty ())
+	{
+	  tree at = build_array_type_nelts (method_entry_type (), ms.size ());
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  for (size_t i = 0; i < ms.size (); i++)
+	    {
+	      vec<constructor_elt, va_gc> *ee = NULL;
+	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (method_entry_type ()),
+				      string_entry (ms[i].first->name));
+	      tree th = method_thunk (t, ms[i].first, ms[i].second);
+	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
+						      (method_entry_type ())),
+				      fold_convert (ptr_type_node,
+						    build_fold_addr_expr (th)));
+	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
+				      build_constructor (method_entry_type (),
+							 ee));
+	    }
+	  tree arr = comdat_var (name + "_methods", at);
+	  DECL_INITIAL (arr) = build_constructor (at, ce);
+	  add_global_decl (arr);
+	  methods = build_fold_addr_expr (arr);
+	  nm = ms.size ();
+	}
+      if (u->kind == TK_STRUCT)
+	{
+	  resolve_struct (u);
+	  complete_struct (u);
+	  if (!u->st->fields.empty ())
+	    {
+	      tree at = build_array_type_nelts (field_entry_type (),
+						u->st->fields.size ());
+	      vec<constructor_elt, va_gc> *ce = NULL;
+	      for (size_t i = 0; i < u->st->fields.size (); i++)
+		{
+		  auto &fi = u->st->fields[i];
+		  vec<constructor_elt, va_gc> *ee = NULL;
+		  CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (field_entry_type ()),
+					  string_entry (fi.name));
+		  CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
+							  (field_entry_type ())),
+					  fold_convert (v_int_type (),
+							byte_position
+							  (fi.field)));
+		  CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
+					  build_constructor
+					    (field_entry_type (), ee));
+		}
+	      tree arr = comdat_var (name + "_fields", at);
+	      DECL_INITIAL (arr) = build_constructor (at, ce);
+	      add_global_decl (arr);
+	      fields = build_fold_addr_expr (arr);
+	      nf = u->st->fields.size ();
+	    }
+	}
+    }
+  /* A string conversion thunk: string (*) (void *obj, int indent).  */
+  tree strfn = null_pointer_node;
+  if (!is_iface && u->kind != TK_VOID)
+    {
+      std::string sname = "__v_strthunk_" + sanitize (t->cname);
+      tree ft = build_function_type_list (gcc_string_type (), ptr_type_node,
+					  integer_type_node, NULL_TREE);
+      tree d = new_function (sname, ft, true);
+      VType *tt = t;
+      queue_job ([=] () {
+	current_function_decl = d;
+	allocate_struct_function (d, false);
+	tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			     get_identifier ("obj"), ptr_type_node);
+	DECL_ARG_TYPE (p) = ptr_type_node;
+	DECL_CONTEXT (p) = d;
+	tree pi = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			      get_identifier ("indent"), integer_type_node);
+	DECL_ARG_TYPE (pi) = integer_type_node;
+	DECL_CONTEXT (pi) = d;
+	DECL_CHAIN (p) = pi;
+	DECL_ARGUMENTS (d) = p;
+	FnCtx fc;
+	fc.fndecl = d;
+	fc.push_scope ();
+	fc.push_stmts ();
+	Value v (build_simple_mem_ref (fold_convert
+				       (build_pointer_type (gcc_type (tt)), p)),
+		 tt);
+	v.lvalue = true;
+	Value s = to_string (fc, v, UNKNOWN_LOCATION, true, 0);
+	if (s.ok ())
+	  fc.add (build_return (fc, s.t));
+	tree body = fc.pop_stmts ();
+	finish_function (d, body, fc.vars);
+      });
+      strfn = fold_convert (ptr_type_node, build_fold_addr_expr (d));
+    }
+  tree gt = gcc_type (t);
+  tree size = gt == void_type_node || !TYPE_SIZE_UNIT (gt) ? size_zero_node
+	      : TYPE_SIZE_UNIT (gt);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  tree f = TYPE_FIELDS (ti_t);
+  CONSTRUCTOR_APPEND_ELT (ce, f, string_entry (t->name));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (v_int_type (), size));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, isize_cst (nm));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (TREE_TYPE (f), methods));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, isize_cst (nf));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (TREE_TYPE (f), fields));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, isize_cst (is_iface));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, strfn);
+  DECL_INITIAL (var) = build_constructor (ti_t, ce);
+  add_global_decl (var);
+  return var;
+}
+
+/* ---------------------------------------------------------------------
+   Interface method tables.  The layout matches the runtime: the type
+   descriptor, then the methods, then the field offsets.  */
+
+static std::map<VType *, tree> itab_types;
+
+tree
+itab_type (VType *iface)
+{
+  VType *u = unalias (iface);
+  auto it = itab_types.find (u);
+  if (it != itab_types.end ())
+    return it->second;
+  resolve_iface (u);
+  size_t nm = u->iface->methods.size ();
+  size_t nf = u->iface->fields.size ();
+  tree t = build_record (nullptr,
+			 { { "type", ptr_type_node },
+			   { "methods", build_array_type_nelts
+					  (ptr_type_node, nm ? nm : 1) },
+			   { "offsets", build_array_type_nelts
+					  (v_int_type (), nf ? nf : 1) } });
+  itab_types[u] = t;
+  return t;
+}
+
+tree
+iface_method_slot (VType *iface, const std::string &name, int *index)
+{
+  VType *u = unalias (iface);
+  resolve_iface (u);
+  for (size_t i = 0; i < u->iface->methods.size (); i++)
+    if (u->iface->methods[i].name == name)
+      {
+	*index = (int) i;
+	return boolean_true_node;
+      }
+  *index = -1;
+  return NULL_TREE;
+}
+
+int
+iface_field_index (VType *iface, const std::string &name)
+{
+  VType *u = unalias (iface);
+  resolve_iface (u);
+  for (size_t i = 0; i < u->iface->fields.size (); i++)
+    if (u->iface->fields[i].name == name)
+      return (int) i;
+  return -1;
+}
+
+static bool
+find_field_offset (VType *t, const std::string &name, tree *off)
+{
+  VType *u = unalias (t);
+  if (u->kind != TK_STRUCT)
+    return false;
+  resolve_struct (u);
+  complete_struct (u);
+  for (auto &fi : u->st->fields)
+    if (fi.name == name)
+      {
+	*off = byte_position (fi.field);
+	return true;
+      }
+  for (auto &fi : u->st->fields)
+    if (fi.is_embed && unalias (fi.type)->kind == TK_STRUCT)
+      {
+	tree sub;
+	if (find_field_offset (fi.type, name, &sub))
+	  {
+	    *off = size_binop (PLUS_EXPR, byte_position (fi.field), sub);
+	    return true;
+	  }
+      }
+  return false;
+}
+
+static std::map<std::string, tree> itabs;
+
+tree
+itab_decl (VType *concrete, VType *iface)
+{
+  VType *ui = unalias (iface);
+  std::string name = "__v_itab_" + sanitize (concrete->cname) + "__"
+		     + sanitize (ui->cname);
+  auto it = itabs.find (name);
+  if (it != itabs.end ())
+    return it->second;
+  tree t = itab_type (ui);
+  tree var = comdat_var (name, t);
+  itabs[name] = var;
+  resolve_iface (ui);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  tree f_type = TYPE_FIELDS (t);
+  tree f_methods = DECL_CHAIN (f_type);
+  tree f_offsets = DECL_CHAIN (f_methods);
+  CONSTRUCTOR_APPEND_ELT (ce, f_type,
+			  fold_convert (ptr_type_node,
+					build_fold_addr_expr
+					  (typeinfo_decl (concrete))));
+  vec<constructor_elt, va_gc> *me = NULL;
+  for (size_t i = 0; i < ui->iface->methods.size (); i++)
+    {
+      std::vector<std::string> path;
+      FnInfo *f = find_method (concrete, ui->iface->methods[i].name, nullptr,
+			       &path);
+      tree v = null_pointer_node;
+      if (f && f->is_generic && !f->generic_of)
+	f = nullptr;
+      if (f)
+	v = fold_convert (ptr_type_node,
+			  build_fold_addr_expr (method_thunk (concrete, f,
+							      path)));
+      CONSTRUCTOR_APPEND_ELT (me, size_int (i), v);
+    }
+  CONSTRUCTOR_APPEND_ELT (ce, f_methods,
+			  build_constructor (TREE_TYPE (f_methods), me));
+  vec<constructor_elt, va_gc> *oe = NULL;
+  for (size_t i = 0; i < ui->iface->fields.size (); i++)
+    {
+      tree off = size_zero_node;
+      find_field_offset (concrete, ui->iface->fields[i].name, &off);
+      CONSTRUCTOR_APPEND_ELT (oe, size_int (i),
+			      fold_convert (v_int_type (), off));
+    }
+  CONSTRUCTOR_APPEND_ELT (ce, f_offsets,
+			  build_constructor (TREE_TYPE (f_offsets), oe));
+  DECL_INITIAL (var) = build_constructor (t, ce);
+  add_global_decl (var);
+  return var;
+}
+
+/* ---------------------------------------------------------------------
+   String conversion functions.  */
+
+bool
+has_custom_str (VType *t, FnInfo **out)
+{
+  if (!t)
+    return false;
+  /* Builtin types print themselves; their str() methods in the builtin
+     module are only for explicit calls.  */
+  switch (t->kind)
+    {
+    case TK_STRING: case TK_INT: case TK_FLOAT: case TK_BOOL: case TK_ARRAY:
+    case TK_MAP: case TK_FIXED: case TK_PTR: case TK_VOIDPTR:
+    case TK_INT_LIT: case TK_FLOAT_LIT:
+      return false;
+    default:
+      break;
+    }
+  VType *cur = t;
+  while (cur)
+    {
+      auto it = cur->methods.find ("str");
+      if (it != cur->methods.end ())
+	{
+	  FnInfo *f = it->second;
+	  if (f->decl && f->decl->body
+	      && !(f->is_generic && !f->generic_of))
+	    {
+	      resolve_fn (f);
+	      if (f->params.empty () && f->ret == bt.string)
+		{
+		  *out = f;
+		  return true;
+		}
+	    }
+	  return false;
+	}
+      if (cur->generic_of)
+	{
+	  FnInfo *f = find_method (cur, "str", nullptr);
+	  if (f && f->decl && f->decl->body)
+	    {
+	      resolve_fn (f);
+	      if (f->params.empty () && f->ret == bt.string)
+		{
+		  *out = f;
+		  return true;
+		}
+	    }
+	}
+      if (cur->kind == TK_ALIAS)
+	{
+	  cur = cur->elem;
+	  continue;
+	}
+      break;
+    }
+  return false;
+}
+
+static std::map<VType *, tree> str_fns;
+static std::map<VType *, tree> eq_fns;
+static std::map<VType *, tree> enum_fns;
+
+static tree
+cat (tree a, tree b)
+{
+  return build_call_n (rt ("__v_string_concat"), 2, a, b);
+}
+
+/* Emit a function body generator for a function DECL with parameters
+   (T x, int indent) returning string.  */
+
+static void
+gen_str_body (tree decl, VType *t)
+{
+  current_function_decl = decl;
+  allocate_struct_function (decl, false);
+  tree px = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("x"),
+			gcc_type (t));
+  DECL_ARG_TYPE (px) = gcc_type (t);
+  DECL_CONTEXT (px) = decl;
+  tree pi = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("indent"),
+			integer_type_node);
+  DECL_ARG_TYPE (pi) = integer_type_node;
+  DECL_CONTEXT (pi) = decl;
+  DECL_CHAIN (px) = pi;
+  DECL_ARGUMENTS (decl) = px;
+  FnCtx fc;
+  fc.fndecl = decl;
+  fc.push_scope ();
+  fc.push_stmts ();
+  VType *u = unalias (t);
+  tree res = fc.make_var (gcc_string_type (), "res");
+  auto set = [&] (tree v) {
+    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, v));
+  };
+  auto append = [&] (tree v) { set (cat (res, v)); };
+  /* Indentation strings: 4 spaces per level.  */
+  tree ind1 = fc.make_var (gcc_string_type (), "ind1");
+  tree ind0 = fc.make_var (gcc_string_type (), "ind0");
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (ind0), ind0,
+		  build_call_n (rt ("__v_string_repeat"), 2,
+				build_v_string ("    "),
+				fold_convert (v_int_type (), pi))));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (ind1), ind1,
+		  cat (ind0, build_v_string ("    "))));
+  tree next_ind = build2 (PLUS_EXPR, integer_type_node, pi, integer_one_node);
+  /* Struct fields are indented one level deeper; the elements of
+     arrays, maps, sums, options and tuples stay at their level.  */
+  /* Like V: runes are quoted in arrays, maps and sums, but not as struct
+     fields or option payloads.  */
+  auto elem_str = [&] (Value v, bool deeper = false,
+		       bool quote_rune = true) -> tree {
+    VType *eu = unalias (v.type);
+    bool nested = eu->kind == TK_STRUCT || eu->kind == TK_ARRAY
+		  || eu->kind == TK_MAP || eu->kind == TK_SUM
+		  || eu->kind == TK_FIXED || eu->kind == TK_OPTION
+		  || (eu->kind == TK_PTR
+		      && unalias (eu->elem)->kind == TK_STRUCT);
+    FnInfo *custom;
+    if (nested && !has_custom_str (v.type, &custom))
+      {
+	tree fn = str_fn_decl (v.type);
+	return build_call_n (fn, 2, v.t, deeper ? next_ind : pi);
+      }
+    bool q = !(eu->kind == TK_INT && eu->is_rune && !quote_rune);
+    Value s = to_string (fc, v, UNKNOWN_LOCATION, q, 0);
+    return s.ok () ? s.t : build_v_string ("?");
+  };
+  Value x (px, t);
+  x.lvalue = true;
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      {
+	resolve_struct (u);
+	complete_struct (u);
+	std::string head = t->name + "{";
+	if (u->st->fields.empty ())
+	  {
+	    set (build_v_string (head + "}"));
+	    break;
+	  }
+	set (build_v_string (head + "\n"));
+	for (auto &fi : u->st->fields)
+	  {
+	    if (u->st->is_union)
+	      continue;
+	    append (ind1);
+	    append (build_v_string (fi.name + ": "));
+	    Value fv (build3 (COMPONENT_REF, TREE_TYPE (fi.field), px, fi.field,
+			      NULL_TREE), fi.type);
+	    fv.lvalue = true;
+	    append (elem_str (fv, true, false));
+	    append (build_v_string ("\n"));
+	  }
+	append (ind0);
+	append (build_v_string ("}"));
+	break;
+      }
+    case TK_ARRAY:
+    case TK_FIXED:
+      {
+	set (build_v_string ("["));
+	tree idx = fc.make_var (v_int_type (), "i");
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+	tree top = local_label (fc), brk = local_label (fc);
+	tree len = u->kind == TK_FIXED ? isize_cst (u->len)
+				       : arr_field (px, "len");
+	fc.add (build1 (LABEL_EXPR, void_type_node, top));
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (GE_EXPR, boolean_type_node, idx, len),
+			build1 (GOTO_EXPR, void_type_node, brk),
+			build_empty_stmt (UNKNOWN_LOCATION)));
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (GT_EXPR, boolean_type_node, idx,
+				isize_cst (0)),
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				cat (res, build_v_string (", "))),
+			build_empty_stmt (UNKNOWN_LOCATION)));
+	Value el;
+	if (u->kind == TK_FIXED)
+	  {
+	    mark_addressable (px);
+	    el = Value (build4 (ARRAY_REF, gcc_type (u->elem), px, idx,
+				NULL_TREE, NULL_TREE), u->elem);
+	  }
+	else
+	  el = index_array (fc, x, Value (idx, bt.int_), UNKNOWN_LOCATION,
+			    false);
+	append (elem_str (el));
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+			build2 (PLUS_EXPR, v_int_type (), idx,
+				isize_cst (1))));
+	fc.add (build1 (GOTO_EXPR, void_type_node, top));
+	fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+	append (build_v_string ("]"));
+	break;
+      }
+    case TK_MAP:
+      {
+	set (build_v_string ("{"));
+	tree idx = fc.make_var (v_int_type (), "i");
+	tree kp = fc.make_var (ptr_type_node, "kp");
+	tree vp = fc.make_var (ptr_type_node, "vp");
+	tree first = fc.make_var (boolean_type_node, "first");
+	mark_addressable (kp);
+	mark_addressable (vp);
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+	fc.add (build2 (MODIFY_EXPR, boolean_type_node, first,
+			boolean_true_node));
+	tree top = local_label (fc), brk = local_label (fc);
+	fc.add (build1 (LABEL_EXPR, void_type_node, top));
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+			build_call_n (rt ("__v_map_next"), 4, px, idx,
+				      build_fold_addr_expr (kp),
+				      build_fold_addr_expr (vp))));
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (LT_EXPR, boolean_type_node, idx,
+				isize_cst (0)),
+			build1 (GOTO_EXPR, void_type_node, brk),
+			build_empty_stmt (UNKNOWN_LOCATION)));
+	fc.add (build3 (COND_EXPR, void_type_node, first,
+			build2 (MODIFY_EXPR, boolean_type_node, first,
+				boolean_false_node),
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				cat (res, build_v_string (", ")))));
+	Value k (build_simple_mem_ref (fold_convert
+				       (build_pointer_type (gcc_type (u->elem)),
+					kp)), u->elem);
+	Value v (build_simple_mem_ref (fold_convert
+				       (build_pointer_type (gcc_type (u->elem2)),
+					vp)), u->elem2);
+	append (elem_str (k));
+	append (build_v_string (": "));
+	append (elem_str (v));
+	fc.add (build1 (GOTO_EXPR, void_type_node, top));
+	fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+	append (build_v_string ("}"));
+	break;
+      }
+    case TK_PTR:
+      {
+	VType *e = u->elem;
+	tree is_null = build2 (EQ_EXPR, boolean_type_node, px,
+			       null_pointer_node);
+	fc.push_stmts ();
+	Value d (build_simple_mem_ref (px), e);
+	d.lvalue = true;
+	FnInfo *custom;
+	tree inner;
+	if (has_custom_str (e, &custom))
+	  inner = to_string (fc, d, UNKNOWN_LOCATION).t;
+	else
+	  inner = build_call_n (str_fn_decl (e), 2, d.t, pi);
+	/* A reference already being printed is a cycle.  */
+	tree vp = fold_convert (ptr_type_node, px);
+	fc.push_stmts ();
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			cat (build_v_string ("&"), inner)));
+	fc.add (build_call_n (rt ("__v_str_leave"), 1, vp));
+	tree print = fc.pop_stmts ();
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (NE_EXPR, boolean_type_node,
+				build_call_n (rt ("__v_str_enter"), 1, vp),
+				integer_zero_node),
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				build_v_string ("&<circular>")),
+			print));
+	tree nn = fc.pop_stmts ();
+	fc.add (build3 (COND_EXPR, void_type_node, is_null,
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				build_v_string ("&nil")), nn));
+	break;
+      }
+    case TK_SUM:
+      {
+	const std::vector<VType *> &vs = sum_variants (u);
+	tree chain = build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			     build_v_string (t->name + "(unknown)"));
+	for (size_t i = vs.size (); i-- > 0;)
+	  {
+	    fc.push_stmts ();
+	    bool named = i < u->variant_names.size ()
+			 && !u->variant_names[i].empty ()
+			 && (!vs[i] || u->variant_names[i] != vs[i]->name);
+	    std::string prefix = named ? t->name + "." + u->variant_names[i]
+				       : t->name;
+	    if (!vs[i] || unalias (vs[i])->kind == TK_VOID)
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			      build_v_string (prefix)));
+	    else
+	      {
+		char nm[32];
+		snprintf (nm, sizeof nm, "_v%u", (unsigned) i);
+		tree uf = component (px, "_u");
+		tree pf = find_field (TREE_TYPE (uf), nm);
+		Value pv (build3 (COMPONENT_REF, TREE_TYPE (pf), uf, pf,
+				  NULL_TREE), vs[i]);
+		pv.lvalue = true;
+		tree inner = elem_str (pv);
+		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				cat (cat (build_v_string (prefix + "("), inner),
+				     build_v_string (")"))));
+	      }
+	    tree br = fc.pop_stmts ();
+	    chain = build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node,
+				    component (px, "_typ"),
+				    build_int_cst (unsigned_type_node, i)),
+			    br, chain);
+	  }
+	fc.add (chain);
+	break;
+      }
+    case TK_IFACE:
+      {
+	/* Dispatch through the dynamic type's string thunk.  */
+	tree itab = component (px, "_itab");
+	tree ti = fold_convert (build_pointer_type (typeinfo_type ()),
+				build_simple_mem_ref
+				  (fold_convert (build_pointer_type
+						 (ptr_type_node), itab)));
+	tree sf = component (build_simple_mem_ref (ti), "str");
+	tree ft = build_function_type_list (gcc_string_type (), ptr_type_node,
+					    integer_type_node, NULL_TREE);
+	tree call = build_call_n (fold_convert (build_pointer_type (ft), sf), 2,
+				  component (px, "_object"), pi);
+	tree inner = call;
+	if (t != bt.ierror)
+	  inner = cat (cat (build_v_string (t->name + "("), call),
+		       build_v_string (")"));
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (EQ_EXPR, boolean_type_node, itab,
+				null_pointer_node),
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				build_v_string (t->name + "(nil)")),
+			build2 (MODIFY_EXPR, TREE_TYPE (res), res, inner)));
+	break;
+      }
+    case TK_OPTION:
+    case TK_RESULT:
+      {
+	const char *kind = u->kind == TK_OPTION ? "Option" : "Result";
+	tree ok = build2 (EQ_EXPR, boolean_type_node, component (px, "state"),
+			  build_int_cst (unsigned_char_type_node, 0));
+	fc.push_stmts ();
+	if (unalias (u->elem)->kind == TK_VOID)
+	  set (build_v_string (std::string (kind) + "()"));
+	else
+	  {
+	    Value d (component (px, "data"), u->elem);
+	    d.lvalue = true;
+	    set (cat (cat (build_v_string (std::string (kind) + "("),
+			   elem_str (d, false, false)), build_v_string (")")));
+	  }
+	tree okb = fc.pop_stmts ();
+	fc.push_stmts ();
+	if (u->kind == TK_RESULT)
+	  {
+	    Value err (component (px, "err"), bt.ierror);
+	    Value es = to_string (fc, err, UNKNOWN_LOCATION);
+	    set (cat (cat (build_v_string ("Result(error: "),
+			   es.ok () ? es.t : build_v_string ("")),
+		      build_v_string (")")));
+	  }
+	else
+	  set (build_v_string ("Option(none)"));
+	tree nob = fc.pop_stmts ();
+	fc.add (build3 (COND_EXPR, void_type_node, ok, okb, nob));
+	break;
+      }
+    case TK_TUPLE:
+      {
+	set (build_v_string ("("));
+	tree f = TYPE_FIELDS (gcc_type (u));
+	for (size_t i = 0; i < u->elems.size (); i++, f = DECL_CHAIN (f))
+	  {
+	    if (i)
+	      append (build_v_string (", "));
+	    Value ev (build3 (COMPONENT_REF, TREE_TYPE (f), px, f, NULL_TREE),
+		      u->elems[i]);
+	    append (elem_str (ev));
+	  }
+	append (build_v_string (")"));
+	break;
+      }
+    default:
+      {
+	Value s = to_string (fc, x, UNKNOWN_LOCATION, true, 0);
+	set (s.ok () ? s.t : build_v_string ("?"));
+	break;
+      }
+    }
+  fc.add (build_return (fc, res));
+  tree body = fc.pop_stmts ();
+  finish_function (decl, body, fc.vars);
+}
+
+tree
+str_fn_decl (VType *t)
+{
+  auto it = str_fns.find (t);
+  if (it != str_fns.end ())
+    return it->second;
+  tree ft = build_function_type_list (gcc_string_type (), gcc_type (t),
+				      integer_type_node, NULL_TREE);
+  tree decl = new_function ("__v_str_" + sanitize (t->cname), ft, true);
+  str_fns[t] = decl;
+  queue_job ([=] () { gen_str_body (decl, t); });
+  return decl;
+}
+
+tree
+enum_name_fn (VType *t)
+{
+  auto it = enum_fns.find (t);
+  if (it != enum_fns.end ())
+    return it->second;
+  tree gt = gcc_type (t);
+  tree ft = build_function_type_list (gcc_string_type (), gt, NULL_TREE);
+  tree decl = new_function ("__v_enum_str_" + sanitize (t->cname), ft, true);
+  enum_fns[t] = decl;
+  queue_job ([=] () {
+    current_function_decl = decl;
+    allocate_struct_function (decl, false);
+    tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("v"),
+			 gt);
+    DECL_ARG_TYPE (p) = gt;
+    DECL_CONTEXT (p) = decl;
+    DECL_ARGUMENTS (decl) = p;
+    FnCtx fc;
+    fc.fndecl = decl;
+    fc.push_scope ();
+    fc.push_stmts ();
+    resolve_enum (t);
+    if (t->en->is_flag)
+      {
+	tree res = fc.make_var (gcc_string_type (), "res");
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			build_v_string ("")));
+	for (size_t i = 0; i < t->en->names.size (); i++)
+	  {
+	    tree has = build2 (NE_EXPR, boolean_type_node,
+			       build2 (BIT_AND_EXPR, gt, p,
+				       build_int_cst (gt, t->en->values[i])),
+			       build_int_cst (gt, 0));
+	    tree sep = build3 (COND_EXPR, gcc_string_type (),
+			       build2 (EQ_EXPR, boolean_type_node,
+				       str_field (res, "len"), isize_cst (0)),
+			       build_v_string ("."),
+			       build_v_string (" | ."));
+	    fc.add (build3 (COND_EXPR, void_type_node, has,
+			    build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				    cat (cat (res, sep),
+					 build_v_string (t->en->names[i]))),
+			    build_empty_stmt (UNKNOWN_LOCATION)));
+	  }
+	fc.add (build_return (fc, build3 (COND_EXPR, gcc_string_type (),
+					  build2 (EQ_EXPR, boolean_type_node,
+						  str_field (res, "len"),
+						  isize_cst (0)),
+					  build_v_string (t->name + "{}"),
+					  res)));
+      }
+    else
+      {
+	/* A value that names no member prints as its number, like V.  */
+	tree chain = build_return (fc, build_call_n
+				       (rt ("__v_i64_str"), 1,
+					fold_convert (long_long_integer_type_node,
+						      p)));
+	for (size_t i = t->en->names.size (); i-- > 0;)
+	  chain = build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node, p,
+				  build_int_cst (gt, t->en->values[i])),
+			  build_return (fc, build_v_string (t->en->names[i])),
+			  chain);
+	fc.add (chain);
+      }
+    tree body = fc.pop_stmts ();
+    finish_function (decl, body, fc.vars);
+  });
+  return decl;
+}
+
+/* ---------------------------------------------------------------------
+   Equality.  */
+
+static void
+gen_eq_body (tree decl, VType *t)
+{
+  current_function_decl = decl;
+  allocate_struct_function (decl, false);
+  tree gt = gcc_type (t);
+  tree pa = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("a"), gt);
+  tree pb = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("b"), gt);
+  DECL_ARG_TYPE (pa) = gt;
+  DECL_ARG_TYPE (pb) = gt;
+  DECL_CONTEXT (pa) = decl;
+  DECL_CONTEXT (pb) = decl;
+  DECL_CHAIN (pa) = pb;
+  DECL_ARGUMENTS (decl) = pa;
+  FnCtx fc;
+  fc.fndecl = decl;
+  fc.push_scope ();
+  fc.push_stmts ();
+  VType *u = unalias (t);
+  tree ret_false = build_return (fc, boolean_false_node);
+  auto require = [&] (tree cond) {
+    fc.add (build3 (COND_EXPR, void_type_node,
+		    build1 (TRUTH_NOT_EXPR, boolean_type_node, cond),
+		    ret_false, build_empty_stmt (UNKNOWN_LOCATION)));
+  };
+  auto eq_of = [&] (Value x, Value y) -> tree {
+    Value e = build_eq (fc, x, y, UNKNOWN_LOCATION, false);
+    return e.ok () ? e.t : boolean_false_node;
+  };
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      {
+	resolve_struct (u);
+	complete_struct (u);
+	if (u->st->is_union)
+	  {
+	    tree c = build_call_expr (builtin_decl_explicit (BUILT_IN_MEMCMP),
+				      3, build_fold_addr_expr (pa),
+				      build_fold_addr_expr (pb),
+				      TYPE_SIZE_UNIT (gt));
+	    mark_addressable (pa);
+	    mark_addressable (pb);
+	    require (build2 (EQ_EXPR, boolean_type_node, c,
+			     integer_zero_node));
+	    break;
+	  }
+	for (auto &fi : u->st->fields)
+	  {
+	    Value x (build3 (COMPONENT_REF, TREE_TYPE (fi.field), pa, fi.field,
+			     NULL_TREE), fi.type);
+	    Value y (build3 (COMPONENT_REF, TREE_TYPE (fi.field), pb, fi.field,
+			     NULL_TREE), fi.type);
+	    x.lvalue = y.lvalue = true;
+	    require (eq_of (x, y));
+	  }
+	break;
+      }
+    case TK_ARRAY:
+    case TK_FIXED:
+      {
+	tree len = u->kind == TK_FIXED ? isize_cst (u->len)
+				       : arr_field (pa, "len");
+	if (u->kind == TK_ARRAY)
+	  require (build2 (EQ_EXPR, boolean_type_node, arr_field (pa, "len"),
+			   arr_field (pb, "len")));
+	tree idx = fc.make_var (v_int_type (), "i");
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+	tree top = local_label (fc), brk = local_label (fc);
+	fc.add (build1 (LABEL_EXPR, void_type_node, top));
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (GE_EXPR, boolean_type_node, idx, len),
+			build1 (GOTO_EXPR, void_type_node, brk),
+			build_empty_stmt (UNKNOWN_LOCATION)));
+	Value x, y;
+	if (u->kind == TK_FIXED)
+	  {
+	    mark_addressable (pa);
+	    mark_addressable (pb);
+	    x = Value (build4 (ARRAY_REF, gcc_type (u->elem), pa, idx,
+			       NULL_TREE, NULL_TREE), u->elem);
+	    y = Value (build4 (ARRAY_REF, gcc_type (u->elem), pb, idx,
+			       NULL_TREE, NULL_TREE), u->elem);
+	  }
+	else
+	  {
+	    Value av (pa, t), bv (pb, t);
+	    av.lvalue = bv.lvalue = true;
+	    x = index_array (fc, av, Value (idx, bt.int_), UNKNOWN_LOCATION,
+			     false);
+	    y = index_array (fc, bv, Value (idx, bt.int_), UNKNOWN_LOCATION,
+			     false);
+	  }
+	require (eq_of (x, y));
+	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+			build2 (PLUS_EXPR, v_int_type (), idx,
+				isize_cst (1))));
+	fc.add (build1 (GOTO_EXPR, void_type_node, top));
+	fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+	break;
+      }
+    case TK_MAP:
+      {
+	/* Value comparison callback.  */
+	VType *vt = u->elem2;
+	tree vgt = gcc_type (vt);
+	tree cbt = build_function_type_list (boolean_type_node, ptr_type_node,
+					     ptr_type_node, NULL_TREE);
+	tree cb = new_function ("__v_eqp_" + sanitize (vt->cname), cbt, true);
+	queue_job ([=] () {
+	  current_function_decl = cb;
+	  allocate_struct_function (cb, false);
+	  tree x = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			       get_identifier ("x"), ptr_type_node);
+	  tree y = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			       get_identifier ("y"), ptr_type_node);
+	  DECL_ARG_TYPE (x) = DECL_ARG_TYPE (y) = ptr_type_node;
+	  DECL_CONTEXT (x) = DECL_CONTEXT (y) = cb;
+	  DECL_CHAIN (x) = y;
+	  DECL_ARGUMENTS (cb) = x;
+	  FnCtx c;
+	  c.fndecl = cb;
+	  c.push_scope ();
+	  c.push_stmts ();
+	  tree pt = build_pointer_type (vgt);
+	  Value xv (build_simple_mem_ref (fold_convert (pt, x)), vt);
+	  Value yv (build_simple_mem_ref (fold_convert (pt, y)), vt);
+	  Value e = build_eq (c, xv, yv, UNKNOWN_LOCATION, false);
+	  c.add (build_return (c, e.ok () ? e.t : boolean_false_node));
+	  tree body = c.pop_stmts ();
+	  finish_function (cb, body, c.vars);
+	});
+	require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,
+			       build_fold_addr_expr (cb)));
+	break;
+      }
+    case TK_SUM:
+      {
+	require (build2 (EQ_EXPR, boolean_type_node, component (pa, "_typ"),
+			 component (pb, "_typ")));
+	const std::vector<VType *> &vs = sum_variants (u);
+	tree chain = build_empty_stmt (UNKNOWN_LOCATION);
+	for (size_t i = vs.size (); i-- > 0;)
+	  {
+	    if (!vs[i] || unalias (vs[i])->kind == TK_VOID)
+	      continue;
+	    fc.push_stmts ();
+	    char nm[32];
+	    snprintf (nm, sizeof nm, "_v%u", (unsigned) i);
+	    tree ua = component (pa, "_u"), ub = component (pb, "_u");
+	    tree pf = find_field (TREE_TYPE (ua), nm);
+	    Value x (build3 (COMPONENT_REF, TREE_TYPE (pf), ua, pf, NULL_TREE),
+		     vs[i]);
+	    Value y (build3 (COMPONENT_REF, TREE_TYPE (pf), ub, pf, NULL_TREE),
+		     vs[i]);
+	    x.lvalue = y.lvalue = true;
+	    require (eq_of (x, y));
+	    tree br = fc.pop_stmts ();
+	    chain = build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node,
+				    component (pa, "_typ"),
+				    build_int_cst (unsigned_type_node, i)),
+			    br, chain);
+	  }
+	fc.add (chain);
+	break;
+      }
+    case TK_OPTION:
+    case TK_RESULT:
+      {
+	require (build2 (EQ_EXPR, boolean_type_node, component (pa, "state"),
+			 component (pb, "state")));
+	if (unalias (u->elem)->kind != TK_VOID)
+	  {
+	    fc.push_stmts ();
+	    Value x (component (pa, "data"), u->elem);
+	    Value y (component (pb, "data"), u->elem);
+	    require (eq_of (x, y));
+	    tree br = fc.pop_stmts ();
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node,
+				    component (pa, "state"),
+				    build_int_cst (unsigned_char_type_node,
+						   0)),
+			    br, build_empty_stmt (UNKNOWN_LOCATION)));
+	  }
+	break;
+      }
+    case TK_TUPLE:
+      {
+	tree f = TYPE_FIELDS (gt);
+	for (size_t i = 0; i < u->elems.size (); i++, f = DECL_CHAIN (f))
+	  {
+	    Value x (build3 (COMPONENT_REF, TREE_TYPE (f), pa, f, NULL_TREE),
+		     u->elems[i]);
+	    Value y (build3 (COMPONENT_REF, TREE_TYPE (f), pb, f, NULL_TREE),
+		     u->elems[i]);
+	    require (eq_of (x, y));
+	  }
+	break;
+      }
+    case TK_IFACE:
+      require (build2 (EQ_EXPR, boolean_type_node, component (pa, "_object"),
+		       component (pb, "_object")));
+      break;
+    default:
+      require (eq_of (Value (pa, t), Value (pb, t)));
+      break;
+    }
+  fc.add (build_return (fc, boolean_true_node));
+  tree body = fc.pop_stmts ();
+  finish_function (decl, body, fc.vars);
+}
+
+tree
+eq_fn_decl (VType *t)
+{
+  auto it = eq_fns.find (t);
+  if (it != eq_fns.end ())
+    return it->second;
+  tree gt = gcc_type (t);
+  tree ft = build_function_type_list (boolean_type_node, gt, gt, NULL_TREE);
+  tree decl = new_function ("__v_eq_" + sanitize (t->cname), ft, true);
+  eq_fns[t] = decl;
+  queue_job ([=] () { gen_eq_body (decl, t); });
+  return decl;
+}
+
+/* ---------------------------------------------------------------------
+   Closures.  */
+
+tree
+closure_tramp (FnCtx &fc, tree fnaddr, tree env, VType *fn_t)
+{
+  unsigned size = TRAMPOLINE_SIZE;
+  if (size < 64)
+    size = 64;
+  tree tramp = save_to_tmp (fc, build_call_n (rt ("__v_closure_alloc"), 1,
+					      isize_cst (size)));
+  fc.add (build_call_expr (builtin_decl_explicit
+			   (BUILT_IN_INIT_HEAP_TRAMPOLINE), 3, tramp, fnaddr,
+			   fold_convert (ptr_type_node, env)));
+  tree adj = build_call_expr (builtin_decl_explicit
+			      (BUILT_IN_ADJUST_TRAMPOLINE), 1, tramp);
+  return fold_convert (gcc_type (fn_t), adj);
+}
+
+} // namespace vfe

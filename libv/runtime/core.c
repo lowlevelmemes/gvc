@@ -1,0 +1,651 @@
+/* core.c -- Memory, panics, output and start up of the V run time.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+This file is part of the GNU V run-time library (libv).
+
+Libv is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+Libv is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+Under Section 7 of GPL version 3, you are granted additional
+permissions described in the GCC Runtime Library Exception, version
+3.1, as published by the Free Software Foundation.
+
+You should have received a copy of the GNU General Public License and
+a copy of the GCC Runtime Library Exception along with this program;
+see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
+<http://www.gnu.org/licenses/>.  */
+
+#include "v.h"
+
+/* ------------------------------------------------------------------
+   Freestanding replacements of C library functions.  */
+
+void *
+__v_memcpy (void *dst, const void *src, size_t n)
+{
+  return __builtin_memcpy (dst, src, n);
+}
+
+void *
+__v_memmove (void *dst, const void *src, size_t n)
+{
+  return __builtin_memmove (dst, src, n);
+}
+
+void *
+__v_memset (void *dst, int c, size_t n)
+{
+  return __builtin_memset (dst, c, n);
+}
+
+int
+__v_memcmp (const void *a, const void *b, size_t n)
+{
+  return __builtin_memcmp (a, b, n);
+}
+
+size_t
+__v_strlen (const char *s)
+{
+  size_t n = 0;
+  while (s[n])
+    n++;
+  return n;
+}
+
+/* ------------------------------------------------------------------
+   Memory.  */
+
+void *
+__v_alloc (v_int size)
+{
+  if (size <= 0)
+    size = 1;
+  void *p = __v_glue_alloc ((size_t) size, 0);
+  if (V_UNLIKELY (!p))
+    __v_panic_cstr ("out of memory");
+  return p;
+}
+
+void *
+__v_alloc_noscan (v_int size)
+{
+  if (size <= 0)
+    size = 1;
+  void *p = __v_glue_alloc ((size_t) size, 1);
+  if (V_UNLIKELY (!p))
+    __v_panic_cstr ("out of memory");
+  return p;
+}
+
+void *
+__v_realloc (void *p, v_int old_size, v_int size)
+{
+  if (!p)
+    return __v_alloc (size);
+  void *q = __v_glue_realloc (p, (size_t) old_size, (size_t) size);
+  if (V_UNLIKELY (!q))
+    __v_panic_cstr ("out of memory");
+  return q;
+}
+
+void
+__v_free (void *p)
+{
+  if (p)
+    __v_glue_free (p);
+}
+
+void *
+__v_memdup (const void *p, v_int size)
+{
+  void *q = __v_alloc (size);
+  if (size > 0)
+    __builtin_memcpy (q, p, (size_t) size);
+  return q;
+}
+
+/* Closure trampolines live in executable memory obtained in chunks from
+   the environment and are never freed.  */
+
+static uint8_t *exec_chunk;
+static size_t exec_left;
+static volatile int exec_lock;
+
+void *
+__v_closure_alloc (v_int size)
+{
+  size_t sz = ((size_t) size + 63) & ~(size_t) 63;
+  while (__atomic_exchange_n (&exec_lock, 1, __ATOMIC_ACQUIRE))
+    ;
+  if (exec_left < sz)
+    {
+      size_t chunk = 64 * 1024;
+      if (chunk < sz)
+	chunk = sz;
+#ifdef LIBV_CORE
+      if (!__v_glue_alloc_exec)
+	{
+	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  __v_panic_cstr ("closures need the __v_glue_alloc_exec glue "
+			  "function");
+	}
+#endif
+      exec_chunk = (uint8_t *) __v_glue_alloc_exec (chunk);
+      if (!exec_chunk)
+	{
+	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  __v_panic_cstr ("cannot allocate executable memory for a closure");
+	}
+      exec_left = chunk;
+    }
+  void *p = exec_chunk;
+  exec_chunk += sz;
+  exec_left -= sz;
+  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+  return p;
+}
+
+/* ------------------------------------------------------------------
+   Start up and shut down.  */
+
+int __v_argc;
+char **__v_argv;
+int __v_gc_mode;
+
+#define MAX_CLEANUPS 256
+static void (*cleanups[MAX_CLEANUPS]) (void);
+static int n_cleanups;
+
+void __v_gc_init (int gc_mode) __attribute__ ((weak));
+
+/* The program was compiled with debug information.  */
+int __v_debug_build;
+
+void
+__v_rt_init (int argc, void *argv, int gc_mode)
+{
+  static int done;
+  if (done)
+    return;
+  done = 1;
+  __v_argc = argc;
+  __v_argv = (char **) argv;
+  /* Bit 8 of GC_MODE says that the program has debug information.  */
+  __v_debug_build = (gc_mode >> 8) & 1;
+  gc_mode &= 0xff;
+  __v_gc_mode = gc_mode;
+  if (__v_gc_init)
+    __v_gc_init (gc_mode);
+}
+
+void
+__v_register_cleanup (void (*fn) (void))
+{
+  if (n_cleanups < MAX_CLEANUPS)
+    cleanups[n_cleanups++] = fn;
+}
+
+void
+__v_rt_cleanup (void)
+{
+  while (n_cleanups > 0)
+    {
+      void (*fn) (void) = cleanups[--n_cleanups];
+      fn ();
+    }
+}
+
+/* ------------------------------------------------------------------
+   Output and panics.  */
+
+void
+__v_write_cstr (int fd, const char *s)
+{
+  __v_glue_write (fd, s, __v_strlen (s));
+}
+
+void
+__v_print (v_string s, int fd, int nl)
+{
+  if (nl)
+    {
+      /* One write call so that lines from threads do not interleave.  */
+      if (s.len < 1024)
+	{
+	  char buf[1025];
+	  if (s.len > 0)
+	    __builtin_memcpy (buf, s.str, (size_t) s.len);
+	  buf[s.len] = '\n';
+	  __v_glue_write (fd, buf, (size_t) s.len + 1);
+	  return;
+	}
+      __v_glue_write (fd, s.str, (size_t) s.len);
+      __v_glue_write (fd, "\n", 1);
+      return;
+    }
+  if (s.len > 0)
+    __v_glue_write (fd, s.str, (size_t) s.len);
+}
+
+void
+__v_exit (int code)
+{
+  __v_rt_cleanup ();
+  __v_glue_exit (code);
+}
+
+/* Panics.  When the program calls recover() (panic.c is linked in), a
+   panic unwinds the stack, running the pending defers; otherwise, or if
+   nothing recovers it, it prints its message and exits.  */
+
+void __v_panic_unwind (v_string msg) __attribute__ ((weak));
+/* The stack trace of hosted programs (backtrace.c).  */
+void __v_panic_capture (void) __attribute__ ((weak));
+void __v_panic_report (void) __attribute__ ((weak));
+
+
+/* Where the current panic() was called, for the report.  */
+static __thread v_string panic_file, panic_fn;
+static __thread v_int panic_line;
+
+void
+__v_panic_print (v_string msg)
+{
+  __v_write_cstr (2, "V panic: ");
+  __v_print (msg, 2, 1);
+  if (panic_line > 0)
+    {
+      __v_write_cstr (2, "     at: ");
+      __v_print (panic_file, 2, 0);
+      __v_write_cstr (2, ":");
+      __v_print (__v_i64_str (panic_line), 2, 0);
+      __v_write_cstr (2, " in ");
+      __v_print (panic_fn, 2, 1);
+    }
+  if (__v_panic_report)
+    __v_panic_report ();
+}
+
+void
+__v_panic_at (v_string msg, v_string file, v_int line, v_string fn)
+{
+  panic_file = file;
+  panic_line = line;
+  panic_fn = fn;
+  __v_panic (msg);
+}
+
+void
+__v_panic (v_string msg)
+{
+  if (__v_panic_capture)
+    __v_panic_capture ();
+  if (__v_panic_unwind)
+    __v_panic_unwind (msg);
+  __v_panic_print (msg);
+  __v_glue_exit (1);
+}
+
+static v_string
+cat (int n, const v_string *parts)
+{
+  return __v_string_concat_n (n, parts);
+}
+
+void
+__v_panic_cstr (const char *msg)
+{
+  panic_line = 0;
+  __v_panic (__v_string_from_cstr (msg));
+}
+
+/* Run-time errors, worded as V's library words them.  KIND says what
+   was indexed.  */
+
+void
+__v_panic_index (v_int idx, v_int len, int kind)
+{
+  panic_line = 0;
+  if (kind == 2)
+    {
+      v_string parts[5] = { V_LIT ("fixed array index out of range (index: "),
+			    __v_i64_str (idx), V_LIT (", len: "),
+			    __v_i64_str (len), V_LIT (")") };
+      __v_panic (cat (5, parts));
+    }
+  static const char *const what[] = {
+    "array.get: index out of range (i,a.len):",
+    "array.set: index out of range (i,a.len):",
+    "",
+    "string index out of range(idx,s.len):",
+    "array.delete: index out of range (i,a.len):",
+    "array.insert: index out of range (i,a.len):"
+  };
+  const char *w = kind >= 0 && kind <= 5 ? what[kind] : what[0];
+  v_string parts[4] = { __v_string_from_cstr (w), __v_i64_str (idx),
+			V_LIT (", "), __v_i64_str (len) };
+  __v_panic (cat (4, parts));
+}
+
+void
+__v_panic_slice (v_int lo, v_int hi, v_int len)
+{
+  panic_line = 0;
+  if (lo > hi)
+    {
+      v_string parts[4] = { V_LIT ("array.slice: invalid slice index "
+				   "(start>end):"), __v_i64_str (lo),
+			    V_LIT (", "), __v_i64_str (hi) };
+      __v_panic (cat (4, parts));
+    }
+  if (lo < 0)
+    {
+      v_string parts[3] = { V_LIT ("array.slice: invalid slice index ("),
+			    __v_i64_str (lo), V_LIT (" < 0)") };
+      __v_panic (cat (3, parts));
+    }
+  v_string parts[5] = { V_LIT ("array.slice: slice bounds out of range ("),
+			__v_i64_str (hi), V_LIT (" >= "), __v_i64_str (len),
+			V_LIT (")") };
+  __v_panic (cat (5, parts));
+}
+
+void
+__v_panic_substr (v_int lo, v_int hi, v_string s)
+{
+  panic_line = 0;
+  v_string parts[8] = { V_LIT ("substr("), __v_i64_str (lo), V_LIT (", "),
+			__v_i64_str (hi), V_LIT (") out of bounds (len="),
+			__v_i64_str (s.len), V_LIT (") s="), s };
+  __v_panic (cat (8, parts));
+}
+
+void
+__v_panic_div0 (void)
+{
+  panic_line = 0;
+  __v_panic (V_LIT ("division by zero"));
+}
+
+void
+__v_panic_mod0 (void)
+{
+  panic_line = 0;
+  __v_panic (V_LIT ("modulo by zero"));
+}
+
+void
+__v_panic_as (v_string have, v_string want)
+{
+  panic_line = 0;
+  v_string parts[5] = { V_LIT ("as cast: cannot cast `"), have,
+			V_LIT ("` to `"), want, V_LIT ("`") };
+  __v_panic (cat (5, parts));
+}
+
+void
+__v_panic_none (v_string what)
+{
+  panic_line = 0;
+  v_string parts[2] = { what, V_LIT (": none") };
+  __v_panic (cat (2, parts));
+}
+
+void
+__v_panic_err (v_string what, v_string err)
+{
+  panic_line = 0;
+  v_string parts[3] = { what, V_LIT (": "), err };
+  __v_panic (cat (3, parts));
+}
+
+static void
+write_int (int fd, int64_t v)
+{
+  v_string s = __v_i64_str (v);
+  __v_print (s, fd, 0);
+}
+
+void
+__v_assert_failed (v_string file, v_int line, v_string fn, v_string expr,
+		   v_string llabel, v_string left, v_string rlabel,
+		   v_string right, v_string msg, int flags)
+{
+  __v_print (file, 2, 0);
+  __v_write_cstr (2, ":");
+  write_int (2, line);
+  __v_write_cstr (2, ": FAIL: fn ");
+  __v_print (fn, 2, 0);
+  __v_write_cstr (2, ": assert ");
+  __v_print (expr, 2, 1);
+  if (flags & 1)
+    {
+      /* A side shows as its source, and its value when they differ.  */
+      __v_write_cstr (2, "   left value: ");
+      __v_print (llabel, 2, 0);
+      if (!__v_string_eq (llabel, left))
+	{
+	  __v_write_cstr (2, " = ");
+	  __v_print (left, 2, 0);
+	}
+      __v_write_cstr (2, "\n  right value: ");
+      __v_print (rlabel, 2, 0);
+      if (!__v_string_eq (rlabel, right))
+	{
+	  __v_write_cstr (2, " = ");
+	  __v_print (right, 2, 0);
+	}
+      __v_write_cstr (2, "\n");
+    }
+  if (flags & 2)
+    {
+      __v_write_cstr (2, "      message: ");
+      __v_print (msg, 2, 1);
+    }
+  if (!(flags & 4))
+    __v_panic (V_LIT ("Assertion failed..."));
+}
+
+/* ------------------------------------------------------------------
+   Arithmetic helpers.  */
+
+int64_t
+__v_ipow (int64_t base, int64_t exp)
+{
+  if (exp < 0)
+    {
+      if (base == 1)
+	return 1;
+      if (base == -1)
+	return (exp & 1) ? -1 : 1;
+      return 0;
+    }
+  uint64_t r = 1, b = (uint64_t) base;
+  while (exp)
+    {
+      if (exp & 1)
+	r *= b;
+      b *= b;
+      exp >>= 1;
+    }
+  return (int64_t) r;
+}
+
+uint64_t
+__v_upow (uint64_t base, uint64_t exp)
+{
+  uint64_t r = 1;
+  while (exp)
+    {
+      if (exp & 1)
+	r *= base;
+      base *= base;
+      exp >>= 1;
+    }
+  return r;
+}
+
+/* pow without the C library: exact for integral exponents, otherwise
+   exp(y * log(x)) computed with the series below.  */
+
+static double
+v_log (double x)
+{
+  /* Reduce x = m * 2^e with m in [sqrt(1/2), sqrt(2)).  */
+  union { double d; uint64_t u; } u = { x };
+  int e = (int) ((u.u >> 52) & 0x7ff) - 1023;
+  u.u = (u.u & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL;
+  double m = u.d;
+  if (m > 1.4142135623730951)
+    {
+      m *= 0.5;
+      e++;
+    }
+  double s = (m - 1) / (m + 1);
+  double s2 = s * s;
+  double r = 0, term = s;
+  for (int k = 1; k < 60; k += 2)
+    {
+      r += term / k;
+      term *= s2;
+    }
+  return 2 * r + e * 0.69314718055994530942;
+}
+
+static double
+v_floor (double x)
+{
+  if (x >= 9.2e18 || x <= -9.2e18 || x != x)
+    return x;
+  int64_t i = (int64_t) x;
+  double d = (double) i;
+  return d > x ? d - 1 : d;
+}
+
+static double
+v_ldexp (double x, int e)
+{
+  /* Scale in steps to stay within the exponent range.  */
+  while (e > 1000)
+    {
+      x *= 0x1p1000;
+      e -= 1000;
+    }
+  while (e < -1000)
+    {
+      x *= 0x1p-1000;
+      e += 1000;
+    }
+  union { double d; uint64_t u; } f;
+  f.u = (uint64_t) (e + 1023) << 52;
+  return x * f.d;
+}
+
+static double
+v_exp (double x)
+{
+  if (x > 709.8)
+    return __builtin_inf ();
+  if (x < -745.2)
+    return 0.0;
+  /* x = k ln2 + r.  */
+  double kf = v_floor (x / 0.69314718055994530942 + 0.5);
+  int k = (int) kf;
+  double r = x - kf * 0.69314718055994530942;
+  double sum = 1, term = 1;
+  for (int i = 1; i < 30; i++)
+    {
+      term *= r / i;
+      sum += term;
+    }
+  return v_ldexp (sum, k);
+}
+
+double
+__v_fpow (double base, double exp)
+{
+  if (exp == 0)
+    return 1;
+  if (__builtin_fabs (exp) < 1e18 && exp == v_floor (exp))
+    {
+      int64_t n = (int64_t) exp;
+      int neg = n < 0;
+      uint64_t un = neg ? (uint64_t) -n : (uint64_t) n;
+      double r = 1, b = base;
+      while (un)
+	{
+	  if (un & 1)
+	    r *= b;
+	  b *= b;
+	  un >>= 1;
+	}
+      return neg ? 1 / r : r;
+    }
+  if (base < 0)
+    return __builtin_nan ("");
+  if (base == 0)
+    return exp > 0 ? 0 : __builtin_inf ();
+  return v_exp (exp * v_log (base));
+}
+
+/* Optional glue: without a time zone, local time is UTC.  */
+
+__attribute__ ((weak)) int
+__v_glue_utc_offset (int64_t unix_seconds)
+{
+  (void) unix_seconds;
+  return 0;
+}
+
+/* arguments(): the command line arguments, the program name first.  */
+
+v_array
+__v_arguments (void)
+{
+  v_array a = __v_array_new (0, __v_argc, sizeof (v_string), 0);
+  for (int i = 0; i < __v_argc; i++)
+    {
+      v_string s = __v_string_from_cstr (__v_argv[i]);
+      __v_array_push (&a, &s, sizeof (v_string));
+    }
+  return a;
+}
+
+/* The references being printed, innermost last: printing a reference
+   that is already on the way prints `<circular>' instead of recursing
+   for ever, as V's documentation says.  */
+
+#define STR_STACK_MAX 256
+#ifdef LIBV_CORE
+static const void *str_stack[STR_STACK_MAX];
+static int str_depth;
+#else
+static __thread const void *str_stack[STR_STACK_MAX];
+static __thread int str_depth;
+#endif
+
+int
+__v_str_enter (const void *p)
+{
+  for (int i = 0; i < str_depth; i++)
+    if (str_stack[i] == p)
+      return 1;
+  if (str_depth < STR_STACK_MAX)
+    str_stack[str_depth++] = p;
+  return 0;
+}
+
+void
+__v_str_leave (const void *p)
+{
+  if (str_depth > 0 && str_stack[str_depth - 1] == p)
+    str_depth--;
+}

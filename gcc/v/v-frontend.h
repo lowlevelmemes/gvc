@@ -1,0 +1,431 @@
+/* v-frontend.h -- Shared declarations of the V front end.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+
+GCC is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 3, or (at your option) any later
+version.
+
+GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+#ifndef GCC_V_FRONTEND_H
+#define GCC_V_FRONTEND_H
+
+#include "v-ast.h"
+
+namespace vfe {
+
+/* Command line options.  */
+struct Options
+{
+  std::vector<std::string> import_paths;
+  std::map<std::string, std::string> defines;
+  const char *iprefix = nullptr;
+  const char *imultilib = nullptr;
+  bool nostdinc = false;
+  bool freestanding = false;
+};
+
+extern Options opts;
+
+void add_global_decl (tree decl);
+tree translation_unit_decl ();
+void init_types ();
+void compile_files (unsigned n, const char **names);
+
+/* ---------------------------------------------------------------------
+   Semantic types.  */
+
+enum TypeKind
+{
+  TK_ERROR,	/* Poison; suppresses further diagnostics.  */
+  TK_VOID,
+  TK_BOOL,
+  TK_INT,	/* All integer types, including rune and char.  */
+  TK_FLOAT,
+  TK_INT_LIT,	/* Untyped integer literal.  */
+  TK_FLOAT_LIT,	/* Untyped float literal.  */
+  TK_STRING,
+  TK_VOIDPTR,
+  TK_NIL,	/* The type of `nil`.  */
+  TK_NONE,	/* The type of `none`.  */
+  TK_PTR,
+  TK_ARRAY,
+  TK_FIXED,
+  TK_MAP,
+  TK_STRUCT,	/* Also unions and C structs.  */
+  TK_ENUM,
+  TK_ALIAS,
+  TK_SUM,
+  TK_IFACE,
+  TK_OPTION,
+  TK_RESULT,
+  TK_FN,
+  TK_TUPLE,
+  TK_CHAN,
+  TK_THREAD,
+  TK_SHARED,
+  TK_GENERIC	/* An unsubstituted type parameter.  */
+};
+
+struct VType;
+struct FnInfo;
+struct Module;
+
+struct FieldInfo
+{
+  std::string name;
+  VType *type = nullptr;
+  Expr *def = nullptr;
+  bool is_pub = false;
+  bool is_mut = false;
+  bool is_embed = false;
+  const Attrs *attrs = nullptr;
+  tree field = NULL_TREE;
+  location_t loc = UNKNOWN_LOCATION;
+};
+
+struct StructInfo
+{
+  std::vector<FieldInfo> fields;
+  bool is_union = false;
+  bool resolved = false;
+  bool resolving = false;
+  bool is_params = false;
+  bool is_heap = false;
+  bool is_noinit = false;
+  bool is_packed = false;
+  /* For generic instances: the generic arguments by parameter name.  */
+  std::map<std::string, VType *> subst;
+};
+
+struct EnumInfo
+{
+  std::vector<std::string> names;
+  std::vector<long long> values;
+  std::vector<const Attrs *> attrs;
+  VType *base = nullptr;
+  bool is_flag = false;
+  bool resolved = false;
+};
+
+struct IfaceMethod
+{
+  std::string name;
+  std::vector<VType *> params;	/* Excluding the receiver.  */
+  std::vector<bool> param_mut;
+  VType *ret = nullptr;
+  bool is_mut = false;
+  bool variadic = false;
+};
+
+struct IfaceInfo
+{
+  std::vector<FieldInfo> fields;
+  std::vector<IfaceMethod> methods;
+  bool resolved = false;
+  bool resolving = false;
+  /* Interface methods with bodies: fn (i Iface) name () {...}.  */
+};
+
+struct VType
+{
+  TypeKind kind;
+  std::string name;	/* V spelling, used in messages and printing.  */
+  std::string cname;	/* Symbol-safe spelling.  */
+  VType *elem = nullptr;	/* ptr/array/fixed/map key/option/... */
+  VType *elem2 = nullptr;	/* map value.  */
+  long long len = 0;		/* Fixed array length.  */
+  int bits = 0;			/* Integer/float width.  */
+  bool is_signed = false;
+  bool is_rune = false;
+  bool is_char = false;
+  /* Function types.  */
+  std::vector<VType *> params;
+  std::vector<bool> param_mut;
+  VType *ret = nullptr;
+  bool variadic = false;	/* Last parameter is ...T (an array).  */
+  bool c_variadic = false;
+  /* Tuples, sum variants, generic arguments.  */
+  std::vector<VType *> elems;
+  std::vector<std::string> variant_names;
+  StructInfo *st = nullptr;
+  EnumInfo *en = nullptr;
+  IfaceInfo *iface = nullptr;
+  Decl *decl = nullptr;
+  Module *mod = nullptr;
+  bool is_c = false;
+  bool is_generic_template = false;
+  VType *generic_of = nullptr;	/* Template of a generic instance.  */
+  std::vector<std::string> generic_params;
+  std::map<std::string, FnInfo *> methods;
+  tree gtype = NULL_TREE;
+  tree typeinfo = NULL_TREE;	/* VAR_DECL of the type descriptor.  */
+  tree str_fn = NULL_TREE;
+  tree eq_fn = NULL_TREE;
+  bool laying_out = false;
+};
+
+/* Integer and float type singletons.  */
+struct BuiltinTypes
+{
+  VType *err, *void_, *bool_, *i8, *i16, *i32, *i64, *i128, *u8, *u16, *u32,
+    *u64, *u128, *int_, *uint, *rune, *char_, *f32, *f64, *int_lit,
+    *float_lit, *string, *voidptr, *nil, *none, *byteptr, *charptr;
+  /* Builtin named types from the builtin module.  */
+  VType *ierror = nullptr;
+  VType *error_struct = nullptr;
+  VType *array_struct = nullptr;
+  VType *thread_any = nullptr;
+};
+
+extern BuiltinTypes bt;
+
+VType *ptr_to (VType *t);
+VType *array_of (VType *t);
+VType *fixed_of (VType *t, long long len);
+VType *map_of (VType *k, VType *v);
+VType *option_of (VType *t);
+VType *result_of (VType *t);
+VType *chan_of (VType *t);
+VType *thread_of (VType *t);
+VType *shared_of (VType *t);
+VType *tuple_of (const std::vector<VType *> &elems);
+VType *fn_type (const std::vector<VType *> &params,
+		const std::vector<bool> &muts, VType *ret, bool variadic,
+		bool c_variadic);
+VType *generic_param_type (const std::string &name);
+
+/* Strip aliases.  */
+VType *unalias (VType *t);
+bool is_integer (VType *t);
+bool is_float (VType *t);
+bool is_numeric (VType *t);
+bool is_pointer (VType *t);
+bool is_ptr_like (VType *t);
+bool type_has_generic (VType *t);
+std::string type_name (VType *t);
+
+/* Build the GCC type for T.  */
+tree gcc_type (VType *t);
+/* The layout of a struct type, completing it if needed.  */
+void complete_struct (VType *t);
+tree field_decl (VType *t, const std::string &name);
+tree gcc_string_type ();
+tree gcc_array_type ();
+tree gcc_iface_type ();
+tree option_state_field (tree opt_type);
+tree option_value_field (tree opt_type);
+tree result_err_field (tree res_type);
+
+/* ---------------------------------------------------------------------
+   Declarations.  */
+
+struct ConstInfo
+{
+  ConstDecl *decl = nullptr;
+  Module *mod = nullptr;
+  VType *type = nullptr;
+  tree var = NULL_TREE;		/* Global variable, if not folded.  */
+  tree folded = NULL_TREE;	/* Constant value, if foldable.  */
+  bool resolving = false;
+  bool resolved = false;
+  bool needs_init = false;
+  bool used = false;		/* Referenced by the code (see v-ctfe.cc).  */
+};
+
+struct GlobalInfo
+{
+  GlobalDecl *decl = nullptr;
+  Module *mod = nullptr;
+  VType *type = nullptr;
+  tree var = NULL_TREE;
+  bool resolved = false;
+  bool resolving = false;
+  bool is_c_extern = false;
+  bool is_shared = false;
+};
+
+struct FnInfo
+{
+  FnDecl *decl = nullptr;
+  Module *mod = nullptr;
+  std::string name;		/* V name (method name for methods).  */
+  std::string symbol;		/* Assembler name.  */
+  VType *recv = nullptr;	/* Receiver type (after stripping &).  */
+  bool recv_ptr = false;	/* Receiver passed as a pointer.  */
+  bool recv_mut = false;
+  /* The receiver is a structured generic pattern: Expect[[]T].  */
+  bool structured_recv = false;
+  bool recv_shared = false;
+  std::vector<std::string> param_names;
+  std::vector<VType *> params;
+  std::vector<bool> param_mut;	/* Passed by reference.  */
+  VType *ret = nullptr;
+  bool variadic = false;
+  bool c_variadic = false;
+  bool is_c = false;
+  bool is_generic = false;
+  bool resolved = false;
+  bool resolving = false;
+  bool is_builtin_intrinsic = false;
+  bool noreturn = false;
+  bool is_static_method = false;
+  /* Generic instantiation.  */
+  FnInfo *generic_of = nullptr;
+  std::map<std::string, VType *> subst;
+  std::map<std::string, FnInfo *> instances;
+  std::vector<std::string> generic_params;
+  /* Code generation.  */
+  tree fndecl = NULL_TREE;
+  bool body_emitted = false;
+  bool emit_body = false;	/* Body is compiled into this object.  */
+  bool is_comdat = false;
+};
+
+/* Per-file import scope.  */
+struct FileScope
+{
+  std::map<std::string, Module *> aliases;
+  std::map<std::string, std::pair<Module *, std::string> > symbols;
+};
+
+struct Module
+{
+  std::string path;
+  std::string name;
+  std::string cprefix;
+  std::string dir;
+  std::vector<FileUnit *> files;
+  std::map<std::string, VType *> types;
+  std::map<std::string, FnInfo *> fns;
+  std::map<std::string, ConstInfo *> consts;
+  std::map<std::string, GlobalInfo *> globals;
+  std::vector<FnInfo *> all_fns;	/* Including methods.  */
+  std::vector<Module *> deps;
+  bool is_current = false;
+  bool collected = false;
+  bool resolved = false;
+  bool loading = false;
+  bool has_init_fn = false;
+  bool has_cleanup_fn = false;
+  tree init_decl = NULL_TREE;
+  bool strict_map_index = false;
+  /* Found in a V library directory (compiled into libv).  */
+  bool is_vlib = false;
+};
+
+/* The compilation state.  */
+struct Compiler
+{
+  std::map<std::string, Module *> modules;
+  std::vector<Module *> module_order;
+  Module *builtin = nullptr;
+  Module *current = nullptr;
+  std::map<FileUnit *, FileScope> scopes;
+  std::map<std::string, FnInfo *> c_fns;
+  std::map<std::string, VType *> c_types;
+  std::map<std::string, GlobalInfo *> c_globals;
+  std::vector<std::string> search_dirs;
+  /* Whether each of search_dirs holds the V library, whose modules are
+     compiled into libv: a default directory, or one that provides the
+     builtin module (-nostdinc -I DIR).  */
+  std::vector<bool> lib_dirs;
+  /* Work lists.  */
+  std::vector<FnInfo *> pending_bodies;
+  std::vector<tree> init_stmts;
+  bool has_main = false;
+};
+
+extern Compiler comp;
+
+/* v-module.cc */
+Module *load_module (const std::string &path, location_t loc);
+Module *find_module_for_file (FileUnit *fu);
+void collect_module_decls (Module *m);
+FileScope &file_scope (FileUnit *fu);
+bool eval_static_condition (Expr *e);
+bool comptime_ident_true (const std::string &name, bool is_custom);
+std::string target_os_name ();
+
+/* Type resolution in a context.  */
+struct TypeCtx
+{
+  Module *mod = nullptr;
+  FileUnit *file = nullptr;
+  const std::map<std::string, VType *> *subst = nullptr;
+};
+
+VType *resolve_type (TypeRef *t, const TypeCtx &ctx);
+VType *lookup_type_name (const std::string &mod_alias,
+			 const std::string &name, const TypeCtx &ctx,
+			 location_t loc, bool quiet = false);
+VType *instantiate_struct (VType *tmpl, const std::vector<VType *> &args,
+			   location_t loc);
+VType *substitute (VType *t, const std::map<std::string, VType *> &subst);
+void resolve_struct (VType *t);
+void resolve_alias (VType *t);
+/* GCC builtins that `C.` functions of the same name map to.  */
+extern std::map<std::string, tree> c_builtins;
+void resolve_enum (VType *t);
+void resolve_iface (VType *t);
+void resolve_fn (FnInfo *f);
+const std::vector<VType *> &sum_variants (VType *t);
+FnInfo *find_method (VType *t, const std::string &name, VType **found_on,
+		     std::vector<std::string> *embed_path = nullptr);
+FnInfo *instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
+			location_t loc);
+ConstInfo *find_const (Module *m, const std::string &name);
+void resolve_const (ConstInfo *c);
+long long const_int_value (Expr *e, const TypeCtx &ctx, bool *ok);
+bool type_implements (VType *t, VType *iface, std::string *why = nullptr);
+
+/* v-lower.cc: code generation.  */
+tree get_fn_decl (FnInfo *f);
+void lower_module (Module *m);
+void emit_pending ();
+tree make_string_cst (const std::string &s);
+tree build_v_string (const std::string &s);
+tree build_v_string_from (tree ptr, tree len, bool is_lit);
+tree runtime_fn (const char *name);
+tree get_typeinfo (VType *t);
+tree get_itab (VType *concrete, VType *iface);
+tree get_str_fn (VType *t);
+tree get_eq_fn (VType *t);
+tree gen_str_fn (VType *t);
+tree gen_eq_fn (VType *t);
+tree build_call_n (tree fn, int n, ...);
+tree build_call_vec_v (tree fn, vec<tree, va_gc> *args);
+tree int_cst (VType *t, long long v);
+tree size_cst (long long v);
+tree isize_cst (long long v);
+tree build_alloc (tree size, bool noscan = false);
+tree build_heap_copy (tree value);
+tree zero_value (VType *t);
+std::string mangle_type (VType *t);
+tree mutable_global (const std::string &name, tree type);
+tree build_module_init_call (Module *m);
+
+/* Diagnostics helper: suppress cascades involving poison types.  */
+bool is_error (VType *t);
+
+/* v-ctfe.cc: compile-time evaluation.  */
+void ctfe_collect (Module *m);
+void ctfe_run (Module *m);
+void ctfe_emit_child (Module *m);
+bool ctfe_child_mode ();
+bool ctfe_int_value (Expr *e, long long *v);
+
+/* The V name of the function with assembler name SYMBOL, or NULL.  */
+const char *v_display_name (const char *symbol);
+
+} // namespace vfe
+
+#endif /* GCC_V_FRONTEND_H */
