@@ -1668,6 +1668,20 @@ resolve_fn (FnInfo *f)
       if (p.is_variadic && fd->sig.c_variadic && fd->is_c)
 	break;
       VType *pt = resolve_type (p.type, ctx);
+      /* As with the official V compiler, mut parameters are references
+	 to values that a function changes in place.  */
+      if (p.is_mut && !fd->is_c && pt && pt->kind != TK_ALIAS)
+	{
+	  VType *u = unalias (pt);
+	  if (u->kind != TK_PTR && u->kind != TK_VOIDPTR
+	      && u->kind != TK_ARRAY && u->kind != TK_FIXED
+	      && u->kind != TK_MAP && u->kind != TK_STRUCT
+	      && u->kind != TK_SUM && u->kind != TK_IFACE
+	      && u->kind != TK_ENUM && u->kind != TK_GENERIC
+	      && u->kind != TK_ERROR)
+	    error_at (p.loc, "mutable arguments are only allowed for arrays, "
+		      "interfaces, maps, pointers, structs or their aliases");
+	}
       if (p.is_variadic)
 	{
 	  f->variadic = true;
