@@ -3105,6 +3105,20 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (x->kind == E_CALL && x->args.size () == 1 && x->a)
 	  {
 	    VType *t = nullptr;
+	    /* &Iface(nil) and &Sum(nil) are null references, as with the
+	       official V compiler, rather than references to empty
+	       values.  */
+	    Expr *arg = x->args[0];
+	    while (arg->kind == E_PAREN
+		   || (arg->kind == E_UNSAFE && arg->block
+		       && arg->block->stmts.size () == 1
+		       && arg->block->stmts[0]->kind == S_EXPR))
+	      arg = arg->kind == E_PAREN ? arg->a
+		    : arg->block->stmts[0]->expr;
+	    if (arg->kind == E_NIL && is_type_expr (fc, x->a, &t) && t
+		&& (unalias (t)->kind == TK_SUM
+		    || unalias (t)->kind == TK_IFACE))
+	      return Value (null_pointer_node, ptr_to (t));
 	    if (is_type_expr (fc, x->a, &t) && t
 		&& unalias (t)->kind != TK_SUM && unalias (t)->kind != TK_IFACE)
 	      {
