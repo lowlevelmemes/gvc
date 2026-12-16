@@ -1230,6 +1230,38 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
   return error_value ();
 }
 
+/* The member NAME of the type T, as in Type.name: an enum value, a static
+   method or a method, or a sum type variant without payload.  */
+
+static Value
+lower_type_member (FnCtx &fc, VType *t, Expr *e)
+{
+  VType *u = unalias (t);
+  if (u->kind == TK_ENUM)
+    {
+      resolve_enum (u);
+      for (size_t i = 0; i < u->en->names.size (); i++)
+	if (u->en->names[i] == e->name)
+	  return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
+    }
+  auto sm = t->methods.find ("static:" + e->name);
+  if (sm != t->methods.end ())
+    return fn_value (fc, sm->second, e);
+  FnInfo *m = find_method (t, e->name, nullptr);
+  if (m)
+    return fn_value (fc, m, e);
+  if (u->kind == TK_SUM)
+    {
+      /* Named variant without payload: Expr.Void.  */
+      for (size_t i = 0; i < u->variant_names.size (); i++)
+	if (u->variant_names[i] == e->name)
+	  return make_sum (t, (int) i, NULL_TREE);
+    }
+  error_at (e->loc, "type %qs has no member %qs", t->name.c_str (),
+	    e->name.c_str ());
+  return error_value ();
+}
+
 /* Look up an enum value of T named NAME.  */
 
 Value
@@ -1683,35 +1715,15 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       /* Type.value / Type.static_method  */
       VType *t = nullptr;
       if (is_type_expr (fc, a, &t) && t)
-	{
-	  VType *u = unalias (t);
-	  if (u->kind == TK_ENUM)
-	    {
-	      resolve_enum (u);
-	      for (size_t i = 0; i < u->en->names.size (); i++)
-		if (u->en->names[i] == e->name)
-		  return Value (build_int_cst (gcc_type (u),
-					       u->en->values[i]), t);
-	    }
-	  auto sm = t->methods.find ("static:" + e->name);
-	  if (sm != t->methods.end ())
-	    return fn_value (fc, sm->second, e);
-	  FnInfo *m = find_method (t, e->name, nullptr);
-	  if (m)
-	    return fn_value (fc, m, e);
-	  if (u->kind == TK_SUM)
-	    {
-	      /* Named variant without payload: Expr.Void.  */
-	      const std::vector<VType *> &vs = sum_variants (u);
-	      for (size_t i = 0; i < u->variant_names.size (); i++)
-		if (u->variant_names[i] == e->name)
-		  return make_sum (t, (int) i, NULL_TREE);
-	      (void) vs;
-	    }
-	  error_at (e->loc, "type %qs has no member %qs", t->name.c_str (),
-		    e->name.c_str ());
-	  return error_value ();
-	}
+	return lower_type_member (fc, t, e);
+    }
+  /* mod.Type.value / mod.Type.static_method  */
+  if (a->kind == E_SELECTOR && a->a && a->a->kind == E_IDENT
+      && !fc.lookup_var (a->a->name))
+    {
+      VType *t = nullptr;
+      if (is_type_expr (fc, a, &t) && t)
+	return lower_type_member (fc, t, e);
     }
   /* `x.y.z` on values.  */
   Value obj = lower_expr (fc, a);

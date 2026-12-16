@@ -1577,6 +1577,19 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  a->flag = true;
 	  return lower_expr (fc, a, expected);
 	}
+      /* mod.Type.static_method(...)  */
+      if (a->kind == E_SELECTOR && a->a && a->a->kind == E_IDENT
+	  && !fc.lookup_var (a->a->name))
+	{
+	  VType *t = nullptr;
+	  if (is_type_expr (fc, a, &t) && t)
+	    {
+	      auto sm = t->methods.find ("static:" + mname);
+	      if (sm != t->methods.end ())
+		return call_fn (fc, sm->second, nullptr, e->args, loc,
+				expected, e);
+	    }
+	}
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */
