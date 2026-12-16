@@ -491,8 +491,20 @@ load_module (const std::string &path, location_t loc)
     {
       if (it->second->loading)
 	{
+	  if (flag_v_import_cycles)
+	    {
+	      /* The module is still being loaded, further up the chain of
+		 imports: what it declares is known once it has been, by
+		 the time any code is compiled.  Its names are registered
+		 now, for the declarations of the modules loaded until
+		 then.  */
+	      collect_pass1 (it->second);
+	      return it->second;
+	    }
 	  error_at (loc, "import cycle detected involving module %qs",
 		    path.c_str ());
+	  inform (loc, "%<-fv-import-cycles%> allows modules to import "
+		  "each other in a cycle");
 	  return nullptr;
 	}
       return it->second;

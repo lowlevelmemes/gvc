@@ -250,6 +250,15 @@ own command line follow the corresponding @command{gcc} options:
 @option{-fv-test}.  Others, such as @code{prod}, are true when they are
 defined with @option{-D}.
 
+@opindex fv-import-cycles
+@opindex fno-v-import-cycles
+@item -fv-import-cycles
+Allow modules to import each other in a cycle, directly or through
+other modules, which is an error by default.  The initialization
+functions of the modules in a cycle run once each, in import order:
+a module whose initialization is still running when another module of
+the cycle starts using it may have constants that are not computed yet.
+
 @opindex fv-test
 @item -fv-test
 Compile a test file: @code{$if test} is true, and a @code{main} that

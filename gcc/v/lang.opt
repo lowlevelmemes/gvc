@@ -94,6 +94,10 @@ V Joined RejectNegative UInteger Var(flag_v_ctfe_time_limit) Init(60)
 fv-ctfe-dep
 V Undocumented Var(flag_v_ctfe_dep) Init(0)
 
+fv-import-cycles
+V Var(flag_v_import_cycles) Init(0)
+Allow modules to import each other in a cycle.
+
 fv-test
 V Var(flag_v_test) Init(0)
 Compile a V test file: $if test is true, and a main() that runs every test_ function is generated.
