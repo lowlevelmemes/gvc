@@ -2442,6 +2442,9 @@ resolve_global (GlobalInfo *g)
     DECL_WEAK (g->var) = 1;
   if (gd->is_volatile)
     mark_volatile_decl (g->var, g->type);
+  if (!external)
+    if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
+      set_decl_section_name (g->var, sec->arg.c_str ());
   if (gd->is_const)
     TREE_READONLY (g->var) = 1;
 }
@@ -2612,12 +2615,25 @@ emit_module_init (Module *m)
 	      v = convert_to (fc, v, g->type, gd->loc);
 	      if (v.ok ())
 		{
-		  if (TREE_CONSTANT (v.t) && (TREE_CODE (v.t) == INTEGER_CST
-					      || TREE_CODE (v.t) == REAL_CST))
+		  /* Numeric, null and constant aggregate initializers are
+		     static, so that code that runs before the module is
+		     initialized, such as a kernel's early code, and the
+		     loader of the program, which reads requests stored in
+		     a linker section, can use them; the initialization of
+		     the module then keeps what that code changed.  */
+		  if (!TREE_SIDE_EFFECTS (v.t)
+		      && initializer_constant_valid_p (v.t,
+						       TREE_TYPE (g->var)))
 		    DECL_INITIAL (g->var) = v.t;
 		  else
-		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var,
-				    v.t));
+		    {
+		      if (find_attr (gd->attrs, "cinit"))
+			error_at (gd->loc, "the initializer of %<@[cinit]%> "
+				  "global %qs is not constant",
+				  gd->name.c_str ());
+		      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var),
+				      g->var, v.t));
+		    }
 		}
 	    }
 	  else
@@ -2626,7 +2642,13 @@ emit_module_init (Module *m)
 	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
 			       && CONSTRUCTOR_NELTS (z.t) == 0)
 		  && !integer_zerop (z.t))
-		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var, z.t));
+		{
+		  if (initializer_constant_valid_p (z.t, TREE_TYPE (g->var)))
+		    DECL_INITIAL (g->var) = z.t;
+		  else
+		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var,
+				    z.t));
+		}
 	    }
 	}
   fc.file = m->files.empty () ? nullptr : m->files[0];
