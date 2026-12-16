@@ -742,9 +742,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       && unalias (t->elem)->kind == TK_IFACE)
     return convert_to (fc, Value (addr_of (fc, v), ptr_to (v.type)), to,
 		       loc, ctx);
-  /* A reference passes where a value is expected.  */
+  /* A reference passes where a value is expected, but for a return
+     value, as with the official V compiler.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
-      && t->kind != TK_VOIDPTR && t->kind != TK_IFACE)
+      && t->kind != TK_VOIDPTR && t->kind != TK_IFACE
+      && !(ctx && strcmp (ctx, "return value") == 0))
     {
       Value r (build_simple_mem_ref (v.t), to);
       r.lvalue = true;
@@ -769,8 +771,6 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}
-      if (f->kind == TK_ENUM && t->kind == TK_INT && fc.unsafe_depth)
-	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_FLOAT:
       if (f->kind == TK_INT_LIT || f->kind == TK_FLOAT_LIT
@@ -786,8 +786,20 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return Value (null_pointer_node, to);
       break;
     case TK_PTR:
-      if (f->kind == TK_NIL || f->kind == TK_VOIDPTR)
+      if (f->kind == TK_NIL)
 	return Value (fold_convert (gt, v.t), to);
+      if (f->kind == TK_VOIDPTR)
+	{
+	  /* As with the official V compiler: a voidptr is assigned to a
+	     reference to a struct, and passed for a reference to a
+	     reference, only cast.  */
+	  VType *te = unalias (t->elem);
+	  if (ctx && strcmp (ctx, "assignment") == 0 && te->kind == TK_STRUCT)
+	    break;
+	  if (ctx && strcmp (ctx, "argument") == 0 && te->kind == TK_PTR)
+	    break;
+	  return Value (fold_convert (gt, v.t), to);
+	}
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed).  */
       if (ctx && (strcmp (ctx, "argument") == 0
@@ -821,10 +833,14 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 		return error_value ();
 	      return Value (fold_convert (gt, heap_box (fc, iv).t), to);
 	    }
+	  /* References to integers of the same width convert, and, in
+	     unsafe code, of any width but char, as with the official V
+	     compiler.  */
 	  if (fe == te || te->kind == TK_VOID || fe->kind == TK_VOID
-	      || fc.unsafe_depth > 0
 	      || (fe->kind == TK_INT && te->kind == TK_INT
 		  && fe->bits == te->bits)
+	      || (fc.unsafe_depth > 0 && fe->kind == TK_INT
+		  && te->kind == TK_INT && !fe->is_char && !te->is_char)
 	      || te->kind == TK_IFACE)
 	    return Value (fold_convert (gt, v.t), to);
 	  /* &Struct to &Embedded.  */
