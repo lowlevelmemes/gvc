@@ -396,10 +396,14 @@ common_type (VType *a, VType *b)
 	{
 	  if (ua->bits != ub->bits)
 	    return ua->bits > ub->bits ? a : b;
-	  /* int vs i64 and similar: prefer the fixed width type.  */
-	  if (ua == bt.int_ || ua == bt.uint || ua->is_rune || ua->is_char)
-	    return b;
-	  return a;
+	  /* int vs i64 and similar: prefer the fixed width type, and isize
+	     to int, as the official V compiler does.  */
+	  auto rank = [] (VType *x) {
+	    if (x == bt.int_ || x == bt.uint || x->is_rune || x->is_char)
+	      return 0;
+	    return x == bt.isize ? 1 : 2;
+	  };
+	  return rank (ua) >= rank (ub) ? a : b;
 	}
       VType *s = ua->is_signed ? a : b;
       VType *u = ua->is_signed ? b : a;
@@ -665,52 +669,81 @@ fn_types_compatible (VType *a, VType *b)
 	 || (is_pointer (a->ret) && is_pointer (b->ret));
 }
 
+/* The rank of the integer type X in the official V compiler's table of
+   implicit integer widenings, or -1 for a type that it has none for.
+   usize is uint.  */
+
+static int
+int_promotion_rank (VType *x)
+{
+  if (x == bt.isize)
+    return 10;
+  if (x == bt.int_)
+    return 8;
+  if (x == bt.uint)
+    return 15;
+  if (x->is_rune)
+    return 22;
+  if (x->is_char)
+    return -1;
+  switch (x->bits)
+    {
+    case 8: return x->is_signed ? 5 : 11;
+    case 16: return x->is_signed ? 6 : 12;
+    case 32: return x->is_signed ? 7 : 13;
+    case 64: return x->is_signed ? 9 : 14;
+    case 128: return x->is_signed ? 16 : 17;
+    default: return -1;
+    }
+}
+
+/* Whether the integer type F widens implicitly to the integer type T, as
+   the official V compiler decides it for arguments of V functions and
+   for the operands of infix expressions.  */
+
+static bool
+int_implicitly_widens (VType *f, VType *t)
+{
+  int actual = int_promotion_rank (f), expected = int_promotion_rank (t);
+  if (actual < 0 || expected < 0)
+    return false;
+  int high = actual, low = expected;
+  if (high < low)
+    std::swap (high, low);
+  int promoted;
+  if (low >= 11)
+    promoted = high;
+  else if (low >= 5 && (high <= 10 || high == 22))
+    promoted = low == 9 ? low : high;
+  else if (high == 11 && low > 5)
+    promoted = low;
+  else if (high == 12 && low > 6)
+    promoted = low;
+  else if (high == 13 && low > 8)
+    promoted = low;
+  else if (high == 14 && low >= 9)
+    promoted = low;
+  else if (high == 15 && low >= 10)
+    promoted = low;
+  else
+    promoted = -1;
+  return promoted == expected;
+}
+
 /* Whether an argument of the integer type F passes as the integer type T
-   to a V function, as the official V compiler decides it.  Its isize and
-   usize are int and uint.  */
+   to a V function, as the official V compiler decides it: where F widens
+   to T, between int and i32, and between u8 and rune.  */
 
 static bool
 int_argument_promotes (VType *f, VType *t)
 {
-  enum { I8, I16, I32, INT, I64, U8, U16, U32, U64, UINT, RUNE, OTHER };
-  auto kind = [] (VType *x) {
-    if (x == bt.int_)
-      return INT;
-    if (x == bt.uint)
-      return UINT;
-    if (x->is_rune)
-      return RUNE;
-    switch (x->bits)
-      {
-      case 8: return x->is_signed ? I8 : U8;
-      case 16: return x->is_signed ? I16 : U16;
-      case 32: return x->is_signed ? I32 : U32;
-      case 64: return x->is_signed ? I64 : U64;
-      default: return OTHER;
-      }
-  };
-  static const unsigned promotes[] = {
-    /* I8 */ 1 << I16 | 1 << I32 | 1 << INT | 1 << I64 | 1 << RUNE,
-    /* I16 */ 1 << I32 | 1 << INT | 1 << I64 | 1 << RUNE,
-    /* I32 */ 1 << INT | 1 << I64 | 1 << RUNE,
-    /* INT */ 1 << I32 | 1 << I64 | 1 << RUNE,
-    /* I64 */ 0,
-    /* U8 */ 1 << I16 | 1 << I32 | 1 << INT | 1 << I64 | 1 << U16 | 1 << U32
-	     | 1 << U64 | 1 << UINT | 1 << RUNE,
-    /* U16 */ 1 << I32 | 1 << INT | 1 << I64 | 1 << U32 | 1 << U64
-	      | 1 << UINT | 1 << RUNE,
-    /* U32 */ 1 << I64 | 1 << U64 | 1 << UINT | 1 << RUNE,
-    /* U64 */ 1 << I64 | 1 << UINT | 1 << RUNE,
-    /* UINT */ 1 << RUNE,
-    /* RUNE */ 1 << I64 | 1 << U8,
-  };
-  int a = kind (f), b = kind (t);
-  if (a == b)
+  if (f == t)
     return true;
-  /* 128-bit integers: widening.  */
-  if (a == OTHER || b == OTHER)
-    return f->bits < t->bits && (t->is_signed || !f->is_signed);
-  return (promotes[a] >> b) & 1;
+  if ((f == bt.int_ || f == bt.i32) && (t == bt.int_ || t == bt.i32))
+    return true;
+  if ((f == bt.u8 && t->is_rune) || (f->is_rune && t == bt.u8))
+    return true;
+  return int_implicitly_widens (f, t);
 }
 
 Value

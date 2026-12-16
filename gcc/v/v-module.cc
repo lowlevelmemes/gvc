@@ -1238,7 +1238,7 @@ primitive_type (const std::string &n)
       prims["u64"] = bt.u64;
       prims["u128"] = bt.u128;
       prims["int"] = bt.int_;
-      prims["isize"] = bt.int_;
+      prims["isize"] = bt.isize;
       prims["uint"] = bt.uint;
       prims["usize"] = bt.uint;
       prims["rune"] = bt.rune;
@@ -1314,7 +1314,20 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
 	return it->second;
     }
   if (VType *p = primitive_type (name))
-    return p;
+    {
+      /* As with the official V compiler, isize and usize are deprecated,
+	 for int and uint.  */
+      if ((name == "isize" || name == "usize") && loc != UNKNOWN_LOCATION
+	  && !(ctx.mod && ctx.mod->is_vlib))
+	{
+	  static std::set<location_t> warned;
+	  if (warned.insert (loc).second)
+	    warning_at (loc, OPT_Wdeprecated_declarations,
+			"%qs is deprecated; use %qs instead", name.c_str (),
+			name == "isize" ? "int" : "uint");
+	}
+      return p;
+    }
   if (ctx.mod)
     {
       auto it = ctx.mod->types.find (name);

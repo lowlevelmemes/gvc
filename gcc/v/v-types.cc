@@ -65,6 +65,10 @@ init_types ()
   bt.u128 = mk_int ("u128", 128, false);
   bt.int_ = mk_int ("int", POINTER_SIZE, true);
   bt.uint = mk_int ("uint", POINTER_SIZE, false);
+  /* isize is a type of its own, of the width of int: the official V
+     compiler converts to and from it after rules of its own.  usize
+     is uint.  */
+  bt.isize = mk_int ("isize", POINTER_SIZE, true);
   bt.rune = mk_int ("rune", 32, false);
   bt.rune->is_rune = true;
   bt.char_ = mk_int ("char", CHAR_TYPE_SIZE, !TYPE_UNSIGNED (char_type_node));

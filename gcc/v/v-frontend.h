@@ -178,7 +178,7 @@ struct VType
 struct BuiltinTypes
 {
   VType *err, *void_, *bool_, *i8, *i16, *i32, *i64, *i128, *u8, *u16, *u32,
-    *u64, *u128, *int_, *uint, *rune, *char_, *f32, *f64, *int_lit,
+    *u64, *u128, *int_, *uint, *isize, *rune, *char_, *f32, *f64, *int_lit,
     *float_lit, *string, *voidptr, *nil, *none, *byteptr, *charptr;
   /* Builtin named types from the builtin module.  */
   VType *ierror = nullptr;

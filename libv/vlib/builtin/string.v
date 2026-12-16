@@ -82,9 +82,10 @@ pub fn (s &char) vstring_with_len(len int) string {
 	return unsafe { tos(&u8(s), len) }
 }
 
-// malloc allocates n bytes.
+// malloc allocates n bytes.  As with the official V compiler, it takes an
+// isize, to which more integer types convert implicitly than to int.
 @[unsafe]
-pub fn malloc(n int) &u8 {
+pub fn malloc(n isize) &u8 {
 	return &u8(C.__v_alloc(n))
 }
 
