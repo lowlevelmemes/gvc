@@ -188,9 +188,17 @@ __v_array_delete (v_array *a, v_int idx, v_int count, v_int esize)
 {
   if (idx < 0 || count < 0 || idx + count > a->len)
     __v_panic_index (idx, a->len, 4);
+  if (count == 0)
+    return;
+  /* As with the official V compiler, the elements move in place, and
+     those left behind are cleared, but for a slice, whose elements belong
+     to the array that it was taken from: it gets elements of its own.  */
+  if (a->flags & F_SLICE)
+    *a = __v_array_clone (*a, esize);
   uint8_t *d = (uint8_t *) a->data;
   __builtin_memmove (d + idx * esize, d + (idx + count) * esize,
 		     (size_t) ((a->len - idx - count) * esize));
+  __builtin_memset (d + (a->len - count) * esize, 0, (size_t) (count * esize));
   a->len -= count;
 }
 
@@ -222,10 +230,9 @@ __v_array_pop (v_array *a, void *out, v_int esize)
 void
 __v_array_delete_last (v_array *a, v_int esize)
 {
-  (void) esize;
   if (a->len == 0)
     __v_panic_cstr ("array.delete_last: array is empty");
-  a->len--;
+  __v_array_delete (a, a->len - 1, 1, esize);
 }
 
 v_array
