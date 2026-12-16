@@ -2877,6 +2877,25 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 						  n.t),
 					  elem_size_tree (et)), bt.void_);
 	    }
+	  /* grow_len(n): n more elements, zeroed, as the official builtin
+	     module's array.grow_len.  */
+	  if (name == "grow_len" && args.size () == 1)
+	    {
+	      tree a = need_mut ();
+	      Value n = convert_to (fc, lower_expr (fc, args[0], bt.int_),
+				    bt.int_, loc);
+	      if (!n.ok () || a == error_mark_node)
+		return error_value ();
+	      tree ap = save_to_tmp (fc, a);
+	      tree nn = save_to_tmp (fc, n.t);
+	      tree len = arr_field (build_simple_mem_ref (ap), "len");
+	      fc.add (build_call_n (rt ("__v_array_ensure_cap"), 3, ap,
+				    build2 (PLUS_EXPR, v_int_type (), len, nn),
+				    elem_size_tree (et)));
+	      return Value (build2 (MODIFY_EXPR, TREE_TYPE (len), len,
+				    build2 (PLUS_EXPR, TREE_TYPE (len), len,
+					    nn)), bt.void_);
+	    }
 	}
       *handled = false;
       return error_value ();
