@@ -699,7 +699,17 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  vec_safe_push (av, addr_of (fc, v));
 	  continue;
 	}
+      /* C functions keep C's rules for null pointers.  */
+      if (f->is_c)
+	{
+	  Expr *x = a;
+	  while (x->kind == E_PAREN && x->a)
+	    x = x->a;
+	  fc.null_ok.push_back (x);
+	}
       Value v = lower_expr (fc, a, pt);
+      if (f->is_c)
+	fc.null_ok.pop_back ();
       if (!v.ok ())
 	{
 	  ok = false;

@@ -366,6 +366,39 @@ same (VType *a, VType *b)
   return a == b;
 }
 
+/* Whether the code being lowered keeps C's rules for null pointers: that
+   of a translated file or of a .c.v file.  */
+
+static bool
+c_interop_code (FnCtx &fc)
+{
+  if (!fc.file)
+    return false;
+  if (fc.file->is_translated)
+    return true;
+  const std::string &p = fc.file->path;
+  return p.size () >= 4 && p.compare (p.size () - 4, 4, ".c.v") == 0;
+}
+
+static Expr *
+strip_parens (Expr *e)
+{
+  while (e && e->kind == E_PAREN && e->a)
+    e = e->a;
+  return e;
+}
+
+/* Whether the literal E may be a null reference outside unsafe code: it
+   is compared, or passed to a C function.  */
+
+static bool
+null_allowed (FnCtx &fc, Expr *e)
+{
+  return fc.unsafe_depth > 0 || c_interop_code (fc)
+	 || std::find (fc.null_ok.begin (), fc.null_ok.end (), e)
+	    != fc.null_ok.end ();
+}
+
 VType *
 common_type (VType *a, VType *b)
 {
@@ -824,10 +857,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (f->kind == TK_VOIDPTR)
 	{
 	  /* As with the official V compiler: a voidptr is assigned to a
-	     reference to a struct, and passed for a reference to a
-	     reference, only cast.  */
+	     reference to a struct only cast, or as the value of an unsafe
+	     expression, and passed for a reference to a reference only
+	     cast.  */
 	  VType *te = unalias (t->elem);
-	  if (ctx && strcmp (ctx, "assignment") == 0 && te->kind == TK_STRUCT)
+	  if (ctx && strcmp (ctx, "assignment") == 0 && te->kind == TK_STRUCT
+	      && !v.unsafe_value)
 	    break;
 	  if (ctx && strcmp (ctx, "argument") == 0 && te->kind == TK_PTR)
 	    break;
@@ -879,7 +914,24 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  /* &Struct to &Embedded.  */
 	}
       if (f->kind == TK_INT_LIT && integer_zerop (v.t))
-	return Value (null_pointer_node, to);
+	{
+	  /* As with the official V compiler, a null reference is written
+	     unsafe { nil }, outside unsafe code but for C functions.  */
+	  if (v.null_const && !(ctx && strcmp (ctx, "C argument") == 0))
+	    {
+	      if (ctx && strcmp (ctx, "argument") == 0)
+		error_at (loc, "literal argument cannot be passed as reference "
+			  "parameter %qs", to->name.c_str ());
+	      else if (ctx && strcmp (ctx, "field value") == 0)
+		error_at (loc, "assigning %<0%> to a reference field is only "
+			  "allowed in %<unsafe%> blocks");
+	      else
+		error_at (loc, "cannot use %<0%> as %qs outside %<unsafe%>, "
+			  "use %<unsafe { nil }%>", to->name.c_str ());
+	      return error_value ();
+	    }
+	  return Value (null_pointer_node, to);
+	}
       if ((f->kind == TK_FN || f->kind == TK_MAP || f->kind == TK_CHAN)
 	  && fc.unsafe_depth > 0)
 	return Value (fold_convert (gt, v.t), to);
@@ -2974,6 +3026,70 @@ warn_invalid_enum_cast (FnCtx &fc, VType *e, Expr *arg, location_t loc)
 		type_name (e).c_str ());
 }
 
+/* Whether E is a type conversion, T(x) or &T(x).  */
+
+static bool
+is_conversion (FnCtx &fc, Expr *e)
+{
+  if (e->kind == E_PREFIX && e->op == T_AMP && e->a)
+    e = strip_parens (e->a);
+  VType *t = nullptr;
+  return e->kind == E_CALL && e->args.size () == 1 && e->a
+	 && is_type_expr (fc, e->a, &t) && t;
+}
+
+/* Check, as the official V compiler does, the cast &T(ARG) of the value V
+   of ARG, outside unsafe code: a number does not become a reference, and
+   a voidptr becomes a reference to anything but a struct or an interface
+   only with a warning.  Returns false after reporting an error.  */
+
+static bool
+pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
+{
+  if (fc.unsafe_depth > 0 || c_interop_code (fc))
+    return true;
+  Expr *op = strip_parens (arg);
+  if (op->kind == E_UNSAFE)
+    return true;
+  std::string tn = type_name (ptr_to (t));
+  VType *ub = unalias (t), *uv = unalias (v.type);
+  if (op->kind == E_NIL)
+    {
+      error_at (op->loc, "%<nil%> is only allowed in %<unsafe%> code");
+      return false;
+    }
+  bool is_struct = ub->kind == TK_STRUCT;
+  if (is_integer (uv) || is_float (uv) || uv->kind == TK_INT_LIT
+      || uv->kind == TK_FLOAT_LIT)
+    {
+      if (op->kind == E_INT && TREE_CODE (v.t) == INTEGER_CST
+	  && integer_zerop (v.t))
+	{
+	  error_at (loc, "cannot null cast %s, use %<%s(unsafe { nil })%>",
+		    is_struct ? "a struct pointer" : "a pointer", tn.c_str ());
+	  return false;
+	}
+      /* A computed address, such as &Entry(u64(buffer) + offset), may
+	 become a reference to a struct.  */
+      if (!is_struct || op->kind == E_INT || op->kind == E_IDENT)
+	{
+	  if (is_struct)
+	    error_at (loc, "cannot cast %qs to a struct pointer outside "
+		      "%<unsafe%>", type_name (v.type).c_str ());
+	  else
+	    error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
+		      tn.c_str ());
+	  return false;
+	}
+      return true;
+    }
+  if (uv->kind == TK_VOIDPTR && ub->kind != TK_STRUCT && ub->kind != TK_IFACE
+      && (op->kind == E_IDENT || is_conversion (fc, op)))
+    warning_at (loc, 0, "casting voidptr to %qs is only allowed in "
+		"%<unsafe%> code", tn.c_str ());
+  return true;
+}
+
 Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
@@ -3248,6 +3364,8 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (!v.ok ())
 		  return v;
 		VType *pt = ptr_to (t);
+		if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
+		  return error_value ();
 		if (is_ptr_like (v.type) || is_integer (v.type)
 		    || v.type->kind == TK_NIL)
 		  return Value (fold_convert (gcc_type (pt),
@@ -3710,6 +3828,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     {
     case E_INT:
       r = int_literal (e->name, expected, e->loc);
+      if (r.ok () && r.type->kind == TK_INT_LIT && integer_zerop (r.t)
+	  && !null_allowed (fc, e))
+	r.null_const = true;
       break;
     case E_FLOAT:
       r = float_literal (e->name, expected);
@@ -3733,9 +3854,16 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	r = Value (null_pointer_node, bt.none);
       break;
     case E_NIL:
-      if (fc.unsafe_depth == 0)
-	warning_at (e->loc, 0, "%<nil%> should only be used inside "
-			       "%<unsafe%> blocks");
+      /* As with the official V compiler, outside unsafe code a nil is a
+	 voidptr, or compared, or passed to a C function, but no null
+	 reference.  */
+      if (expected && unalias (expected)->kind == TK_PTR
+	  && !null_allowed (fc, e))
+	{
+	  error_at (e->loc, "%<nil%> is only allowed in %<unsafe%> code");
+	  r = error_value ();
+	  break;
+	}
       if (expected && is_ptr_like (expected))
 	r = Value (fold_convert (gcc_type (expected), null_pointer_node),
 		   expected);
@@ -4009,6 +4137,13 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		break;
 	      }
 	  }
+	/* A nil or a 0 compared with a reference.  */
+	size_t n_null_ok = fc.null_ok.size ();
+	if (e->op == T_EQ || e->op == T_NE)
+	  {
+	    fc.null_ok.push_back (strip_parens (e->a));
+	    fc.null_ok.push_back (strip_parens (e->b));
+	  }
 	/* `.read | .write` where a flag enum is expected.  */
 	Value a = lower_expr (fc, e->a,
 			      expected && unalias (expected)->kind == TK_ENUM
@@ -4034,6 +4169,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
 	  a = lower_expr (fc, e->a, b.type);
 	r = build_binop (fc, e->op, a, b, e->loc);
+	fc.null_ok.resize (n_null_ok);
 	break;
       }
     case E_IS:
@@ -4115,7 +4251,10 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    r.noreturn = v.noreturn;
 	  }
 	else
-	  r = v;
+	  {
+	    r = v;
+	    r.unsafe_value = true;
+	  }
 	break;
       }
     case E_TYPEOF:

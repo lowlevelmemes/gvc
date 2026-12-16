@@ -33,6 +33,11 @@ struct Value
   /* A mut parameter, receiver or loop variable, or an interface smartcast
      to its concrete type, which refers to a value elsewhere.  */
   bool mut_ref = false;
+  /* A literal 0 outside unsafe code, which does not become a null
+     reference.  */
+  bool null_const = false;
+  /* The value of an `unsafe { ... }` expression.  */
+  bool unsafe_value = false;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const
@@ -100,6 +105,9 @@ public:
   std::vector<LoopInfo> loops;
   std::vector<tree> vars;	/* All locals.  */
   int unsafe_depth = 0;
+  /* A nil compared with a reference, or passed to a C function, which may
+     be a null reference outside unsafe code.  */
+  std::vector<Expr *> null_ok;
   bool discard = false;		/* Throw-away lowering (for typing).  */
   /* Closures.  */
   tree static_chain = NULL_TREE;
