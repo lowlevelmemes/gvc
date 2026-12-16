@@ -85,6 +85,23 @@ is_builtin_type_name (const std::string &s)
   return false;
 }
 
+/* Whether E is written like a conversion to a type, Type(x): a call of
+   a capitalized name, of a module's capitalized name, of a C type or of
+   a primitive type, with one argument.  */
+
+static bool
+looks_like_cast (Expr *e)
+{
+  if (e->kind != E_CALL || !e->a || e->args.size () != 1)
+    return false;
+  Expr *c = e->a;
+  if (c->kind == E_SELECTOR && c->a && c->a->kind == E_IDENT)
+    return is_upper_name (c->name);
+  if (c->kind != E_IDENT)
+    return false;
+  return is_upper_name (c->name) || is_builtin_type_name (c->name);
+}
+
 class Parser
 {
 public:
@@ -2606,6 +2623,21 @@ Parser::parse_unary ()
 	Expr *e = new_expr (E_PREFIX, l);
 	e->op = T_AMP;
 	e->a = parse_unary ();
+	/* &Type(x).field, &Type(x)[i] and &Type(x).method(): the & makes
+	   the conversion a pointer cast, whose result the selector, index
+	   or call then applies to, as in `&char(p).vstring()`.  */
+	Expr *r = e->a;
+	Expr **base = nullptr;
+	if (r->kind == E_SELECTOR || r->kind == E_INDEX)
+	  base = &r->a;
+	else if (r->kind == E_CALL && r->a && r->a->kind == E_SELECTOR)
+	  base = &r->a->a;
+	if (base && *base && looks_like_cast (*base))
+	  {
+	    e->a = *base;
+	    *base = e;
+	    return r;
+	  }
 	return e;
       }
     case T_POW:
