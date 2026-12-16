@@ -2612,6 +2612,20 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   }
   if (op == T_SHL || op == T_SHR || op == T_USHR)
     {
+      /* A shift of literals is a literal, as their other operations are:
+	 `x |= 1 << 13` takes the type of x.  */
+      if (ta->kind == TK_INT_LIT && tb->kind == TK_INT_LIT && op != T_USHR
+	  && TREE_CODE (a.t) == INTEGER_CST && TREE_CODE (b.t) == INTEGER_CST
+	  && tree_fits_uhwi_p (b.t) && tree_to_uhwi (b.t) < 64)
+	{
+	  widest_int w = wi::to_widest (a.t);
+	  unsigned n = tree_to_uhwi (b.t);
+	  w = op == T_SHL ? wi::lshift (w, n) : wi::arshift (w, n);
+	  if (wi::fits_shwi_p (w))
+	    return Value (wide_int_to_tree (gcc_type (bt.i64), w), bt.int_lit);
+	  if (wi::ltu_p (w, wi::lshift (widest_int (1), 64)))
+	    return Value (wide_int_to_tree (gcc_type (bt.u64), w), bt.int_lit);
+	}
       Value r = build_shift (fc, op, a, b, loc);
       /* `>>>` on an i128 reads its bits as a u128.  */
       if (op == T_USHR && r.ok () && ta->kind == TK_INT && ta->bits == 128
@@ -3042,6 +3056,15 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	  {
 	    error_at (e->loc, "%<~%> needs an integer");
 	    return error_value ();
+	  }
+	/* The complement of a literal is a literal, which takes the type
+	   that the expression gives it: `x &= ~(1 << 2)`.  */
+	if (v.type->kind == TK_INT_LIT && TREE_CODE (v.t) == INTEGER_CST)
+	  {
+	    widest_int w = wi::bit_not (wi::to_widest (v.t));
+	    if (wi::fits_shwi_p (w))
+	      return Value (wide_int_to_tree (gcc_type (bt.i64), w),
+			    bt.int_lit);
 	  }
 	if (v.type->kind == TK_INT_LIT)
 	  v = default_literal (v);
