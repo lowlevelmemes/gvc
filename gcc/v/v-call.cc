@@ -606,7 +606,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       Expr *a = args[i];
       if (f->param_mut[i])
 	{
-	  if (!a->is_mut && !a->is_shared && !f->is_c && fc.unsafe_depth == 0)
+	  /* Also in unsafe code, as with the official V compiler.  */
+	  if (!a->is_mut && !a->is_shared && !f->is_c)
 	    error_at (a->loc, "function %qs takes a %<mut%> argument here; "
 			      "write %<mut %s%>", f->name.c_str (),
 		      expr_to_string (a).c_str ());
@@ -671,7 +672,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      ok = false;
 	      continue;
 	    }
-	  if (!v.is_mut && fc.unsafe_depth == 0)
+	  if (!v.is_mut && !f->is_c)
 	    error_at (a->loc, "%qs is immutable, it cannot be passed as a "
 			      "%<mut%> argument", expr_to_string (a).c_str ());
 	  if (unalias (v.type) != unalias (pt) && !type_has_generic (pt))
