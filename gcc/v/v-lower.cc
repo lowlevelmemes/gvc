@@ -830,6 +830,7 @@ emit_fn_body (FnInfo *f)
 	{
 	  LocalVar *lv = fc.declare (r.name, rt_, p, true, r.loc);
 	  lv->is_ref = true;
+	  lv->is_mut_param = r.is_mut;
 	}
       else
 	fc.declare (r.name, rt_, p, false, r.loc);
@@ -849,6 +850,7 @@ emit_fn_body (FnInfo *f)
 	{
 	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
 	  lv->is_ref = true;
+	  lv->is_mut_param = true;
 	}
       else if (is_heap_local (pd.name))
 	{

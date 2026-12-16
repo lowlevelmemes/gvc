@@ -680,8 +680,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       Value r (v.t, to);
       r.lvalue = v.lvalue;
       r.is_mut = v.is_mut;
+      r.mut_ref = v.mut_ref;
       return r;
     }
+  /* A mut parameter or receiver refers to the caller's value: it passes
+     where a reference to it, or a voidptr, is expected, as with the
+     official V compiler.  */
+  if (v.mut_ref && v.lvalue
+      && ((t->kind == TK_PTR && unalias (t->elem) == f)
+	  || t->kind == TK_VOIDPTR))
+    return Value (fold_convert (gt, addr_of (fc, v)), to);
   /* A reference passes where a value is expected.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
       && t->kind != TK_VOIDPTR && t->kind != TK_IFACE)
@@ -974,6 +982,7 @@ local_value (FnCtx &fc, LocalVar *lv)
       Value r (build_simple_mem_ref (lv->decl), lv->type);
       r.lvalue = true;
       r.is_mut = lv->is_mut;
+      r.mut_ref = lv->is_mut_param;
       return r;
     }
   Value r (lv->decl, lv->type);
