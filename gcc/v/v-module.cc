@@ -785,6 +785,70 @@ setup_current_module (unsigned n, const char **names)
 
 Module *setup_script (Module *m);
 
+/* Whether TEXT has the identifier NAME, followed by a dot if DOT.  */
+
+static bool
+mentions (const std::string &text, const std::string &name, bool dot)
+{
+  for (size_t pos = text.find (name); pos != std::string::npos;
+       pos = text.find (name, pos + 1))
+    {
+      if (pos > 0 && (ISALNUM (text[pos - 1]) || text[pos - 1] == '_'
+		      || text[pos - 1] == '.'))
+	continue;
+      size_t end = pos + name.size ();
+      if (dot ? end < text.size () && text[end] == '.'
+	      : end >= text.size () || !(ISALNUM (text[end]) || text[end] == '_'))
+	return true;
+    }
+  return false;
+}
+
+/* Warn, as the official V compiler does, about the modules that a file of
+   the module being compiled imports without using them: whose names it
+   does not use to refer to anything, and none of whose imported symbols
+   it uses.  */
+
+static void
+warn_unused_imports (Module *m)
+{
+  if (m->is_vlib)
+    return;
+  for (auto *fu : m->files)
+    {
+      std::string text, rest;
+      if (!read_file (fu->path, text))
+	continue;
+      /* Leave the import lines out.  */
+      size_t start = 0;
+      while (start < text.size ())
+	{
+	  size_t nl = text.find ('\n', start);
+	  if (nl == std::string::npos)
+	    nl = text.size ();
+	  size_t b = start;
+	  while (b < nl && (text[b] == ' ' || text[b] == '\t'))
+	    b++;
+	  if (text.compare (b, 7, "import ") != 0)
+	    rest.append (text, start, nl - start).append ("\n");
+	  start = nl + 1;
+	}
+      for (auto &imp : fu->imports)
+	{
+	  if (imp.alias == "_" || imp.alias.empty ())
+	    continue;
+	  bool used = mentions (rest, imp.alias, true);
+	  for (auto &sym : imp.symbols)
+	    used |= mentions (rest, sym, false);
+	  if (!used)
+	    warning_at (imp.loc, 0, "module %qs is imported but never used; "
+			"use %<import %s as _%> to silence this warning, or "
+			"remove the unused import line", imp.path.c_str (),
+			imp.path.c_str ());
+	}
+    }
+}
+
 void
 collect_current_module (Module *m)
 {
@@ -795,6 +859,7 @@ collect_current_module (Module *m)
   m->loading = false;
   for (auto *fu : m->files)
     build_file_scope (fu);
+  warn_unused_imports (m);
   collect_pass1 (m);
   collect_pass2 (m);
   comp.module_order.push_back (m);
@@ -1184,6 +1249,12 @@ register_fn (Module *m, FnDecl *fd)
     f->symbol = "main__main";
   else
     f->symbol = pre + fd->name;
+  /* As with the official V compiler, a function does not have the name
+     of a module that its file imports.  */
+  if (m->is_current && fd->file && !fd->is_c
+      && file_scope (fd->file).aliases.count (fd->name))
+    error_at (fd->loc, "duplicate of an import symbol %qs",
+	      fd->name.c_str ());
   if (m->fns.count (fd->name))
     {
       FnInfo *prev = m->fns[fd->name];

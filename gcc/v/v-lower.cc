@@ -121,6 +121,31 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
   return lv;
 }
 
+/* As with the official V compiler, a parameter, a receiver or a variable
+   that `:=` declares in FILE does not have the name of a module that FILE
+   imports, or that of its own module, which is not nested.  */
+
+static void
+check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
+		   location_t loc)
+{
+  if (name.empty () || name == "_" || !fc.mod || fc.mod->is_vlib
+      || loc == UNKNOWN_LOCATION)
+    return;
+  static std::set<location_t> reported;
+  if (file && file_scope (file).aliases.count (name))
+    {
+      if (reported.insert (loc).second)
+	error_at (loc, "duplicate of an import symbol %qs", name.c_str ());
+    }
+  else if (name == fc.mod->name
+	   && fc.mod->path.find ('.') == std::string::npos)
+    {
+      if (reported.insert (loc).second)
+	error_at (loc, "duplicate of a module name %qs", name.c_str ());
+    }
+}
+
 LocalVar *
 FnCtx::lookup_var (const std::string &name)
 {
@@ -827,6 +852,7 @@ emit_fn_body (FnInfo *f)
   if (f->recv && !f->is_static_method)
     {
       Param &r = f->decl->receiver;
+      check_import_name (fc, f->decl->file, r.name, r.loc);
       tree p = add_parm (r.name, r.loc);
       VType *rt_ = f->recv;
       bool explicit_ptr = r.type && r.type->kind == TR_PTR;
@@ -852,6 +878,7 @@ emit_fn_body (FnInfo *f)
       tree p = add_parm (pd.name, pd.loc);
       if (pd.name.empty () || pd.name == "_")
 	continue;
+      check_import_name (fc, f->decl->file, pd.name, pd.loc);
       if (pd.is_shared)
 	{
 	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
@@ -1291,6 +1318,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	      error_at (l->loc, "expected a variable name");
 	      continue;
 	    }
+	  check_import_name (fc, fc.file, l->name, l->loc);
 	  tree val = build3 (COMPONENT_REF, TREE_TYPE (f), tmp, f, NULL_TREE);
 	  declare_local (fc, l->name, tt->elems[i], val, s->lhs_mut[i],
 			 l->loc);
@@ -1368,6 +1396,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  (void) lv;
 	  continue;
 	}
+      check_import_name (fc, fc.file, l->name, l->loc);
       if (l->name != "_" && fc.lookup_var (l->name))
 	{
 	  LocalVar *prev = fc.lookup_var (l->name);
