@@ -1304,7 +1304,11 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  error_at (s->rhs[i]->loc, "expression does not produce a value");
 	  v = error_value ();
 	}
-      if (v.ok () && (v.type->kind == TK_NONE || v.type->kind == TK_NIL))
+      /* A variable initialized with nil is a voidptr, as with the
+	 official V compiler.  */
+      if (v.ok () && v.type->kind == TK_NIL)
+	v = Value (null_pointer_node, bt.voidptr);
+      if (v.ok () && v.type->kind == TK_NONE)
 	{
 	  error_at (s->rhs[i]->loc, "cannot infer the type of %qs; use a "
 				    "cast such as %<?int(none)%>",
@@ -2435,6 +2439,9 @@ resolve_global (GlobalInfo *g)
       Value v = default_literal (lower_expr (fc, gd->value));
       fc.pop_stmts ();
       g->type = v.ok () ? v.type : bt.err;
+      /* A global initialized with nil is a voidptr.  */
+      if (g->type->kind == TK_NIL)
+	g->type = bt.voidptr;
     }
   else
     g->type = bt.err;
