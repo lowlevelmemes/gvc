@@ -90,9 +90,22 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
   v_int ncap = a->cap > 0 ? a->cap : 2;
   while (ncap < cap)
     ncap *= 2;
-  void *nd = alloc_elems (ncap, esize, a->flags & F_NOSCAN);
-  if (a->len > 0)
-    __builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
+  void *nd;
+  if (__v_gc_mode == 1 && a->data && a->cap > 0 && !(a->flags & F_SLICE))
+    {
+      /* Without a garbage collector, the elements move, as with the
+	 official V compiler's -gc none, rather than leaking their old
+	 storage.  */
+      nd = __v_realloc (a->data, a->cap * esize, ncap * esize);
+      __builtin_memset ((uint8_t *) nd + a->cap * esize, 0,
+			(size_t) ((ncap - a->cap) * esize));
+    }
+  else
+    {
+      nd = alloc_elems (ncap, esize, a->flags & F_NOSCAN);
+      if (a->len > 0)
+	__builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
+    }
   a->data = nd;
   a->cap = ncap;
   a->flags &= ~F_SLICE;
