@@ -2134,6 +2134,16 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	break;
     }
   VType *t = unalias (base.type);
+  /* As with the official V compiler, a negative literal does not index an
+     array, a string or a pointer (a#[-1..] slices from the end).  */
+  if (!e->flag && e->b && e->b->kind == E_PREFIX && e->b->op == T_MINUS
+      && e->b->a && e->b->a->kind == E_INT
+      && (t->kind == TK_ARRAY || t->kind == TK_FIXED || t->kind == TK_STRING
+	  || t->kind == TK_PTR))
+    {
+      error_at (e->b->loc, "negative index %<-%s%>", e->b->a->name.c_str ());
+      return error_value ();
+    }
   /* `t[1..3, ..]`: an overloaded [] taking SliceIndex or []SliceIndex.  */
   if ((t->kind == TK_STRUCT || base.type->kind == TK_ALIAS) && !want_lvalue)
     if (FnInfo *ov = find_method (base.type, "[]", nullptr))
