@@ -690,6 +690,10 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       && ((t->kind == TK_PTR && unalias (t->elem) == f)
 	  || t->kind == TK_VOIDPTR))
     return Value (fold_convert (gt, addr_of (fc, v)), to);
+  if (v.mut_ref && v.lvalue && t->kind == TK_PTR
+      && unalias (t->elem)->kind == TK_IFACE)
+    return convert_to (fc, Value (addr_of (fc, v), ptr_to (v.type)), to,
+		       loc, ctx);
   /* A reference passes where a value is expected.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
       && t->kind != TK_VOIDPTR && t->kind != TK_IFACE)
@@ -746,6 +750,18 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (f->kind == TK_PTR)
 	{
 	  VType *fe = unalias (f->elem), *te = unalias (t->elem);
+	  /* A reference to a value passes where a reference to an
+	     interface that it implements is expected as a reference to an
+	     interface value that refers to it, as with the official V
+	     compiler.  */
+	  if (te->kind == TK_IFACE && fe->kind != TK_IFACE
+	      && fe->kind != TK_VOID)
+	    {
+	      Value iv = to_iface (fc, v, t->elem, loc);
+	      if (!iv.ok ())
+		return error_value ();
+	      return Value (fold_convert (gt, heap_box (fc, iv).t), to);
+	    }
 	  if (fe == te || te->kind == TK_VOID || fe->kind == TK_VOID
 	      || fc.unsafe_depth > 0
 	      || (fe->kind == TK_INT && te->kind == TK_INT
