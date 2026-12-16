@@ -1237,6 +1237,22 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	    return v;
 	  }
       }
+  /* Globals of modules that no loaded module imports.  */
+  if (!lookup_fn_in (fc.mod, n))
+    if (Module *m = load_module_declaring_global (n, e->loc))
+      if (GlobalInfo *g = find_global (m, n))
+	{
+	  if (is_error (g->type))
+	    return error_value ();
+	  if (!g->decl || !g->decl->is_const)
+	    if (tree t = ctfe_forbid (fc, e->loc, "use the global variable "
+						  + n))
+	      fc.add (t);
+	  Value v (g->var, g->type);
+	  v.lvalue = true;
+	  v.is_mut = true;
+	  return v;
+	}
   /* Functions as values.  */
   if (FnInfo *f = lookup_fn_in (fc.mod, n))
     return fn_value (fc, f, e);

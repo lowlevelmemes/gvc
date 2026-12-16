@@ -582,6 +582,142 @@ load_module (const std::string &path, location_t loc)
   return m;
 }
 
+/* The globals that the modules of the program which are not loaded
+   declare: global name -> module paths.  A global's name is visible in
+   every module of a program, including the modules that do not import
+   the module that declares it, as with the official V compiler, which
+   compiles the whole program at once.  gvc compiles one module at a
+   time, so it looks for such a global in the directories of the
+   program's modules (those of the -I directories, then those under the
+   directory of the source files), not in the V library.  */
+
+static std::map<std::string, std::vector<std::string> > *program_globals;
+
+static bool
+module_dir_name (const std::string &n)
+{
+  if (n.empty () || !(ISALPHA (n[0]) || n[0] == '_'))
+    return false;
+  for (char c : n)
+    if (!ISALNUM (c) && c != '_')
+      return false;
+  return true;
+}
+
+static std::string
+real_dir (const std::string &dir)
+{
+  char *rp = realpath (dir.c_str (), nullptr);
+  std::string r = rp ? rp : dir;
+  free (rp);
+  return r;
+}
+
+static void
+scan_program_globals (const std::string &dir, const std::string &prefix,
+		      std::set<std::string> &seen, int depth)
+{
+  if (depth > 16)
+    return;
+  DIR *d = opendir (dir.c_str ());
+  if (!d)
+    return;
+  std::vector<std::string> files, subdirs;
+  while (struct dirent *de = readdir (d))
+    {
+      std::string n = de->d_name;
+      if (n.empty () || n[0] == '.')
+	continue;
+      if (ends_with (n, ".v"))
+	files.push_back (n);
+      else if (module_dir_name (n) && is_dir (dir + "/" + n))
+	subdirs.push_back (n);
+    }
+  closedir (d);
+  std::sort (files.begin (), files.end ());
+  std::sort (subdirs.begin (), subdirs.end ());
+  if (!prefix.empty () && !files.empty () && seen.insert (real_dir (dir)).second)
+    for (auto &n : files)
+      {
+	if (!file_selected (n, files))
+	  continue;
+	std::string buf;
+	if (!read_file (dir + "/" + n, buf)
+	    || buf.find ("__global") == std::string::npos)
+	  continue;
+	FileUnit *fu = parse_one_file (dir + "/" + n);
+	if (!fu)
+	  continue;
+	for (Decl *dl : fu->decls)
+	  if (dl->kind == D_GLOBAL)
+	    {
+	      auto &paths = (*program_globals)[dl->name];
+	      if (std::find (paths.begin (), paths.end (), prefix)
+		  == paths.end ())
+		paths.push_back (prefix);
+	    }
+      }
+  for (auto &sd : subdirs)
+    scan_program_globals (dir + "/" + sd,
+			  prefix.empty () ? sd : prefix + "." + sd, seen,
+			  depth + 1);
+}
+
+/* Find the globals of the program's modules that are not loaded.  */
+
+static void
+scan_program ()
+{
+  if (!program_globals)
+    {
+      program_globals = new std::map<std::string, std::vector<std::string> >;
+      std::set<std::string> seen;
+      /* The modules that are loaded are known already.  */
+      for (auto &kv : comp.modules)
+	if (!kv.second->dir.empty ())
+	  seen.insert (real_dir (kv.second->dir));
+      for (size_t i = 1; i < comp.search_dirs.size (); i++)
+	if (!comp.lib_dirs[i])
+	  scan_program_globals (comp.search_dirs[i], "", seen, 0);
+      if (!comp.search_dirs.empty () && !comp.lib_dirs[0])
+	scan_program_globals (comp.search_dirs[0], "", seen, 0);
+    }
+}
+
+/* Whether a module of the program, loaded or not, declares the global
+   NAME.  */
+
+bool
+program_declares_global (const std::string &name)
+{
+  for (auto *m : comp.module_order)
+    if (m->globals.count (name))
+      return true;
+  if (comp.current && comp.current->globals.count (name))
+    return true;
+  scan_program ();
+  return program_globals->count (name) != 0;
+}
+
+/* Load the module of the program that declares the global NAME, when no
+   module that is loaded does, and return it, or null.  */
+
+Module *
+load_module_declaring_global (const std::string &name, location_t loc)
+{
+  scan_program ();
+  auto it = program_globals->find (name);
+  if (it == program_globals->end ())
+    return nullptr;
+  for (auto &path : it->second)
+    {
+      Module *m = load_module (path, loc);
+      if (m && m->globals.count (name))
+	return m;
+    }
+  return nullptr;
+}
+
 /* Set up the module being compiled from the files on the command line.  */
 
 static Module *
@@ -626,6 +762,17 @@ setup_current_module (unsigned n, const char **names)
   m->is_current = true;
   m->dir = dir_of (files[0]->path);
   m->loading = true;
+  /* A module of the V library is compiled into libv.  */
+  {
+    std::string rd = real_dir (m->dir);
+    for (size_t i = 0; i < comp.search_dirs.size (); i++)
+      if (comp.lib_dirs[i])
+	{
+	  std::string ld = real_dir (comp.search_dirs[i]) + "/";
+	  if (rd.compare (0, ld.size (), ld) == 0)
+	    m->is_vlib = true;
+	}
+  }
   for (auto *fu : files)
     {
       fu->mod = m;
