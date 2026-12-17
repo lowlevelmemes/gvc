@@ -4203,6 +4203,10 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (x->kind == E_CALL && x->args.size () == 1 && x->a)
 	  {
 	    VType *t = nullptr;
+	    /* &Type[T](expr): the type arguments, which the call has.  */
+	    if (!x->targs.empty () && x->a->targs.empty ()
+		&& (x->a->kind == E_IDENT || x->a->kind == E_SELECTOR))
+	      x->a->targs = x->targs;
 	    /* &Iface(nil) and &Sum(nil) are null references, as with the
 	       official V compiler, rather than references to empty
 	       values.  */

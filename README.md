@@ -150,3 +150,6 @@ stay, as they only change what programs with undefined behaviour do.
 - Compile-time type expressions, such as `typeof(x).payload_type`, are
   types in `$zero` and `$new`, but not in types written around them, as
   in `[]typeof(x).payload_type{}`.
+- The methods of a generic interface used without type arguments, as the
+  values of a `map[string]Store` of `Store[A]` and `Store[B]`, cannot be
+  called with arguments of its type parameters.
