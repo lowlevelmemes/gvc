@@ -2217,6 +2217,31 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
   return error_value ();
 }
 
+/* Whether the array R, the receiver of CALL, may be sorted in place by
+   the method NAME: if not, reports an error.  */
+
+static bool
+sorts_in_place_ok (FnCtx &fc, const Value &r, Expr *call,
+		   const std::string &name)
+{
+  Expr *recv = call->a && call->a->kind == E_SELECTOR ? call->a->a : call->a;
+  if (!r.lvalue)
+    {
+      error_at (call->loc, "%qs needs a mutable array", name.c_str ());
+      return false;
+    }
+  if (fc.unsafe_depth > 0 || fc.discard)
+    return true;
+  if (!r.is_mut)
+    {
+      error_at (call->loc, "%qs is immutable, declare it with %<mut%>",
+		expr_to_string (recv).c_str ());
+      return false;
+    }
+  check_alias_elements (fc, recv);
+  return true;
+}
+
 Value
 builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 		std::vector<Expr *> &args, VType *expected, bool *handled)
@@ -2337,6 +2362,14 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	return Value (build_call_n (rt ("__v_map_len"), 1, m), bt.int_);
       if (name == "clone" && args.empty ())
 	return Value (build_call_n (rt ("__v_map_clone"), 1, m), r.type);
+      if ((name == "move" || name == "delete" || name == "clear")
+	  && !r.is_mut && fc.unsafe_depth == 0 && !fc.discard)
+	{
+	  error_at (loc, "%qs is immutable, declare it with %<mut%>",
+		    expr_to_string (call->a && call->a->kind == E_SELECTOR
+				    ? call->a->a : call->a).c_str ());
+	  return error_value ();
+	}
       if (name == "move" && args.empty ())
 	return Value (m, r.type);
       if (name == "delete" && args.size () == 1)
@@ -2647,6 +2680,8 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  if (!check_sort_args (fc, name, et, args, loc))
 	    return error_value ();
 	  bool copy = name == "sorted";
+	  if (!copy && !sorts_in_place_ok (fc, r, call, name))
+	    return error_value ();
 	  Value target = r;
 	  if (copy)
 	    {
@@ -2769,6 +2804,8 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	}
       if (name == "sort_with_compare" && args.size () == 1)
 	{
+	  if (!sorts_in_place_ok (fc, r, call, name))
+	    return error_value ();
 	  Value fv = lower_expr (fc, args[0]);
 	  if (!fv.ok ())
 	    return fv;
@@ -2854,6 +2891,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    if (!r.is_mut && fc.unsafe_depth == 0)
 	      error_at (loc, "%qs is immutable, declare it with %<mut%>",
 			expr_to_string (call->a->a).c_str ());
+	    /* Methods that change the elements in place.  */
+	    if (name == "insert" || name == "prepend" || name == "delete"
+		|| name == "delete_many" || name == "reverse_in_place")
+	      check_alias_elements (fc, call->a->a);
 	    return addr_of (fc, r);
 	  };
 	  if (name == "push" && args.size () == 1)

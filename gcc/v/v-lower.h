@@ -384,6 +384,7 @@ bool c_interop_code (FnCtx &fc);
 
 /* Aliases of immutable data (v-lower.cc).  */
 void check_alias_write (FnCtx &fc, Expr *lhs);
+void check_alias_elements (FnCtx &fc, Expr *recv);
 
 
 } // namespace vfe

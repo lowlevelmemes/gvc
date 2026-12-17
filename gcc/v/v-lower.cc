@@ -2325,6 +2325,28 @@ check_alias_write (FnCtx &fc, Expr *lhs)
 	      expr_to_string (x->a).c_str ());
 }
 
+/* As for writes through it, refuse outside unsafe to modify in place the
+   elements of RECV, which a variable that shares the arrays or maps of an
+   immutable value holds.  */
+
+void
+check_alias_elements (FnCtx &fc, Expr *recv)
+{
+  if (fc.unsafe_depth > 0 || fc.discard || !recv)
+    return;
+  Expr *root = recv;
+  while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
+		  || root->kind == E_INDEX))
+    root = root->a;
+  if (!root || root->kind != E_IDENT)
+    return;
+  LocalVar *lv = fc.lookup_var (root->name);
+  if (lv && lv->aliases_immutable)
+    error_at (recv->loc, "%qs aliases mutable data from an immutable value, "
+	      "clone it first (or use %<unsafe%>)",
+	      expr_to_string (recv).c_str ());
+}
+
 /* As V's documentation has it, a mutable variable cannot be a reference
    to an immutable value, RHS.  */
 
@@ -3434,6 +3456,15 @@ lower_for_in (FnCtx &fc, Stmt *s)
       coll = deref (coll);
       ct = unalias (coll.type);
       need_lvalue = true;
+    }
+  /* As V's documentation has it, changing the elements while looping needs
+     a mutable collection.  */
+  if (s->val_mut && fc.unsafe_depth == 0 && !fc.discard)
+    {
+      if (coll.lvalue && !coll.is_mut)
+	error_at (src->loc, "%qs is immutable, it cannot be changed",
+		  expr_to_string (src).c_str ());
+      check_alias_elements (fc, src);
     }
   tree top, brk, cont;
   if (ct->kind == TK_ARRAY || ct->kind == TK_FIXED || ct->kind == TK_STRING)
