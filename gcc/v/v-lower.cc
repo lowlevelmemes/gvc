@@ -4328,6 +4328,11 @@ resolve_const (ConstInfo *c)
 	{
 	  std::string sym = (c->mod->cprefix.empty () ? std::string ("")
 			     : c->mod->cprefix + "__") + c->decl->name;
+	  /* As V's documentation has it, `const value = value()` may name
+	     a function of the constant's name; as with the official
+	     compiler, such a constant is _const_mod__name.  */
+	  if (c->mod->fns.count (c->decl->name))
+	    sym = "_const_" + sym;
 	  c->var = global_var_decl (sym, gcc_type (c->type),
 				    !c->mod->is_current);
 	  /* A constant whose value is constant data, such as a fixed array
