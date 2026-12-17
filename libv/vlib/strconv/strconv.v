@@ -264,26 +264,6 @@ pub fn atou(s string) !u32 {
 	return u32(atou_common(s, max_u32)!)
 }
 
-// atof64 parses `s` as a float.
-pub fn atof64(s string) !f64 {
-	mut ok := false
-	v := C.__v_parse_f64(s.str, s.len, &ok)
-	if !ok {
-		return error('strconv.atof64: parsing "${s}": invalid syntax')
-	}
-	return v
-}
-
-// atof32 parses `s` as an f32.
-pub fn atof32(s string) !f32 {
-	return f32(atof64(s)!)
-}
-
-// atof_quick parses `s` as a float, returning 0 on errors.
-pub fn atof_quick(s string) f64 {
-	return atof64(s) or { 0.0 }
-}
-
 // format_int returns `n` in base `radix` (2 to 36).
 pub fn format_int(n i64, radix int) string {
 	if radix < 2 || radix > 36 {
@@ -361,8 +341,3 @@ pub fn f32_to_str_l(f f32) string {
 	return sci_to_decimal(f32_to_str(f, 8))
 }
 
-// f64_to_str_lnd returns `f` in decimal notation with `dec_digit` digits
-// after the point.
-pub fn f64_to_str_lnd(f f64, dec_digit int) string {
-	return C.__v_fmt_float(f, `f`, dec_digit, 0, 0, 0)
-}
