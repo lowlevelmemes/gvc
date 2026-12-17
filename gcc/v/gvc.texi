@@ -164,8 +164,11 @@ skipped.  Files named on the command line are always compiled.
 Select how the program manages heap memory.  With @samp{boehm}, the
 default, memory is managed by the Boehm-Demers-Weiser garbage collector
 (@code{libgc}); with @samp{none}, it is allocated with @code{malloc}
-and never collected, like @option{-gc none} of the official V compiler.
-This only matters for the module that contains @code{fn main}.
+and never collected, like @option{-gc none} of the official V compiler,
+except that a growing array leaves its old storage, which copies of the
+array share, instead of freeing it: only code that frees memory itself,
+in @code{unsafe}, does.  This only matters for the module that contains
+@code{fn main}.
 
 @opindex fbounds-check
 @opindex fno-bounds-check
