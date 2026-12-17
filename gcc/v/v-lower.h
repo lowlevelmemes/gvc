@@ -133,6 +133,8 @@ public:
   std::map<std::string, tree> labels;
   /* For `$res()`.  */
   bool in_defer = false;
+  /* The value of the return statement being lowered.  */
+  Expr *return_value = nullptr;
   int anon_counter = 0;
   /* Comptime $for bindings: name -> value description.  */
   struct ComptimeBinding

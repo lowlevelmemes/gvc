@@ -1804,7 +1804,10 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	else
 	  {
 	    VType *want = rt_;
+	    Expr *saved_rv = fc.return_value;
+	    fc.return_value = s->rhs[0];
 	    v = lower_expr (fc, s->rhs[0], want);
+	    fc.return_value = saved_rv;
 	    if (!v.ok ())
 	      break;
 	    if (v.noreturn)

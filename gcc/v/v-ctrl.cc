@@ -872,6 +872,49 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 		  v.type->name.c_str ());
       return error_value ();
     }
+  if (e->or_kind != OR_BLOCK)
+    {
+      /* As with the official V compiler, ? propagates an option and ! a
+	 result, out of a function that returns the same, or out of main,
+	 which panics.  */
+      std::string src = expr_to_string (x);
+      if (e->or_kind == OR_PROPAGATE_OPT && t->kind == TK_RESULT)
+	{
+	  error_at (e->loc, "propagating a Result like an Option is "
+			    "deprecated, use %<%s!%> instead of %<%s?%>",
+		    src.c_str (), src.c_str ());
+	  return error_value ();
+	}
+      if (e->or_kind == OR_PROPAGATE_RES && t->kind == TK_OPTION)
+	{
+	  error_at (e->loc, "to propagate a Result, the call must also "
+			    "return a Result type");
+	  return error_value ();
+	}
+      VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
+      bool in_main = fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
+		     && fc.fn->name == "main" && !fc.fn->recv;
+      const char *fname = fc.fn ? fc.fn->name.c_str () : "";
+      if (!in_main && t->kind == TK_OPTION && ret->kind != TK_OPTION)
+	{
+	  error_at (e->loc, "to propagate the Option call, %qs must return "
+			    "an Option", fname);
+	  return error_value ();
+	}
+      if (!in_main && t->kind == TK_RESULT && ret->kind != TK_RESULT)
+	{
+	  error_at (e->loc, "to propagate the Result call, %qs must return "
+			    "a Result", fname);
+	  return error_value ();
+	}
+      /* An option is returned as it is.  */
+      if (e == fc.return_value && t->kind == TK_OPTION)
+	{
+	  error_at (e->loc, "%<?%> is not needed, use %<return %s%>",
+		    src.c_str ());
+	  return error_value ();
+	}
+    }
   tree o = save_to_tmp (fc, v.t);
   if (!DECL_P (o))
     {
