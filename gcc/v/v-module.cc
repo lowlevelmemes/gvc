@@ -2064,6 +2064,22 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
 	  error_at (e->loc, "%qs is not an interface", et->name.c_str ());
 	  continue;
 	}
+      /* A generic interface embedded without type arguments in a generic
+	 interface takes those of the one that embeds it, as with the
+	 official V compiler: IFoo in `interface IBar[T] { IFoo }` is
+	 IFoo[T].  */
+      if (et->is_generic_template && ctx.subst
+	  && et->generic_params.size () <= t->elems.size ())
+	{
+	  std::vector<VType *> args;
+	  for (auto &gp : et->generic_params)
+	    {
+	      auto it = ctx.subst->find (gp);
+	      args.push_back (it != ctx.subst->end () ? it->second
+			      : generic_param_type (gp));
+	    }
+	  et = instantiate_struct (et, args, e->loc);
+	}
       resolve_iface (et);
       for (auto &f : et->iface->fields)
 	t->iface->fields.push_back (f);

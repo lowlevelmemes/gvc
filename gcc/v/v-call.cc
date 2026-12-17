@@ -415,6 +415,11 @@ static bool
 cast_call_p (FnCtx &fc, Expr *e)
 {
   VType *t = nullptr;
+  /* The type arguments of a call, f[T](x) or Type[T](x), are those of its
+     callee.  */
+  if (e->kind == E_CALL && e->a && !e->targs.empty () && e->a->targs.empty ()
+      && (e->a->kind == E_IDENT || e->a->kind == E_SELECTOR))
+    e->a->targs = e->targs;
   return (e->kind == E_CALL && e->a
 	  && !(e->a->kind == E_IDENT && fc.lookup_var (e->a->name))
 	  && is_type_name_expr (fc, e->a, &t) && t && !is_error (t));
@@ -1571,6 +1576,9 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
   /* Casts: T(x).  */
   {
     VType *t = nullptr;
+    if (!e->targs.empty () && callee->targs.empty ()
+	&& (callee->kind == E_IDENT || callee->kind == E_SELECTOR))
+      callee->targs = e->targs;
     bool local = callee->kind == E_IDENT && fc.lookup_var (callee->name);
     if (!local && is_type_name_expr (fc, callee, &t) && t && !is_error (t))
       {
