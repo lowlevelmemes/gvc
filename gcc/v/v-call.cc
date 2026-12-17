@@ -24,6 +24,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "gimple-expr.h"
 #include "function.h"
 #include "v-lower.h"
+#include "diagnostics/buffering.h"
 
 namespace vfe {
 
@@ -326,7 +327,7 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 /* Unify a parameter type containing generic placeholders with an
    argument type.  */
 
-static void
+void
 unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
 {
   if (!param || !arg)
@@ -387,6 +388,83 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
     default:
       break;
     }
+}
+
+/* The function type of A, a function literal or a lambda passed where
+   the function type WANT is expected, whose parameter types the other
+   arguments settled: what the type parameters of WANT can be inferred
+   from, or null.  */
+
+static VType *
+fn_arg_type (FnCtx &fc, Expr *a, VType *want)
+{
+  if (a->kind == E_FN_LIT)
+    {
+      FnDecl *fd = a->fn;
+      /* The type parameters of a generic literal stand for what the
+	 function it is written in has them stand for.  */
+      std::map<std::string, VType *> saved = fc.subst;
+      if (!fd->generic_params.empty ())
+	{
+	  std::map<std::string, VType *> binds;
+	  diagnostics::buffer quiet (*global_dc);
+	  diagnostics::buffer *sd = global_dc->get_diagnostic_buffer ();
+	  global_dc->set_diagnostic_buffer (&quiet);
+	  bool ok = bind_fn_lit_generics (fc, fd, want, a->loc, binds);
+	  global_dc->clear_diagnostic_buffer (quiet);
+	  global_dc->set_diagnostic_buffer (sd);
+	  if (!ok)
+	    return nullptr;
+	  for (auto &b : binds)
+	    fc.subst[b.first] = b.second;
+	}
+      std::vector<VType *> ps;
+      std::vector<bool> pm;
+      for (auto &p : fd->sig.params)
+	{
+	  VType *t = fc.resolve (p.type);
+	  if (p.is_variadic && unalias (t)->kind != TK_ARRAY)
+	    t = array_of (t);
+	  ps.push_back (t);
+	  pm.push_back (p.is_mut);
+	}
+      VType *r = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
+      fc.subst = saved;
+      return fn_type (ps, pm, r, false, false);
+    }
+  if (a->kind != E_LAMBDA || a->names.size () != want->params.size ())
+    return nullptr;
+  for (auto *p : want->params)
+    if (type_has_generic (p))
+      return nullptr;
+  /* The type of the body, with the parameters declared: only looked
+     at, what is wrong with it is reported when it is lowered for good.  */
+  diagnostics::buffer quiet (*global_dc);
+  diagnostics::buffer *saved = global_dc->get_diagnostic_buffer ();
+  global_dc->set_diagnostic_buffer (&quiet);
+  fc.push_stmts ();
+  fc.push_scope ();
+  for (size_t i = 0; i < a->names.size (); i++)
+    {
+      tree var = build_decl (a->loc, VAR_DECL, NULL_TREE,
+			     gcc_type (want->params[i]));
+      LocalVar *lv = fc.declare (a->names[i], want->params[i], var,
+				 i < want->param_mut.size ()
+				 && want->param_mut[i], a->loc);
+      if (lv)
+	lv->implicit = true;
+    }
+  bool saved_discard = fc.discard;
+  fc.discard = true;
+  Value v = lower_expr (fc, a->a);
+  fc.discard = saved_discard;
+  fc.pop_scope ();
+  fc.pop_stmts ();
+  global_dc->clear_diagnostic_buffer (quiet);
+  global_dc->set_diagnostic_buffer (saved);
+  if (!v.ok () || is_error (v.type))
+    return nullptr;
+  return fn_type (want->params, want->param_mut, v.type, false, false);
 }
 
 /* The parameter types of F as seen before instantiation.  */
@@ -1218,6 +1296,22 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		    at = unalias (at)->elem;
 		  unify (pt, at, inferred);
 		}
+	    }
+	  /* Then from the function literals and lambdas, whose parameter
+	     types the other arguments settle.  */
+	  for (size_t i = 0; i < args.size () && i < ps.size (); i++)
+	    {
+	      Expr *a = args[i];
+	      if ((a->kind != E_FN_LIT && a->kind != E_LAMBDA)
+		  || !type_has_generic (ps[i]))
+		continue;
+	      VType *pt = unalias (ps[i]);
+	      VType *want = unalias (substitute (pt, inferred));
+	      if (pt->kind != TK_FN || want->kind != TK_FN)
+		continue;
+	      VType *at = fn_arg_type (fc, a, want);
+	      if (at)
+		unify (pt, at, inferred);
 	    }
 	  if (f->variadic && args.size () > ps.size ())
 	    ;

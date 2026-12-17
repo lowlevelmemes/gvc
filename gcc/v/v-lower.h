@@ -249,6 +249,14 @@ private:
   FnCtx *prev_fc;
 };
 
+/* v-call.cc */
+void unify (VType *param, VType *arg, std::map<std::string, VType *> &out);
+
+/* v-ctrl.cc */
+bool bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected,
+			   location_t loc,
+			   std::map<std::string, VType *> &out);
+
 /* v-lower.cc */
 void check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
 		      ShadowKind kind, VType *type = nullptr);

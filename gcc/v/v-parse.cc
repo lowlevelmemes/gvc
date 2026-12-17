@@ -3525,7 +3525,12 @@ Parser::parse_fn_lit ()
   fd->file = fu_;
   fd->name = "anon";
   next (); /* fn */
-  if (at (T_LBRACKET))
+  /* `fn [T](...)`: type parameters without captures.  Captured
+     variables are never capitalised.  */
+  if (at (T_LBRACKET) && peek_kind () == T_NAME
+      && is_upper_name (peek ().val))
+    parse_generic_params (fd->generic_params, nullptr);
+  else if (at (T_LBRACKET))
     {
       /* Captures.  */
       next ();
@@ -3541,6 +3546,9 @@ Parser::parse_fn_lit ()
 	    break;
 	}
       expect (T_RBRACKET);
+      /* `fn [captures] [T](...)`.  */
+      if (at (T_LBRACKET))
+	parse_generic_params (fd->generic_params, nullptr);
     }
   parse_params (fd->sig, true);
   fd->sig.ret = parse_return_type ();

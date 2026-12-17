@@ -2887,11 +2887,87 @@ bound_method_closure (FnCtx &fc, Value obj, const std::string &name,
   return make_closure (fc, nullptr, ps, pm, ret, pnames, caps, call, loc);
 }
 
+/* The types that the type parameters of the function literal FD stand
+   for: those that make it the function type EXPECTED, as for the
+   parameters of a lambda, or else those of the type parameters of the
+   generic function it is written in, which it names again.  */
+
+bool
+bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected, location_t loc,
+		      std::map<std::string, VType *> &out)
+{
+  std::map<std::string, VType *> saved = fc.subst;
+  VType *fe = expected ? unalias (expected) : nullptr;
+  if (fe && fe->kind == TK_FN)
+    {
+      for (auto &g : fd->generic_params)
+	fc.subst[g] = generic_param_type (g);
+      std::vector<VType *> ps;
+      std::vector<bool> pm;
+      for (auto &p : fd->sig.params)
+	{
+	  ps.push_back (fc.resolve (p.type));
+	  pm.push_back (p.is_mut);
+	}
+      VType *r = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
+      fc.subst = saved;
+      unify (fn_type (ps, pm, r, false, false), fe, out);
+      /* What only the unsettled type parameters of a generic callee
+	 stand for is not known yet.  */
+      for (auto it = out.begin (); it != out.end ();)
+	if (type_has_generic (it->second))
+	  it = out.erase (it);
+	else
+	  ++it;
+    }
+  /* A generic function type, such as Conv[int] of `type Conv[T] =
+     fn (string) T`, gives its type arguments to the type parameters of
+     the same names.  */
+  for (VType *t = expected; t && t->kind == TK_ALIAS; t = t->elem)
+    if (t->generic_of)
+      for (size_t i = 0; i < t->generic_of->generic_params.size ()
+			 && i < t->elems.size (); i++)
+	if (!out.count (t->generic_of->generic_params[i]))
+	  for (auto &g : fd->generic_params)
+	    if (g == t->generic_of->generic_params[i])
+	      out[g] = t->elems[i];
+  bool ok = true;
+  for (auto &g : fd->generic_params)
+    {
+      if (out.count (g))
+	continue;
+      auto it = saved.find (g);
+      if (it != saved.end ())
+	out[g] = it->second;
+      else
+	{
+	  error_at (loc, "cannot infer the generic parameter %qs of the "
+			 "anonymous function", g.c_str ());
+	  ok = false;
+	}
+    }
+  return ok;
+}
+
 Value
 lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
 {
-  (void) expected;
   FnDecl *fd = e->fn;
+  if (!fd->generic_params.empty ())
+    {
+      std::map<std::string, VType *> binds;
+      if (!bind_fn_lit_generics (fc, fd, expected, e->loc, binds))
+	return error_value ();
+      std::map<std::string, VType *> saved = fc.subst;
+      for (auto &b : binds)
+	fc.subst[b.first] = b.second;
+      std::vector<std::string> gp;
+      gp.swap (fd->generic_params);
+      Value v = lower_fn_lit (fc, e, expected);
+      fd->generic_params.swap (gp);
+      fc.subst = saved;
+      return v;
+    }
   std::vector<VType *> ptypes;
   std::vector<bool> pmut;
   std::vector<std::string> pnames;
