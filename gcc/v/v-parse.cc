@@ -3534,6 +3534,19 @@ Parser::parse_select_expr ()
       e->selects.push_back (br);
     }
   expect (T_RBRACE);
+  /* As in the official compiler, a select waits for a time or not at
+     all.  */
+  const SelectBranch *els = nullptr, *tmo = nullptr;
+  for (const SelectBranch &br : e->selects)
+    {
+      if (br.is_else && !els)
+	els = &br;
+      if (br.timeout && !tmo)
+	tmo = &br;
+    }
+  if (els && tmo)
+    error_at (els->loc, "a timeout and %<else%> are mutually exclusive "
+		       "%<select%> branches");
   return e;
 }
 
