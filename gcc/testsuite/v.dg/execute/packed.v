@@ -24,3 +24,6 @@ fn main() {
 	p.address++
 	println(p.address)
 }
+
+// { dg-do run }
+// { dg-output-file "packed.out" }

@@ -25,3 +25,6 @@ fn main() {
 	println(keep.val)
 	println(m == unsafe { nil })
 }
+
+// { dg-do run }
+// { dg-output-file "mut-ptr-arg.out" }

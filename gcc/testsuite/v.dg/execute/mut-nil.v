@@ -18,3 +18,6 @@ fn main() {
 	println(f(mut t))
 	println(t.sec)
 }
+
+// { dg-do run }
+// { dg-output-file "mut-nil.out" }

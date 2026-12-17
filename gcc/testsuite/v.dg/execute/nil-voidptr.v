@@ -11,3 +11,6 @@ fn main() {
 	bitmap = voidptr(u64(32))
 	println(u64(bitmap))
 }
+
+// { dg-do run }
+// { dg-output-file "nil-voidptr.out" }

@@ -78,3 +78,6 @@ fn main() {
 		}
 	}
 }
+
+// { dg-do run }
+// { dg-output-file "shared-map-1.out" }

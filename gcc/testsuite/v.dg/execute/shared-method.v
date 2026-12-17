@@ -27,3 +27,6 @@ fn main() {
 		println(c.n)
 	}
 }
+
+// { dg-do run }
+// { dg-output-file "shared-method.out" }

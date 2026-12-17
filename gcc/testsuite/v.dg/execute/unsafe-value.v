@@ -17,3 +17,6 @@ fn main() {
 	}
 	println(y)
 }
+
+// { dg-do run }
+// { dg-output-file "unsafe-value.out" }

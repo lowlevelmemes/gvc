@@ -14,3 +14,6 @@ fn main() {
 	unsafe { C.memset(&buf[0], 65, 2) }
 	println(buf[1])
 }
+
+// { dg-do run }
+// { dg-output-file "c-decls.out" }

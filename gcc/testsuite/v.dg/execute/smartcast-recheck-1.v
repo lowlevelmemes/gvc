@@ -104,3 +104,6 @@ fn main() {
 		println(*h.sum.p)
 	}
 }
+
+// { dg-do run }
+// { dg-output-file "smartcast-recheck-1.out" }

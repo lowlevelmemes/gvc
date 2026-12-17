@@ -29,3 +29,6 @@ fn main() {
 	n := i64(-9)
 	println(unsafe { C.abs(n) })
 }
+
+// { dg-do run }
+// { dg-output-file "int-conv.out" }

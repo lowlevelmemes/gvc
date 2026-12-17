@@ -23,3 +23,6 @@ fn main() {
 		println('ok')
 	}
 }
+
+// { dg-do run }
+// { dg-output-file "ptr-cast.out" }

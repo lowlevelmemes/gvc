@@ -32,3 +32,6 @@ fn slices() {
 	b.delete_last()
 	println(c)
 }
+
+// { dg-do run }
+// { dg-output-file "array-delete.out" }

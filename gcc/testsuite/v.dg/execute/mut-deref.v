@@ -19,3 +19,6 @@ fn main() {
 	}])
 	println(d.ino)
 }
+
+// { dg-do run }
+// { dg-output-file "mut-deref.out" }

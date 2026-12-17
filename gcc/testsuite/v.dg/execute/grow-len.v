@@ -4,3 +4,6 @@ fn main() {
 	unsafe { w.grow_len(3) }
 	println(w)
 }
+
+// { dg-do run }
+// { dg-output-file "grow-len.out" }

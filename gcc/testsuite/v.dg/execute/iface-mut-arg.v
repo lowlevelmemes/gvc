@@ -41,3 +41,6 @@ fn main() {
 	clobber()
 	println(h.res.n)
 }
+
+// { dg-do run }
+// { dg-output-file "iface-mut-arg.out" }

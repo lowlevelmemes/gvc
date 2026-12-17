@@ -35,3 +35,6 @@ fn main() {
 	unsafe { b.free() }
 	println(b.len)
 }
+
+// { dg-do run }
+// { dg-output-file "free.out" }

@@ -40,3 +40,6 @@ fn main() {
 	println(m['k'])
 	println(arr[int(i) + 1])
 }
+
+// { dg-do run }
+// { dg-output-file "generic-value.out" }

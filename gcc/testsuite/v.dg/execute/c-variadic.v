@@ -9,3 +9,6 @@ fn main() {
 	println(n)
 	println(unsafe { tos(&buf[0], n) })
 }
+
+// { dg-do run }
+// { dg-output-file "c-variadic.out" }

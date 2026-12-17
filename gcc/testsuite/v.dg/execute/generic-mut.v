@@ -34,3 +34,6 @@ fn main() {
 	println(n)
 	println(typeof(inc(mut p)).name)
 }
+
+// { dg-do run }
+// { dg-output-file "generic-mut.out" }

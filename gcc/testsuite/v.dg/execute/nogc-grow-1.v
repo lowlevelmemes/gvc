@@ -25,3 +25,6 @@ fn main() {
 	}
 	println(d)
 }
+
+// { dg-do run }
+// { dg-output-file "nogc-grow-1.out" }

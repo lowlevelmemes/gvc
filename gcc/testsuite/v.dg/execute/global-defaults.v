@@ -15,3 +15,6 @@ fn main() {
 	println(plain.revision)
 	println(plain.name)
 }
+
+// { dg-do run }
+// { dg-output-file "global-defaults.out" }

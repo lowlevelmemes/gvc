@@ -30,3 +30,6 @@ fn main() {
 	ticks++
 	println(ticks)
 }
+
+// { dg-do run }
+// { dg-output-file "volatile.out" }

@@ -44,3 +44,6 @@ fn main() {
 	sk := get_sock(mut r)
 	println(sk.n)
 }
+
+// { dg-do run }
+// { dg-output-file "mut-alias-ref.out" }

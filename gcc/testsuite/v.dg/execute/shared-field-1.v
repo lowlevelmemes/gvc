@@ -51,3 +51,6 @@ fn main() {
 		println(t.items.len)
 	}
 }
+
+// { dg-do run }
+// { dg-output-file "shared-field-1.out" }

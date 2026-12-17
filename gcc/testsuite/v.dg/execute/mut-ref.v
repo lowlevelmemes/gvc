@@ -35,3 +35,6 @@ fn main() {
 	println(use_mut(mut t) == u64(voidptr(t)))
 	println(voidptr(ret_ref(mut t)) == voidptr(t))
 }
+
+// { dg-do run }
+// { dg-output-file "mut-ref.out" }

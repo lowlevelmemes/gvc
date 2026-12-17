@@ -19,3 +19,6 @@ fn inner(outer u64) bool {
 fn main() {
 	println(inner(u64(C.__builtin_frame_address(0))))
 }
+
+// { dg-do run }
+// { dg-output-file "frame-builtins-1.out" }

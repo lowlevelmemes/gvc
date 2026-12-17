@@ -19,3 +19,6 @@ fn main() {
 	r2 := &Res(a)
 	println(r2.id())
 }
+
+// { dg-do run }
+// { dg-output-file "iface-nil.out" }

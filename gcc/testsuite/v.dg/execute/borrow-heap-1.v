@@ -185,3 +185,6 @@ fn main() {
 	smash()
 	println(j())
 }
+
+// { dg-do run }
+// { dg-output-file "borrow-heap-1.out" }

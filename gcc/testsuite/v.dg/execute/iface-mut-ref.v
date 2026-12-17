@@ -38,3 +38,6 @@ fn main() {
 	println(n.val)
 	println(n.name)
 }
+
+// { dg-do run }
+// { dg-output-file "iface-mut-ref.out" }

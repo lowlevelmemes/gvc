@@ -36,3 +36,6 @@ fn main() {
 	c := A{'z'}
 	println(take(&c))
 }
+
+// { dg-do run }
+// { dg-output-file "iface-ref.out" }

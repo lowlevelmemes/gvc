@@ -10,3 +10,6 @@ fn main() {
 	println(x)
 	println(z)
 }
+
+// { dg-do run }
+// { dg-output-file "literal-shift.out" }
