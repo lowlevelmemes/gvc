@@ -608,6 +608,9 @@ them.
 @item
 An @code{asm} block, as inline assembly does what it will with memory.
 @item
+Taking the address of the payload of a sum type that may be modified, or
+of a part of it, which a variant assigned to the sum would replace.
+@item
 Casting a struct to another struct type, which the official V compiler
 deprecates: the bits of a value could become references.
 @end itemize

@@ -44,6 +44,9 @@ struct Value
   VType *imm_owner = nullptr;
   /* A member of a union.  */
   bool union_member = false;
+  /* The payload of a sum type that may be modified, or a part of it,
+     which a variant assigned to the sum would replace.  */
+  bool sum_payload = false;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const

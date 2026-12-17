@@ -1083,6 +1083,7 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       Value r (p, c.to);
       r.lvalue = true;
       r.is_mut = v.is_mut;
+      r.sum_payload = v.is_mut && v.lvalue;
       return r;
     }
   if (ut->kind == TK_IFACE)
@@ -1733,6 +1734,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		    n.imm_owner = ct;
 		  }
 		n.union_member = ct->st && ct->st->is_union && !ct->is_c;
+		n.sum_payload = cur.sum_payload;
 		cur = n;
 	      }
 	    return cur;
@@ -3723,6 +3725,16 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	  return error_value ();
 	if (!union_read_ok (fc, v, x->loc))
 	  return error_value ();
+	/* What a reference to the payload of a sum type points to would
+	   change type with a variant assigned to the sum.  */
+	if (v.sum_payload && fc.unsafe_depth == 0 && !fc.discard
+	    && !c_interop_code (fc))
+	  {
+	    error_at (e->loc, "cannot take the address of the payload of a "
+		      "mutable sum type outside %<unsafe%>, as a variant "
+		      "assigned to the sum would replace it");
+	    return error_value ();
+	  }
 	if (x->kind == E_IDENT)
 	  {
 	    LocalVar *lv = fc.lookup_var (x->name);
@@ -3981,6 +3993,7 @@ lower_as (FnCtx &fc, Expr *e)
       Value r (p, t);
       r.lvalue = true;
       r.is_mut = v.is_mut;
+      r.sum_payload = v.is_mut && v.lvalue;
       return r;
     }
   if (vt->kind == TK_IFACE)
