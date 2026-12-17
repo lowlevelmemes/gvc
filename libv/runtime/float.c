@@ -1161,4 +1161,183 @@ __v_parse_f64 (const char *s, v_int len, bool *ok)
   return neg ? -r : r;
 }
 
+/* F in scientific notation with at most N_DIGIT digits after the point
+   (at least 1), as the official strconv module writes it: the digits of
+   the shortest decimal number that converts back to F, rounded half up,
+   or for a subnormal F, its exact value rounded.  Zero is 0e+00, and the
+   infinities +inf and -inf.  For builtin's f64.strsci and the like, and
+   for strconv.  */
+
+v_string
+__v_float_sci (double f, v_int n_digit, int is_f32)
+{
+  if (f != f)
+    return __v_string_from_cstr ("nan");
+  if (f == 0)
+    return __v_string_from_cstr (1.0 / f < 0 ? "-0e+00" : "0e+00");
+  double max = is_f32 ? 3.4028234663852886e+38 : 1.7976931348623157e+308;
+  if (f > max || f < -max)
+    return __v_string_from_cstr (f > 0 ? "+inf" : "-inf");
+  v_int want = n_digit < 1 ? 1 : n_digit + 1;
+  double min_normal = is_f32 ? 1.1754943508222875e-38
+			     : 2.2250738585072014e-308;
+  bool subnormal = f > -min_normal && f < min_normal;
+  /* The shortest decimal form, scientific or not: its significant
+     digits, and the exponent of the first one.  */
+  v_string sh = __v_fmt_float (f, 'e', -1, 0, 0, is_f32);
+  bool neg = sh.len > 0 && sh.str[0] == '-';
+  char all[64];
+  v_int n = 0, point = -1, i = neg ? 1 : 0;
+  for (; i < sh.len && sh.str[i] != 'e' && sh.str[i] != 'E'; i++)
+    if (sh.str[i] == '.')
+      point = n;
+    else if (n < (v_int) sizeof all)
+      all[n++] = (char) sh.str[i];
+  if (point < 0)
+    point = n;
+  v_int e10 = 0;
+  if (i < sh.len)
+    {
+      bool eneg = false;
+      i++;
+      if (i < sh.len && (sh.str[i] == '-' || sh.str[i] == '+'))
+	eneg = sh.str[i++] == '-';
+      for (; i < sh.len; i++)
+	e10 = e10 * 10 + (sh.str[i] - '0');
+      if (eneg)
+	e10 = -e10;
+    }
+  v_int lead = 0;
+  while (lead < n - 1 && all[lead] == '0')
+    lead++;
+  v_int end = n;
+  while (end > lead + 1 && all[end - 1] == '0')
+    end--;
+  if (subnormal && end - lead > want)
+    return __v_fmt_float (f, 'e', want - 1, 0, 0, is_f32);
+  char d[72];
+  v_int nd = end - lead;
+  __builtin_memcpy (d, all + lead, (size_t) nd);
+  v_int exp = point - lead - 1 + e10;
+  if (nd > want)
+    {
+      bool round_up = d[want] >= '5';
+      nd = want;
+      if (round_up)
+	{
+	  v_int k = want - 1;
+	  while (k >= 0 && d[k] == '9')
+	    d[k--] = '0';
+	  if (k >= 0)
+	    d[k]++;
+	  else
+	    {
+	      /* 9.99 rounds to 10.0: a larger exponent.  */
+	      __builtin_memmove (d + 1, d, (size_t) (want - 1));
+	      d[0] = '1';
+	      exp++;
+	    }
+	}
+    }
+  char out[96];
+  v_int o = 0;
+  if (neg)
+    out[o++] = '-';
+  out[o++] = d[0];
+  if (nd > 1)
+    {
+      out[o++] = '.';
+      __builtin_memcpy (out + o, d + 1, (size_t) (nd - 1));
+      o += nd - 1;
+    }
+  out[o++] = 'e';
+  out[o++] = exp < 0 ? '-' : '+';
+  v_int e = exp < 0 ? -exp : exp;
+  char eb[8];
+  v_int ne = 0;
+  do
+    eb[ne++] = (char) ('0' + e % 10);
+  while ((e /= 10) != 0);
+  if (ne < 2)
+    out[o++] = '0';
+  while (ne > 0)
+    out[o++] = eb[--ne];
+  return __v_string_from_bytes (out, o);
+}
+
+/* The number S of scientific notation in decimal notation, as the
+   official strconv module writes it: with all the digits of S, and `.0'
+   after an integer.  */
+
+v_string
+__v_float_sci_to_decimal (v_string s)
+{
+  if ((s.len == 3 && __builtin_memcmp (s.str, "inf", 3) == 0)
+      || (s.len > 2 && (s.str[0] == 'n' || s.str[1] == 'i')))
+    return s;
+  bool neg = false;
+  v_int nd = 0, point = -1, i = 0;
+  uint8_t *digits = (uint8_t *) __v_alloc_noscan (s.len + 1);
+  while (i < s.len)
+    {
+      uint8_t c = s.str[i++];
+      if (c == '-')
+	neg = true;
+      else if (c == '+')
+	;
+      else if (c >= '0' && c <= '9')
+	digits[nd++] = c;
+      else if (c == '.')
+	point = nd;
+      else if (c == 'e')
+	break;
+      else
+	return __v_string_from_cstr ("Float conversion error!!");
+    }
+  if (point < 0)
+    point = nd;
+  v_int exp = 0;
+  bool exp_neg = false;
+  if (i < s.len && (s.str[i] == '-' || s.str[i] == '+'))
+    exp_neg = s.str[i++] == '-';
+  for (; i < s.len; i++)
+    exp = exp * 10 + (s.str[i] - '0');
+  if (exp_neg)
+    exp = -exp;
+  /* The decimal point moves by the exponent.  */
+  v_int p = point + exp;
+  v_int cap = nd + (p < 0 ? -p : p) + 4;
+  uint8_t *b = (uint8_t *) __v_alloc_noscan (cap);
+  v_int o = 0;
+  if (neg)
+    b[o++] = '-';
+  if (p <= 0)
+    {
+      b[o++] = '0';
+      b[o++] = '.';
+      for (v_int k = 0; k < -p; k++)
+	b[o++] = '0';
+      __builtin_memcpy (b + o, digits, (size_t) nd);
+      o += nd;
+    }
+  else if (p >= nd)
+    {
+      __builtin_memcpy (b + o, digits, (size_t) nd);
+      o += nd;
+      for (v_int k = nd; k < p; k++)
+	b[o++] = '0';
+      b[o++] = '.';
+      b[o++] = '0';
+    }
+  else
+    {
+      __builtin_memcpy (b + o, digits, (size_t) p);
+      o += p;
+      b[o++] = '.';
+      __builtin_memcpy (b + o, digits + p, (size_t) (nd - p));
+      o += nd - p;
+    }
+  return __v_string_from_bytes (b, o);
+}
+
 #endif /* !LIBV_NO_FLOAT */

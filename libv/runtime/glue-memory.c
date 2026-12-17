@@ -136,6 +136,47 @@ __v_alloc_uncollectable (v_int size)
   return __v_glue_alloc ((size_t) size, 0);
 }
 
+/* gc_weak_reference: a cell that holds TARGET, the start of an object of
+   the collector, until the collector frees it, or NULL without the
+   collector.  */
+
+#ifdef LIBV_WITH_GC
+static void *
+weak_load (void *cell)
+{
+  return *(void **) cell;
+}
+#endif
+
+void *
+__v_gc_weak_new (void *target)
+{
+#ifdef LIBV_WITH_GC
+  if (use_gc && !GC_get_find_leak () && GC_base (target) == target)
+    {
+      void **cell = (void **) GC_MALLOC_ATOMIC (sizeof (void *));
+      if (!cell)
+	return 0;
+      *cell = target;
+      if (GC_general_register_disappearing_link (cell, target) != 0)
+	return 0;
+      return cell;
+    }
+#endif
+  (void) target;
+  return 0;
+}
+
+void *
+__v_gc_weak_get (void *cell)
+{
+#ifdef LIBV_WITH_GC
+  return GC_call_with_alloc_lock (weak_load, cell);
+#else
+  return *(void **) cell;
+#endif
+}
+
 uint64_t
 __v_gc_memory_use (void)
 {

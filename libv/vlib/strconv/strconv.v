@@ -7,6 +7,8 @@ module strconv
 
 fn C.__v_parse_f64(s &u8, len int, ok &bool) f64
 fn C.__v_fmt_float(v f64, typ int, prec int, width int, flags int, is_f32 int) string
+fn C.__v_float_sci(f f64, n_digit int, is_f32 i32) string
+fn C.__v_float_sci_to_decimal(s string) string
 fn C.__v_fmt_int(v i64, is_signed int, base int, upper int, width int, flags int) string
 
 // byte_to_lower returns the lower case of the ASCII letter `c`.
@@ -319,94 +321,10 @@ pub fn format_uint(n u64, radix int) string {
 }
 
 // sci_str returns `f` in scientific notation with at most `n_digit`
-// digits after the point (at least 1), as the official strconv module
-// does: the digits of the shortest decimal number that converts back to
-// `f`, rounded half up, or for a subnormal `f`, its exact value rounded.
-// Zero is 0e+00, and the infinities +inf and -inf.
+// digits after the point, as the official strconv module does: see
+// __v_float_sci in the run time.
 fn sci_str(f f64, n_digit int, is_f32 bool) string {
-	if f != f {
-		return 'nan'
-	}
-	f32_bits := if is_f32 { 1 } else { 0 }
-	if f == 0 {
-		return if 1.0 / f < 0 { '-0e+00' } else { '0e+00' }
-	}
-	// The largest finite f64 and f32.
-	max64 := 1.7976931348623157e+308
-	max32 := 3.4028234663852886e+38
-	if f > max64 || f < -max64 || (is_f32 && (f > max32 || f < -max32)) {
-		return if f > 0 { '+inf' } else { '-inf' }
-	}
-	want := if n_digit < 1 { 1 } else { n_digit + 1 }
-	subnormal := if is_f32 { f > -1.1754943508222875e-38 && f < 1.1754943508222875e-38 } else { f > -2.2250738585072014e-308 && f < 2.2250738585072014e-308 }
-	// The shortest decimal form, scientific or not: its significant
-	// digits, and the exponent of the first one.
-	shortest := C.__v_fmt_float(f, `e`, -1, 0, 0, f32_bits)
-	neg := shortest[0] == `-`
-	mut all := []u8{}
-	mut point := -1
-	mut i := if neg { 1 } else { 0 }
-	for i < shortest.len && shortest[i] != `e` && shortest[i] != `E` {
-		if shortest[i] == `.` {
-			point = all.len
-		} else {
-			all << shortest[i]
-		}
-		i++
-	}
-	if point < 0 {
-		point = all.len
-	}
-	e10 := if i < shortest.len { shortest[i + 1..].int() } else { 0 }
-	mut lead := 0
-	for lead < all.len - 1 && all[lead] == `0` {
-		lead++
-	}
-	mut end := all.len
-	for end > lead + 1 && all[end - 1] == `0` {
-		end--
-	}
-	mut digits := all[lead..end].clone()
-	mut exp := point - lead - 1 + e10
-	if subnormal && digits.len > want {
-		return C.__v_fmt_float(f, `e`, want - 1, 0, 0, f32_bits)
-	}
-	if digits.len > want {
-		round_up := digits[want] >= `5`
-		digits = digits[..want].clone()
-		if round_up {
-			mut k := want - 1
-			for k >= 0 && digits[k] == `9` {
-				digits[k] = `0`
-				k--
-			}
-			if k >= 0 {
-				digits[k]++
-			} else {
-				// 9.99 rounds to 10.0: one digit more, and a larger exponent.
-				digits.insert(0, `1`)
-				digits = digits[..want].clone()
-				exp++
-			}
-		}
-	}
-	mut b := []u8{}
-	if neg {
-		b << `-`
-	}
-	b << digits[0]
-	if digits.len > 1 {
-		b << `.`
-		b << digits[1..]
-	}
-	b << `e`
-	b << if exp < 0 { `-` } else { `+` }
-	e := if exp < 0 { -exp } else { exp }
-	if e < 10 {
-		b << `0`
-	}
-	b << e.str().bytes()
-	return b.bytestr()
+	return C.__v_float_sci(f, n_digit, if is_f32 { 1 } else { 0 })
 }
 
 // f64_to_str returns `f` in scientific notation with at most `n_digit`

@@ -704,6 +704,19 @@ __v_alloc_uncollectable (v_int size)
 {
   return __v_alloc (size);
 }
+
+void *
+__v_gc_weak_new (void *target)
+{
+  (void) target;
+  return 0;
+}
+
+void *
+__v_gc_weak_get (void *cell)
+{
+  return *(void **) cell;
+}
 #endif
 
 /* arguments(): the command line arguments, the program name first.  */

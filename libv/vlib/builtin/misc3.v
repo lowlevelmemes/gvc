@@ -1,0 +1,310 @@
+// Copyright (C) 2026 Free Software Foundation, Inc.
+// This file is part of the GNU V run-time library (libv), under the
+// GPL version 3 with the GCC Runtime Library Exception.
+module builtin
+
+fn C.__v_print_backtrace(skip int) bool
+fn C.__v_map_clone(m voidptr) voidptr
+fn C.__v_gc_weak_new(target voidptr) voidptr
+fn C.__v_gc_weak_get(cell voidptr) voidptr
+
+// vcalloc_heap allocates `n` zeroed bytes from the heap, which the
+// garbage collector scans for pointers; nil for 0 bytes.
+pub fn vcalloc_heap(n int) &u8 {
+	if n < 0 {
+		panic('vcalloc_heap: negative size ${n}')
+	}
+	if n == 0 {
+		return unsafe { nil }
+	}
+	return unsafe { &u8(C.__v_alloc(n)) }
+}
+
+// vcalloc_heap_nothrow is vcalloc_heap, which returns nil for a negative
+// size.
+pub fn vcalloc_heap_nothrow(n int) &u8 {
+	if n <= 0 {
+		return unsafe { nil }
+	}
+	return unsafe { &u8(C.__v_alloc(n)) }
+}
+
+// vfree_heap frees memory of vcalloc_heap.
+@[unsafe]
+pub fn vfree_heap(ptr voidptr) {
+	C.__v_free(ptr)
+}
+
+// memdup_align returns a copy of the `sz` bytes at `src`, at an address
+// that is a multiple of `align`, a power of two.
+@[unsafe]
+pub fn memdup_align(src voidptr, sz int, align int) voidptr {
+	if sz < 0 {
+		panic('memdup_align: negative size ${sz}')
+	}
+	if sz == 0 {
+		return vcalloc(1)
+	}
+	a := if align < 1 { 1 } else { align }
+	// The garbage collector keeps a block alive through pointers into it.
+	base := u64(C.__v_alloc(sz + a - 1))
+	unsafe {
+		p := voidptr((base + u64(a) - 1) & ~(u64(a) - 1))
+		return vmemcpy(p, src, sz)
+	}
+}
+
+// print_backtrace_skipping_top_frames prints the functions that called the
+// caller, without the first `xskipframes` of them, and reports whether it
+// could.
+pub fn print_backtrace_skipping_top_frames(xskipframes int) bool {
+	return C.__v_print_backtrace(xskipframes)
+}
+
+// vcurrent_hash returns the version of the compiler, as @VCURRENTHASH.
+pub fn vcurrent_hash() string {
+	return @VCURRENTHASH
+}
+
+// panic_lasterr panics with `base` and the last error, which is unknown.
+@[noreturn]
+pub fn panic_lasterr(base string) {
+	panic(base + ' unknown')
+}
+
+// GCWeakReference refers to an object of the garbage collector without
+// keeping it alive.
+pub struct GCWeakReference {
+	cell voidptr
+}
+
+// gc_weak_reference returns a weak reference to `target`, the start of an
+// object of the garbage collector, or none when there is no garbage
+// collector.
+@[unsafe]
+pub fn gc_weak_reference(target voidptr) ?GCWeakReference {
+	if target == unsafe { nil } {
+		return none
+	}
+	cell := C.__v_gc_weak_new(target)
+	if cell == unsafe { nil } {
+		return none
+	}
+	return GCWeakReference{
+		cell: cell
+	}
+}
+
+// get returns the object, or nil once the garbage collector freed it.
+pub fn (reference GCWeakReference) get() voidptr {
+	if reference.cell == unsafe { nil } {
+		return unsafe { nil }
+	}
+	return C.__v_gc_weak_get(reference.cell)
+}
+
+// InputRuneIterator iterates over the runes of the standard input.
+pub struct InputRuneIterator {}
+
+// next returns the next rune of the standard input, or none at its end.
+pub fn (mut self InputRuneIterator) next() ?rune {
+	return input_rune()
+}
+
+// input_rune_iterator returns an iterator over the runes of the standard
+// input, for `for r in input_rune_iterator() {`.
+pub fn input_rune_iterator() InputRuneIterator {
+	return InputRuneIterator{}
+}
+
+// map_clone_sharing_keys stores in the map at `dest` a copy of the map at
+// `src`, whose keys share their memory with those of `src`.
+@[unsafe]
+pub fn map_clone_sharing_keys(dest voidptr, src voidptr) {
+	unsafe {
+		mut d := &voidptr(dest)
+		*d = C.__v_map_clone(*(&voidptr(src)))
+	}
+}
+
+// reuse_data_as_string returns a string of the bytes of `buffer`, which
+// it shares with it.
+@[unsafe]
+pub fn reuse_data_as_string(buffer []u8) string {
+	return string{
+		str:    buffer.data
+		len:    buffer.len
+		is_lit: 1
+	}
+}
+
+// reuse_string_as_data returns an array of the bytes of `s`, which it
+// shares with it.
+@[unsafe]
+pub fn reuse_string_as_data(s string) []u8 {
+	return unsafe { s.str.vbytes(s.len) }
+}
+
+// vstring_literal returns a string of the zero terminated bytes at `bp`,
+// which it shares with them and never frees.
+@[unsafe]
+pub fn (bp &u8) vstring_literal() string {
+	return string{
+		str:    bp
+		len:    unsafe { vstrlen(bp) }
+		is_lit: 1
+	}
+}
+
+// vstring_literal_with_len returns a string of the `len` bytes at `bp`,
+// which it shares with them and never frees.
+@[unsafe]
+pub fn (bp &u8) vstring_literal_with_len(len int) string {
+	return string{
+		str:    bp
+		len:    len
+		is_lit: 1
+	}
+}
+
+// vstring_literal returns a string of the zero terminated bytes at `cp`,
+// which it shares with them and never frees.
+@[unsafe]
+pub fn (cp &char) vstring_literal() string {
+	return string{
+		str:    &u8(cp)
+		len:    unsafe { vstrlen_char(cp) }
+		is_lit: 1
+	}
+}
+
+// vstring_literal_with_len returns a string of the `len` bytes at `cp`,
+// which it shares with them and never frees.
+@[unsafe]
+pub fn (cp &char) vstring_literal_with_len(len int) string {
+	return string{
+		str:    &u8(cp)
+		len:    len
+		is_lit: 1
+	}
+}
+
+// free frees memory allocated with malloc.
+@[unsafe]
+pub fn (data &u8) free() {
+	C.__v_free(data)
+}
+
+fn compare_lower_strings(a &string, b &string) int {
+	aa := a.to_lower()
+	bb := b.to_lower()
+	return compare_strings(&aa, &bb)
+}
+
+fn compare_strings_by_len(a &string, b &string) int {
+	return if a.len < b.len {
+		-1
+	} else if a.len > b.len {
+		1
+	} else {
+		0
+	}
+}
+
+// sort_ignore_case sorts the strings, ignoring the case of letters.
+pub fn (mut s []string) sort_ignore_case() {
+	s.sort_with_compare(compare_lower_strings)
+}
+
+// sort_by_len sorts the strings by their lengths, shortest first.
+pub fn (mut s []string) sort_by_len() {
+	s.sort_with_compare(compare_strings_by_len)
+}
+
+// ToWideConfig are the options of string.to_wide.
+@[params]
+pub struct ToWideConfig {
+pub:
+	from_ansi bool // for Windows only
+}
+
+// to_wide returns the runes of `_str` as zero terminated 16-bit units, as
+// the official module does outside Windows: each rune cut to 16 bits.
+pub fn (_str string) to_wide(param ToWideConfig) &u16 {
+	runes := _str.runes()
+	unsafe {
+		mut res := &u16(vcalloc_noscan((runes.len + 1) * 2))
+		for i, r in runes {
+			res[i] = u16(r)
+		}
+		res[runes.len] = 0
+		return res
+	}
+}
+
+// string_from_wide returns the zero terminated UTF-16 `_wstr` as a
+// string.
+@[unsafe]
+pub fn string_from_wide(_wstr &u16) string {
+	mut n := 0
+	for unsafe { _wstr[n] } != 0 {
+		n++
+	}
+	return unsafe { string_from_wide2(_wstr, n) }
+}
+
+// string_from_wide2 returns the `len` UTF-16 units at `_wstr` as a string,
+// in WTF-8: unpaired surrogates are kept, as three bytes each.
+@[unsafe]
+pub fn string_from_wide2(_wstr &u16, len int) string {
+	mut b := []u8{cap: len * 3}
+	mut i := 0
+	for i < len {
+		first := unsafe { _wstr[i] }
+		mut c := u32(first)
+		if first >= 0xd800 && first <= 0xdbff && i + 1 < len {
+			second := unsafe { _wstr[i + 1] }
+			if second >= 0xdc00 && second <= 0xdfff {
+				c = 0x10000 + ((u32(first) - 0xd800) << 10) + (u32(second) - 0xdc00)
+				i++
+			}
+		}
+		i++
+		if c < 0x80 {
+			b << u8(c)
+		} else if c < 0x800 {
+			b << u8(0xc0 | (c >> 6))
+			b << u8(0x80 | (c & 0x3f))
+		} else if c < 0x10000 {
+			b << u8(0xe0 | (c >> 12))
+			b << u8(0x80 | ((c >> 6) & 0x3f))
+			b << u8(0x80 | (c & 0x3f))
+		} else {
+			b << u8(0xf0 | (c >> 18))
+			b << u8(0x80 | ((c >> 12) & 0x3f))
+			b << u8(0x80 | ((c >> 6) & 0x3f))
+			b << u8(0x80 | (c & 0x3f))
+		}
+	}
+	return b.bytestr()
+}
+
+// wide_to_ansi returns the zero terminated UTF-16 `_wstr` as zero
+// terminated bytes: in UTF-8 outside Windows.
+pub fn wide_to_ansi(_wstr &u16) []u8 {
+	s := unsafe { string_from_wide(_wstr) }
+	mut res := s.bytes()
+	res << 0
+	return res
+}
+
+// string_to_ansi_not_null_terminated returns the bytes of `_str` in the
+// ANSI code page of Windows, without a zero at their end: its UTF-8 bytes
+// outside Windows, the runes cut to 16 bits as to_wide does.
+pub fn string_to_ansi_not_null_terminated(_str string) []u8 {
+	mut res := wide_to_ansi(_str.to_wide())
+	if res.len > 0 {
+		res.delete_last()
+	}
+	return res
+}

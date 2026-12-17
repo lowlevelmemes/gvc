@@ -129,6 +129,8 @@ void __v_gc_collect (void);
 void __v_gc_set_enabled (int on);
 void __v_gc_heap_usage (uint64_t out[5]);
 uint64_t __v_gc_memory_use (void);
+void *__v_gc_weak_new (void *target);
+void *__v_gc_weak_get (void *cell);
 void *__v_alloc_uncollectable (v_int size);
 void __v_register_cleanup (void (*fn) (void));
 extern int __v_argc;
@@ -212,6 +214,8 @@ v_string __v_fmt_int128 (unsigned __int128 v, int is_signed, int base,
 #endif
 v_string __v_fmt_float (double v, int type, v_int prec, v_int width,
 			int flags, int is_f32);
+v_string __v_float_sci (double f, v_int n_digit, int is_f32);
+v_string __v_float_sci_to_decimal (v_string s);
 v_string __v_fmt_str (v_string s, v_int width, int flags);
 v_string __v_fmt_rune (uint32_t r, v_int width, int flags);
 

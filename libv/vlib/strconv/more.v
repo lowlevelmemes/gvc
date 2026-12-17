@@ -173,71 +173,7 @@ pub fn fxx_to_str_l_parse_with_dot(s string) string {
 // notation, as the official strconv module does: with all the digits of
 // `s`, and `.0` after an integer.
 fn sci_to_decimal(s string) string {
-	if s == 'inf' || (s.len > 2 && (s[0] == `n` || s[1] == `i`)) {
-		return s
-	}
-	mut neg := false
-	mut digits := []u8{}
-	mut point := -1
-	mut i := 0
-	for i < s.len {
-		c := s[i]
-		i++
-		if c == `-` {
-			neg = true
-		} else if c == `+` {
-		} else if c >= `0` && c <= `9` {
-			digits << c
-		} else if c == `.` {
-			point = digits.len
-		} else if c == `e` {
-			break
-		} else {
-			return 'Float conversion error!!'
-		}
-	}
-	if point < 0 {
-		point = digits.len
-	}
-	mut exp := 0
-	mut exp_neg := false
-	if i < s.len && (s[i] == `-` || s[i] == `+`) {
-		exp_neg = s[i] == `-`
-		i++
-	}
-	for i < s.len {
-		exp = exp * 10 + int(s[i] - `0`)
-		i++
-	}
-	if exp_neg {
-		exp = -exp
-	}
-	// The decimal point moves by the exponent.
-	p := point + exp
-	mut b := []u8{}
-	if neg {
-		b << `-`
-	}
-	if p <= 0 {
-		b << `0`
-		b << `.`
-		for _ in 0 .. -p {
-			b << `0`
-		}
-		b << digits
-	} else if p >= digits.len {
-		b << digits
-		for _ in digits.len .. p {
-			b << `0`
-		}
-		b << `.`
-		b << `0`
-	} else {
-		b << digits[..p]
-		b << `.`
-		b << digits[p..]
-	}
-	return b.bytestr()
+	return C.__v_float_sci_to_decimal(s)
 }
 
 $if !nofloat ? {
