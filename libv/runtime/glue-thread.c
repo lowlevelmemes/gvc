@@ -96,6 +96,40 @@ __v_glue_thread_yield (void)
   sched_yield ();
 }
 
+uint64_t
+__v_glue_thread_self (void)
+{
+  return (uint64_t) pthread_self ();
+}
+
+int
+__v_glue_tls_create (uint64_t *key)
+{
+  pthread_key_t k;
+  if (pthread_key_create (&k, NULL) != 0)
+    return -1;
+  *key = (uint64_t) k;
+  return 0;
+}
+
+int
+__v_glue_tls_delete (uint64_t key)
+{
+  return pthread_key_delete ((pthread_key_t) key) == 0 ? 0 : -1;
+}
+
+int
+__v_glue_tls_set (uint64_t key, void *value)
+{
+  return pthread_setspecific ((pthread_key_t) key, value) == 0 ? 0 : -1;
+}
+
+void *
+__v_glue_tls_get (uint64_t key)
+{
+  return pthread_getspecific ((pthread_key_t) key);
+}
+
 void *
 __v_glue_mutex_new (void)
 {

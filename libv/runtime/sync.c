@@ -253,6 +253,29 @@ __v_thread_join (void *th)
   t->joined = true;
 }
 
+/* An identifier of the calling thread: the glue's, or 1 in a program
+   without threads.  */
+
+uint64_t
+__v_thread_id (void)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_thread_self)
+    return 1;
+#endif
+  return __v_glue_thread_self ();
+}
+
+void
+__v_thread_yield (void)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_thread_yield)
+    return;
+#endif
+  __v_glue_thread_yield ();
+}
+
 /* ------------------------------------------------------------------
    Read/write mutexes for shared variables.  */
 
@@ -833,4 +856,115 @@ __v_wg_wait (void *p)
   while (c->count > 0)
     g_cond_wait (c->cond, c->mtx);
   g_mutex_unlock (c->mtx);
+}
+
+/* ------------------------------------------------------------------
+   Thread-local storage for the sync module.  Each function returns 0 on
+   success.  The glue provides it with the keys of the system; without
+   that glue, a list of (key, thread, value) entries does.  */
+
+#ifdef LIBV_CORE
+typedef struct tls_entry
+{
+  uint64_t key;
+  uint64_t thread;
+  void *value;
+  struct tls_entry *next;
+} tls_entry;
+
+static tls_entry *tls_entries;
+static uint64_t tls_last_key;
+static volatile int tls_lock;
+#endif
+
+int
+__v_tls_create (uint64_t *key)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_tls_create)
+    {
+      spin_lock (&tls_lock);
+      *key = ++tls_last_key;
+      spin_unlock (&tls_lock);
+      return 0;
+    }
+#endif
+  return __v_glue_tls_create (key);
+}
+
+int
+__v_tls_delete (uint64_t key)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_tls_delete)
+    {
+      spin_lock (&tls_lock);
+      for (tls_entry **p = &tls_entries; *p;)
+	if ((*p)->key == key)
+	  *p = (*p)->next;
+	else
+	  p = &(*p)->next;
+      spin_unlock (&tls_lock);
+      return 0;
+    }
+#endif
+  return __v_glue_tls_delete (key);
+}
+
+int
+__v_tls_set (uint64_t key, void *value)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_tls_set)
+    {
+      uint64_t self = __v_thread_id ();
+      tls_entry *n = 0;
+      for (;;)
+	{
+	  spin_lock (&tls_lock);
+	  tls_entry *e = tls_entries;
+	  while (e && (e->key != key || e->thread != self))
+	    e = e->next;
+	  if (!e && n)
+	    {
+	      n->next = tls_entries;
+	      tls_entries = e = n;
+	    }
+	  if (e)
+	    {
+	      e->value = value;
+	      spin_unlock (&tls_lock);
+	      return 0;
+	    }
+	  spin_unlock (&tls_lock);
+	  /* Allocate outside the lock, then look again.  */
+	  n = (tls_entry *) __v_alloc (sizeof (tls_entry));
+	  n->key = key;
+	  n->thread = self;
+	}
+    }
+#endif
+  return __v_glue_tls_set (key, value);
+}
+
+void *
+__v_tls_get (uint64_t key)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_tls_get)
+    {
+      uint64_t self = __v_thread_id ();
+      void *v = 0;
+      spin_lock (&tls_lock);
+      for (tls_entry *e = tls_entries; e; e = e->next)
+	if (e->key == key && e->thread == self)
+	  {
+	    v = e->value;
+	    break;
+	  }
+      spin_unlock (&tls_lock);
+      return v;
+    }
+#endif
+  return __v_glue_tls_get (key);
 }

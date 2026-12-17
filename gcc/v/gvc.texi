@@ -471,6 +471,17 @@ Input.  Optional.
 @itemx void __v_glue_thread_yield (void)
 Threads, for @code{spawn}.  Optional: without them, @code{spawn}
 panics.
+@item uint64_t __v_glue_thread_self (void)
+An identifier of the calling thread, unique among the running threads,
+for @code{sync.thread_id} and the @code{sync} types that use it.
+Optional: without it, every thread is thread 1.
+@item int __v_glue_tls_create (uint64_t *key)
+@itemx int __v_glue_tls_delete (uint64_t key)
+@itemx int __v_glue_tls_set (uint64_t key, void *value)
+@itemx void *__v_glue_tls_get (uint64_t key)
+Thread-local storage, for @code{sync.new_tls}; each returns 0 on
+success.  Optional: without them, the run time keeps the values in a
+list, by key and @code{__v_glue_thread_self}.
 @item void *__v_glue_mutex_new (void)
 @itemx void __v_glue_mutex_lock (void *mutex)
 @itemx void __v_glue_mutex_unlock (void *mutex)

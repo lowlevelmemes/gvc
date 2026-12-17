@@ -1,0 +1,82 @@
+cap=2 len=0 closed=false
+try b: success
+try c: not_ready
+len=2
+pop true 11
+try_pop success 22
+try_pop empty not_ready
+closed=true try_push=closed
+pop true 33
+pop closed false
+try_pop closed closed
+unbuffered try_push: not_ready
+unbuffered try_pop: not_ready
+select i=1 r2=5
+select none ready: -1
+select timeout: -1
+select push: 0 len=1
+select closed: 0
+select closed wait: -2 r1=9
+select closed skip: -2
+dir push pop
+barrier leaders=1
+barrier round 2 leaders=1
+latch count=3
+latch count=0
+latch count after extra=0
+zero latch ok
+phase=0 empty arrive=0
+phaser me=0 other=0 now=1
+deregister=1 phase=1
+deregister=1 phase=1
+deregister=1 phase=2
+deregister empty=2
+stamp=1 valid=true zero valid=false
+during write stamp=0 valid=false
+after write stamp=2 old valid=false new valid=true
+readers stamp=2
+stamp after 400 writes=402 1
+park with permit ok
+parked thread woken, ids differ=true
+get=Option(none)
+set=true set again=false get=Option('a')
+get_or_init=42 again=42
+lazy=[1, 2, 3] [1, 2, 3]
+times=3 count=0
+many times
+many times
+many times
+count=3
+default once
+sharded=28005
+try=true again=false
+spin ok 1
+load a=1 true
+load zz=0 false
+has b=true len=2 keys=['a', 'b'] values=[1, 2]
+after delete keys=['b']
+after clear len=0
+ptr load nil=true false
+cm len=10 load two=Option(2) load x=Option(none)
+load_or_store two=2 true
+load_or_store eleven=11 false
+range=['seven=7', 'five=5', 'six=6', 'eleven=11', 'four=4', 'eight=8', 'three=3', 'nine=9', 'ten=10', 'two=2']
+range stop=['seven', 'five', 'six']
+int range=['63', '42', '21', '77', '56', '35', '14', '0', '49', '28', '7', '70']
+tls get=42
+other thread=0 mine=7
+f64=1.5
+rune=é
+i8=-3
+after destroy: get: TLS storage is already destroyed
+set after destroy: set: TLS storage is already destroyed
+string: new_tls: invalid type string
+timer fired, year ok=true
+stop after fire=false
+stop running=true
+stop again=false
+wg.go count=5
+true
+true
+true
+cond broadcast ok

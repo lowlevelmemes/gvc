@@ -3,8 +3,11 @@
 // with the GCC Runtime Library Exception, version 3.1.
 //
 // Module sync provides synchronization primitives: mutexes, read/write
-// mutexes, semaphores, wait groups and once.  The zero value of each is
-// ready to use; init() is accepted for compatibility.
+// mutexes, semaphores, wait groups, once, condition variables, barriers,
+// latches, phasers, stamped and spin locks, parkers, timers, typed
+// thread-safe maps, thread-local storage and untyped channels.  The zero
+// value of a mutex, semaphore or wait group is ready to use; init() is
+// accepted for compatibility.
 module sync
 
 import time
@@ -26,6 +29,14 @@ fn C.__v_wg_add(c voidptr, delta i64)
 fn C.__v_wg_wait(c voidptr)
 fn C.atomic_load_u32(p voidptr) u32
 fn C.atomic_store_u32(p voidptr, v u32)
+fn C.atomic_load_u64(p voidptr) u64
+fn C.atomic_store_u64(p voidptr, v u64)
+fn C.atomic_fetch_add_u64(p voidptr, v u64) u64
+fn C.atomic_load_byte(p voidptr) u8
+fn C.atomic_store_byte(p voidptr, v u8)
+fn C.atomic_compare_exchange_weak_byte(p voidptr, expected voidptr, v u8) bool
+fn C.__v_thread_id() u64
+fn C.__v_thread_yield()
 
 // Mutex is a mutual exclusion lock.
 pub struct Mutex {
@@ -60,6 +71,21 @@ pub fn (mut m Mutex) try_lock() bool {
 
 // destroy releases the resources of the mutex.
 pub fn (mut m Mutex) destroy() {
+}
+
+// str returns a description of the mutex: its address.
+pub fn (m &Mutex) str() string {
+	return 'Mutex(0x' + ptr_str(m) + ')'
+}
+
+// lock_ref and unlock_ref lock and unlock a mutex that the types built on
+// it reach through immutable references.
+fn lock_ref(m &Mutex) {
+	C.__v_mutex_lock(C.__v_sync_rwmutex(&m.h))
+}
+
+fn unlock_ref(m &Mutex) {
+	C.__v_mutex_unlock(C.__v_sync_rwmutex(&m.h))
 }
 
 // RwMutex is a lock that can be held by many readers or one writer.
@@ -110,6 +136,11 @@ pub fn (mut m RwMutex) try_wlock() bool {
 
 // destroy releases the resources of the mutex.
 pub fn (mut m RwMutex) destroy() {
+}
+
+// str returns a description of the mutex: its address.
+pub fn (m &RwMutex) str() string {
+	return 'RwMutex(0x' + ptr_str(m) + ')'
 }
 
 // Semaphore is a counting semaphore.
@@ -190,6 +221,25 @@ pub fn (mut wg WaitGroup) done() {
 // wait waits until all tasks are finished.
 pub fn (mut wg WaitGroup) wait() {
 	C.__v_wg_wait(C.__v_sync_counter(&wg.h))
+}
+
+// go adds a task to the group, and runs `f` in a new thread as that task.
+// Call it before wait().
+pub fn (mut wg WaitGroup) go(f fn ()) {
+	h := C.__v_sync_counter(&wg.h)
+	C.__v_wg_add(h, 1)
+	spawn run_task(h, f)
+}
+
+fn run_task(h voidptr, f fn ()) {
+	f()
+	C.__v_wg_add(h, -1)
+}
+
+// thread_id returns an identifier of the calling thread, unique among the
+// running threads.
+pub fn thread_id() u64 {
+	return C.__v_thread_id()
 }
 
 // Once runs a function only once.

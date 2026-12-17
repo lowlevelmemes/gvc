@@ -82,6 +82,15 @@ void __v_glue_exit (int code) __attribute__ ((__noreturn__));
 void *__v_glue_thread_create (void (*fn) (void *), void *arg) V_GLUE_OPTIONAL;
 void __v_glue_thread_join (void *thread) V_GLUE_OPTIONAL;
 void __v_glue_thread_yield (void) V_GLUE_OPTIONAL;
+/* An identifier of the calling thread, unique among running threads.  */
+uint64_t __v_glue_thread_self (void) V_GLUE_OPTIONAL;
+
+/* Thread-local storage, for the sync module: each function returns 0 on
+   success.  Without them, the core keeps the values in a list.  */
+int __v_glue_tls_create (uint64_t *key) V_GLUE_OPTIONAL;
+int __v_glue_tls_delete (uint64_t key) V_GLUE_OPTIONAL;
+int __v_glue_tls_set (uint64_t key, void *value) V_GLUE_OPTIONAL;
+void *__v_glue_tls_get (uint64_t key) V_GLUE_OPTIONAL;
 
 /* Mutexes and condition variables.  */
 void *__v_glue_mutex_new (void) V_GLUE_OPTIONAL;
