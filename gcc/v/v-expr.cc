@@ -180,6 +180,28 @@ zero_val (VType *t)
     return Value (empty_string (), t);
   if (u->kind == TK_VOID)
     return Value (NULL_TREE, t);
+  /* An option starts out as none, not as a present zero.  */
+  if (u->kind == TK_OPTION)
+    {
+      Value n = option_none (t);
+      TREE_CONSTANT (n.t) = 1;
+      return n;
+    }
+  if (u->kind == TK_FIXED && u->len > 0)
+    {
+      Value z = zero_val (u->elem);
+      if (z.ok () && !initializer_zerop (z.t))
+	{
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, build2 (RANGE_EXPR, sizetype,
+					      size_zero_node,
+					      size_int (u->len - 1)), z.t);
+	  tree c = build_constructor (gt, ce);
+	  TREE_CONSTANT (c) = TREE_CONSTANT (z.t);
+	  TREE_STATIC (c) = TREE_CONSTANT (z.t);
+	  return Value (c, t);
+	}
+    }
   if (u->kind == TK_STRUCT)
     {
       resolve_struct (u);
@@ -189,11 +211,13 @@ zero_val (VType *t)
       for (auto &f : u->st->fields)
 	{
 	  VType *ft = unalias (f.type);
-	  if (ft && (ft->kind == TK_STRING || ft->kind == TK_STRUCT))
+	  if (ft && (ft->kind == TK_STRING || ft->kind == TK_STRUCT
+		     || ft->kind == TK_OPTION || ft->kind == TK_FIXED))
 	    {
 	      Value z = zero_val (f.type);
 	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
-			       && CONSTRUCTOR_NELTS (z.t) == 0))
+			       && CONSTRUCTOR_NELTS (z.t) == 0)
+		  && (ft->kind != TK_FIXED || !initializer_zerop (z.t)))
 		{
 		  CONSTRUCTOR_APPEND_ELT (ce, f.field, z.t);
 		  any = true;

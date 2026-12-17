@@ -2065,7 +2065,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	      v = iv.ok () ? Value (new_shared_block (fc, f.type, iv.t), f.type)
 		  : iv;
 	    }
-	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT)
+	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT
+		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED)
 	    continue;
 	  else
 	    v = lower_field_default (fc, f, u);
@@ -2368,8 +2369,14 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   Value init;
   if (init_e)
     init = lower_expr (fc, init_e, et);
-  else if (uet->kind == TK_STRING)
-    init = zero_val (et);
+  else if (uet->kind == TK_STRING || uet->kind == TK_OPTION
+	   || uet->kind == TK_FIXED)
+    {
+      init = zero_val (et);
+      /* Zeroed storage is the zero of a fixed array of numbers.  */
+      if (init.ok () && uet->kind == TK_FIXED && initializer_zerop (init.t))
+	init = Value ();
+    }
   else if (uet->kind == TK_STRUCT && !uet->is_c)
     {
       Expr fake;
