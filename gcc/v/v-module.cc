@@ -22,6 +22,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "v-frontend.h"
 #include <dirent.h>
 #include <sys/stat.h>
+#include "diagnostics/buffering.h"
 
 #ifndef V_DEFAULT_VLIB_DIR
 #define V_DEFAULT_VLIB_DIR "/usr/lib/gcc/vlib"
@@ -613,6 +614,34 @@ real_dir (const std::string &dir)
   return r;
 }
 
+/* The module that the source text BUF declares in its module clause, or
+   main without one.  */
+
+static std::string
+declared_module (const std::string &buf)
+{
+  size_t i = 0;
+  while (i < buf.size ())
+    {
+      size_t e = buf.find ('\n', i);
+      if (e == std::string::npos)
+	e = buf.size ();
+      std::string l = buf.substr (i, e - i);
+      i = e + 1;
+      size_t b = l.find_first_not_of (" \t\r");
+      if (b == std::string::npos || l.compare (b, 2, "//") == 0
+	  || l.compare (b, 2, "@[") == 0)
+	continue;
+      if (l.compare (b, 7, "module ") != 0)
+	return "main";
+      size_t s = l.find_first_not_of (" \t", b + 7);
+      size_t t = s == std::string::npos ? s
+		 : l.find_first_of (" \t\r/", s);
+      return s == std::string::npos ? "" : l.substr (s, t - s);
+    }
+  return "main";
+}
+
 static void
 scan_program_globals (const std::string &dir, const std::string &prefix,
 		      std::set<std::string> &seen, int depth)
@@ -641,11 +670,23 @@ scan_program_globals (const std::string &dir, const std::string &prefix,
       {
 	if (!file_selected (n, files))
 	  continue;
+	/* Only the files of a module, which declare it, belong to the
+	   program, and not its tests.  */
 	std::string buf;
-	if (!read_file (dir + "/" + n, buf)
-	    || buf.find ("__global") == std::string::npos)
+	if (n.find ("_test.") != std::string::npos
+	    || !read_file (dir + "/" + n, buf)
+	    || buf.find ("__global") == std::string::npos
+	    || declared_module (buf)
+	       != prefix.substr (prefix.rfind ('.') + 1))
 	  continue;
+	/* The file is only looked at: what is wrong with it is reported
+	   if the module is loaded, not now.  */
+	diagnostics::buffer quiet (*global_dc);
+	diagnostics::buffer *saved = global_dc->get_diagnostic_buffer ();
+	global_dc->set_diagnostic_buffer (&quiet);
 	FileUnit *fu = parse_one_file (dir + "/" + n);
+	global_dc->clear_diagnostic_buffer (quiet);
+	global_dc->set_diagnostic_buffer (saved);
 	if (!fu)
 	  continue;
 	for (Decl *dl : fu->decls)
