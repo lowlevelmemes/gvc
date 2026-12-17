@@ -599,6 +599,12 @@ memory that a pointer points to.  Passing or assigning a @code{voidptr}
 where a reference is expected is such a conversion too, except for the
 arguments of C functions.  Files with the @file{.c.v} extension and
 translated files keep the rules of C.
+@item
+Making an array whose elements would be null references, which the
+official V compiler warns about: an array of references or of
+interfaces, or of structs with reference fields that have no default
+value, with @code{len:} but without @code{init:}, or a fixed array of
+them.
 @end itemize
 
 @section Library

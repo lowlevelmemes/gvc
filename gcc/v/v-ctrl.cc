@@ -1962,6 +1962,65 @@ mentions_index (Expr *e)
   return false;
 }
 
+/* Whether the zero value of the struct type U has a null reference: a
+   field that is a reference without a default value, in U or in what it
+   holds by value, named in *FIELD as Struct.field.  */
+
+static bool
+zero_struct_has_null_ref (VType *u, std::string *field)
+{
+  if (!u || u->kind != TK_STRUCT || u->is_c || !u->st)
+    return false;
+  resolve_struct (u);
+  for (auto &f : u->st->fields)
+    {
+      if (f.def || !f.type)
+	continue;
+      VType *ft = unalias (f.type);
+      while (ft->kind == TK_FIXED)
+	ft = unalias (ft->elem);
+      if (ft->kind == TK_PTR)
+	{
+	  *field = (u->decl ? u->decl->name : u->name) + "." + f.name;
+	  return true;
+	}
+      if (zero_struct_has_null_ref (ft, field))
+	return true;
+    }
+  return false;
+}
+
+/* As the official V compiler warns about, refuse outside unsafe an array
+   made without init:, whose elements of type ET would hold null references
+   or interfaces.  FIXED says that it is a fixed array.  */
+
+static void
+check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
+{
+  if (fc.unsafe_depth > 0 || fc.discard)
+    return;
+  VType *ue = unalias (et);
+  while (ue->kind == TK_FIXED)
+    ue = unalias (ue->elem);
+  const char *what = ue->kind == TK_PTR ? "references"
+		     : ue->kind == TK_IFACE ? "interfaces" : nullptr;
+  if (what && fixed)
+    error_at (loc, "fixed arrays of %s need to be initialized right away "
+	      "(unless inside %<unsafe%>)", what);
+  else if (what)
+    error_at (loc, "arrays of %s need to be initialized right away, "
+	      "therefore %<len:%> cannot be used (unless inside %<unsafe%>, "
+	      "or if you also use %<init:%>)", what);
+  else
+    {
+      std::string field;
+      if (zero_struct_has_null_ref (ue, &field))
+	error_at (loc, "reference field %qs must be initialized (part of "
+		  "struct %qs)", field.c_str (),
+		  (ue->decl ? ue->decl->name : ue->name).c_str ());
+    }
+}
+
 static Value
 lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -1988,6 +2047,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       return error_value ();
     }
   VType *et = u->elem;
+  if (!init_e && (u->kind == TK_FIXED ? u->len > 0 : len_e != nullptr))
+    check_null_elements (fc, et, u->kind == TK_FIXED, e->loc);
   tree egt = gcc_type (et);
   if (u->kind == TK_FIXED)
     {
