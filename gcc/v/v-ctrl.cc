@@ -1895,15 +1895,19 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       Value v = inner (u->elem);
       return wrap_option (fc, v, t, e->loc);
     }
+  /* T{} of a generic T that is a map or an array, as a literal of it;
+     the literal itself stays as it is for the other instances.  */
   if (u->kind == TK_MAP)
     {
-      e->kind = E_MAP_LIT;
-      return lower_map_lit (fc, e, t);
+      Expr lit = *e;
+      lit.kind = E_MAP_LIT;
+      return lower_map_lit (fc, &lit, t);
     }
   if (u->kind == TK_ARRAY || u->kind == TK_FIXED)
     {
-      e->kind = E_ARRAY_INIT;
-      return lower_array_lit (fc, e, t);
+      Expr lit = *e;
+      lit.kind = E_ARRAY_INIT;
+      return lower_array_lit (fc, &lit, t);
     }
   if (u->kind == TK_STRING && !e->positional)
     {
