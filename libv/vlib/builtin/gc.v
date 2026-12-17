@@ -20,7 +20,7 @@ pub:
 }
 
 // FnGC_WarnCB is the type of the warnings of the garbage collector.
-pub type FnGC_WarnCB = fn (msg &char, arg usize)
+pub type FnGC_WarnCB = fn (const_msg &char, arg uint)
 
 // gc_is_enabled returns whether the garbage collector runs: it does not
 // with -fv-gc=none, in freestanding programs, nor after gc_disable.

@@ -48,6 +48,9 @@ pub const path_separator = '/'
 pub const path_delimiter = ':'
 pub const path_devnull = '/dev/null'
 
+// dev_null is the path of the null device.
+pub const dev_null = '/dev/null'
+
 // last_error returns an error for the current errno.
 pub fn last_error() IError {
 	e := C.__v_os_errno()

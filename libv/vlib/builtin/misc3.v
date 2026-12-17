@@ -325,3 +325,128 @@ pub enum ArrayFlags {
 	noscan_data
 	is_slice
 }
+
+// FnExitCb is a function that at_exit registers.
+pub type FnExitCb = fn ()
+
+fn C.__v_at_exit(cb FnExitCb) i32
+
+// at_exit registers `cb` to be called when the program exits, by exit() or
+// by returning from main, after the functions registered after it.  A
+// function registered more than once is called once for each time.
+pub fn at_exit(cb FnExitCb) ! {
+	res := C.__v_at_exit(cb)
+	if res == min_i32 {
+		return error('at_exit not implemented with -freestanding')
+	}
+	if res != 0 {
+		return error_with_code('at_exit failed', res)
+	}
+}
+
+// error_sentinel is an error that is no new allocation, for the paths of
+// errors whose message does not matter: its message is `error`.
+pub const error_sentinel = IError(&MessageError{
+	msg: 'error'
+})
+
+fn C.__v_gc_get_warn_proc() FnGC_WarnCB
+fn C.__v_gc_set_warn_proc(cb FnGC_WarnCB)
+
+// gc_get_warn_proc returns the function that prints the warnings of the
+// garbage collector.
+pub fn gc_get_warn_proc() FnGC_WarnCB {
+	return C.__v_gc_get_warn_proc()
+}
+
+// gc_set_warn_proc makes `cb` print the warnings of the garbage collector;
+// without one, it does nothing.
+pub fn gc_set_warn_proc(cb FnGC_WarnCB) {
+	C.__v_gc_set_warn_proc(cb)
+}
+
+// VContext is the context of a V program, as in the official builtin
+// module.
+pub struct VContext {
+	allocator int
+}
+
+// split_once returns the parts of `s` before and after the first `delim`,
+// or none if there is no `delim` in it.
+pub fn (s string) split_once(delim string) ?(string, string) {
+	parts := s.split_nth(delim, 2)
+	if parts.len != 2 {
+		return none
+	}
+	return parts[0], parts[1]
+}
+
+// rsplit_once returns the parts of `s` before and after the last `delim`,
+// or none if there is no `delim` in it.
+pub fn (s string) rsplit_once(delim string) ?(string, string) {
+	parts := s.rsplit_nth(delim, 2)
+	if parts.len != 2 {
+		return none
+	}
+	return parts[1], parts[0]
+}
+
+// trim_indexes returns where `s` begins and ends without the bytes of
+// `cutset` at its ends, for `s[left..right]`: 0 and 0 if it has nothing
+// else.
+pub fn (s string) trim_indexes(cutset string) (int, int) {
+	mut left := 0
+	mut right := s.len - 1
+	mut more := true
+	for left < s.len && right >= 0 && more {
+		more = false
+		if cutset.index_u8(s[left]) >= 0 {
+			left++
+			more = true
+		}
+		if cutset.index_u8(s[right]) >= 0 {
+			right--
+			more = true
+		}
+		if left > right {
+			return 0, 0
+		}
+	}
+	return left, right + 1
+}
+
+// WrapConfig are the options of string.wrap: the width of the lines, and
+// what ends them.
+@[params]
+pub struct WrapConfig {
+pub:
+	width int    = 80
+	end   string = '\n'
+}
+
+// wrap returns the words of `s`, separated by single spaces, in lines of
+// at most `config.width` bytes, but for longer words, which `config.end`
+// ends.
+pub fn (s string) wrap(config WrapConfig) string {
+	if config.width <= 0 {
+		return ''
+	}
+	words := s.fields()
+	if words.len == 0 {
+		return ''
+	}
+	mut out := []u8{cap: s.len}
+	out << words[0].bytes()
+	mut left := config.width - words[0].len
+	for word in words[1..] {
+		if word.len + 1 > left {
+			out << config.end.bytes()
+			left = config.width - word.len
+		} else {
+			out << ` `
+			left -= word.len + 1
+		}
+		out << word.bytes()
+	}
+	return out.bytestr()
+}

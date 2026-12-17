@@ -975,31 +975,31 @@ pub fn bool() bool {
 }
 
 // shuffle randomly permutes the elements of `a`, or of the range of
-// `config`, with the current generator.
-pub fn shuffle[T](mut a []T, config ShuffleConfigStruct) ! {
+// `config`.
+pub fn (mut rng PRNG) shuffle[T](mut a []T, config ShuffleConfigStruct) ! {
 	config.validate_for(a)!
 	end := if config.end == 0 { a.len } else { config.end }
 	for i in config.start .. end - 1 {
-		x := int_in_range(i, end) or { i }
+		x := rng.int_in_range(i, end) or { i }
 		a[i], a[x] = a[x], a[i]
 	}
 }
 
 // shuffle_clone returns a shuffled copy of `a`.
-pub fn shuffle_clone[T](a []T, config ShuffleConfigStruct) ![]T {
+pub fn (mut rng PRNG) shuffle_clone[T](a []T, config ShuffleConfigStruct) ![]T {
 	mut res := a.clone()
-	shuffle[T](mut res, config)!
+	rng.shuffle[T](mut res, config)!
 	return res
 }
 
 // choose returns `k` distinct pseudo random elements of `array`.
-pub fn choose[T](array []T, k int) ![]T {
+pub fn (mut rng PRNG) choose[T](array []T, k int) ![]T {
 	n := array.len
 	if k > n {
 		return error('Cannot choose ${k} elements without replacement from a ${n}-element array.')
 	}
 	mut indices := []int{len: n, init: index}
-	shuffle[int](mut indices)!
+	rng.shuffle[int](mut indices)!
 	mut res := []T{cap: k}
 	for i in 0 .. k {
 		res << array[indices[i]]
@@ -1008,18 +1008,52 @@ pub fn choose[T](array []T, k int) ![]T {
 }
 
 // element returns a pseudo random element of `array`.
-pub fn element[T](array []T) !T {
+pub fn (mut rng PRNG) element[T](array []T) !T {
 	if array.len == 0 {
 		return error('Cannot choose an element from an empty array.')
 	}
-	return array[intn(array.len)!]
+	return array[rng.intn(array.len)!]
 }
 
 // sample returns `k` pseudo random elements of `array`, with repetition.
-pub fn sample[T](array []T, k int) []T {
+pub fn (mut rng PRNG) sample[T](array []T, k int) []T {
 	mut res := []T{cap: k}
 	for _ in 0 .. k {
-		res << array[intn(array.len) or { 0 }]
+		res << array[rng.intn(array.len) or { 0 }]
 	}
 	return res
+}
+
+// shuffle randomly permutes the elements of `a`, or of the range of
+// `config`, with the current generator.
+pub fn shuffle[T](mut a []T, config ShuffleConfigStruct) ! {
+	mut r := rng()
+	r.shuffle[T](mut a, config)!
+}
+
+// shuffle_clone returns a copy of `a` shuffled with the current generator.
+pub fn shuffle_clone[T](a []T, config ShuffleConfigStruct) ![]T {
+	mut r := rng()
+	return r.shuffle_clone[T](a, config)!
+}
+
+// choose returns `k` distinct pseudo random elements of `array`, from the
+// current generator.
+pub fn choose[T](array []T, k int) ![]T {
+	mut r := rng()
+	return r.choose[T](array, k)!
+}
+
+// element returns a pseudo random element of `array`, from the current
+// generator.
+pub fn element[T](array []T) !T {
+	mut r := rng()
+	return r.element[T](array)!
+}
+
+// sample returns `k` pseudo random elements of `array`, with repetition,
+// from the current generator.
+pub fn sample[T](array []T, k int) []T {
+	mut r := rng()
+	return r.sample[T](array, k)
 }

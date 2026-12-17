@@ -177,6 +177,38 @@ __v_gc_weak_get (void *cell)
 #endif
 }
 
+/* gc_get_warn_proc and gc_set_warn_proc of the builtin module: the
+   function that prints the warnings of the garbage collector, which does
+   nothing without one.  */
+
+static void
+no_gc_warnings (char *msg, uintptr_t arg)
+{
+  (void) msg;
+  (void) arg;
+}
+
+void *
+__v_gc_get_warn_proc (void)
+{
+#ifdef LIBV_WITH_GC
+  return (void *) GC_get_warn_proc ();
+#else
+  return (void *) no_gc_warnings;
+#endif
+}
+
+void
+__v_gc_set_warn_proc (void *cb)
+{
+#ifdef LIBV_WITH_GC
+  GC_set_warn_proc ((GC_warn_proc) cb);
+#else
+  (void) cb;
+  (void) no_gc_warnings;
+#endif
+}
+
 uint64_t
 __v_gc_memory_use (void)
 {

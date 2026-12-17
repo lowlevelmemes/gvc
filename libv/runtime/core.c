@@ -650,6 +650,34 @@ __v_input_char (void)
 /* A freestanding program has no process, error strings or garbage
    collector of the run time's.  */
 
+/* at_exit() of the builtin module, which needs a C library.  */
+
+int
+__v_at_exit (void (*fn) (void))
+{
+  (void) fn;
+  return INT32_MIN;
+}
+
+static void
+no_gc_warnings (char *msg, uintptr_t arg)
+{
+  (void) msg;
+  (void) arg;
+}
+
+void *
+__v_gc_get_warn_proc (void)
+{
+  return (void *) no_gc_warnings;
+}
+
+void
+__v_gc_set_warn_proc (void *cb)
+{
+  (void) cb;
+}
+
 uint64_t
 __v_getpid (void)
 {

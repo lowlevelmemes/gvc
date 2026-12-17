@@ -470,6 +470,15 @@ __v_os_exit (int code)
   exit (code);
 }
 
+/* at_exit() of the builtin module: FN runs at exit, as C's atexit has
+   it.  */
+
+int
+__v_at_exit (void (*fn) (void))
+{
+  return atexit (fn);
+}
+
 /* ------------------------------------------------------------------
    More of the os module: what needs the structures of the system, or
    must not allocate between a fork and an exec.  */
