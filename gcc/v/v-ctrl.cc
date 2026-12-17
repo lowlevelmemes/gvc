@@ -531,7 +531,14 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     is_path = expr_path (e->a, p);
   }
   if (is_path)
-    subj = lower_lvalue (fc, e->a);
+    {
+      /* The subject is read, as a place for its smart casts: `match s[i]`
+	 reads a byte of a string.  */
+      bool saved_lfr = fc.lvalue_for_read;
+      fc.lvalue_for_read = true;
+      subj = lower_lvalue (fc, e->a);
+      fc.lvalue_for_read = saved_lfr;
+    }
   else
     subj = lower_expr (fc, e->a);
   if (!subj.ok ())
