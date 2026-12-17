@@ -52,10 +52,14 @@ cstr (v_string s)
   return p;
 }
 
+/* A V copy of the C string S, which the C library may change or free
+   (readdir, strerror) or which may be on the stack.  */
+
 static v_string
 vstr (const char *s)
 {
-  return __v_string_from_cstr (s);
+  return s ? __v_string_from_bytes (s, (v_int) strlen (s))
+	   : __v_string_from_cstr (s);
 }
 
 static v_array
