@@ -97,7 +97,9 @@ translation_unit_decl ()
 
 /* Declare the GCC builtin CODE as NAME, with library name LIBNAME, unless
    build_common_builtin_nodes or the target already did, and make `C.`
-   declarations of NAME and LIBNAME use it.  */
+   declarations of NAME and LIBNAME use it.  The middle end may build calls
+   to it too, as with the C front end: it counts the iterations of a loop
+   that clears the bits of a value one by one with popcount, for example.  */
 
 static tree
 v_def_builtin (enum built_in_function code, const char *name,
@@ -111,7 +113,7 @@ v_def_builtin (enum built_in_function code, const char *name,
       if (const_p)
 	TREE_READONLY (d) = 1;
       TREE_NOTHROW (d) = 1;
-      set_builtin_decl (code, d, libname != NULL);
+      set_builtin_decl (code, d, true);
     }
   vfe::c_builtins[name] = d;
   if (libname)
@@ -180,13 +182,20 @@ v_define_builtins (void)
   v_def_builtin (BUILT_IN_FMA, "__builtin_fma", "fma", d_ddd, true);
   v_def_builtin (BUILT_IN_FMAF, "__builtin_fmaf", "fmaf", f_fff, true);
 
-  /* Bit operations, on unsigned long long and unsigned int.  */
-  tree ull = long_long_unsigned_type_node, ui = unsigned_type_node;
+  /* Bit operations, on unsigned long long, unsigned long and unsigned int:
+     the middle end picks the one whose argument has the precision of the
+     value it counts the bits of.  */
+  tree ull = long_long_unsigned_type_node, ul = long_unsigned_type_node;
+  tree ui = unsigned_type_node;
   tree i_ull = build_function_type_list (integer_type_node, ull, NULL_TREE);
+  tree i_ul = build_function_type_list (integer_type_node, ul, NULL_TREE);
   tree i_ui = build_function_type_list (integer_type_node, ui, NULL_TREE);
   v_def_builtin (BUILT_IN_POPCOUNTLL, "__builtin_popcountll", NULL, i_ull, true);
   v_def_builtin (BUILT_IN_CLZLL, "__builtin_clzll", NULL, i_ull, true);
   v_def_builtin (BUILT_IN_CTZLL, "__builtin_ctzll", NULL, i_ull, true);
+  v_def_builtin (BUILT_IN_POPCOUNTL, "__builtin_popcountl", NULL, i_ul, true);
+  v_def_builtin (BUILT_IN_CLZL, "__builtin_clzl", NULL, i_ul, true);
+  v_def_builtin (BUILT_IN_CTZL, "__builtin_ctzl", NULL, i_ul, true);
   v_def_builtin (BUILT_IN_POPCOUNT, "__builtin_popcount", NULL, i_ui, true);
   v_def_builtin (BUILT_IN_CLZ, "__builtin_clz", NULL, i_ui, true);
   v_def_builtin (BUILT_IN_CTZ, "__builtin_ctz", NULL, i_ui, true);
