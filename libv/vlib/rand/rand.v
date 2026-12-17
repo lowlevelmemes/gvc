@@ -98,7 +98,7 @@ pub fn u64n(max u64) !u64 {
 	bit_len := 64 - C.__builtin_clzll(max)
 	if bit_len == 64 {
 		for {
-			v := u64()
+			v := rng().u64()
 			if v < max {
 				return v
 			}
@@ -106,7 +106,7 @@ pub fn u64n(max u64) !u64 {
 	}
 	mask := (u64(1) << u64(bit_len)) - 1
 	for {
-		v := u64() & mask
+		v := rng().u64() & mask
 		if v < max {
 			return v
 		}
@@ -132,27 +132,27 @@ pub fn u64_in_range(min u64, max u64) !u64 {
 
 // int returns a pseudo random int.
 pub fn int() int {
-	return int(u64())
+	return int(rng().u64())
 }
 
 // i64 returns a pseudo random i64.
 pub fn i64() i64 {
-	return i64(u64())
+	return i64(rng().u64())
 }
 
 // i32 returns a pseudo random i32.
 pub fn i32() i32 {
-	return i32(u32())
+	return i32(rng().u32())
 }
 
 // int31 returns a pseudo random non-negative 31-bit int.
 pub fn int31() int {
-	return int(u32() >> 1)
+	return int(rng().u32() >> 1)
 }
 
 // int63 returns a pseudo random non-negative 63-bit i64.
 pub fn int63() i64 {
-	return i64(u64() >> 1)
+	return i64(rng().u64() >> 1)
 }
 
 // intn returns a pseudo random int in [0, max).
@@ -189,17 +189,28 @@ pub fn i64_in_range(min i64, max i64) !i64 {
 
 // bool returns a pseudo random bool.
 pub fn bool() bool {
-	return u64() & 1 == 1
+	return rng().u64() & 1 == 1
 }
 
 // f32 returns a pseudo random f32 in [0, 1).
 pub fn f32() f32 {
-	return f32(u32() >> 8) * (1.0 / 16777216.0)
+	return next_f32()
 }
 
 // f64 returns a pseudo random f64 in [0, 1).
 pub fn f64() f64 {
-	return f64(u64() >> 11) * (1.0 / 9007199254740992.0)
+	return next_f64()
+}
+
+// The module's own functions named after types are called through these,
+// or through the generator: in the module, u64() and the like name the
+// types.
+fn next_f32() f32 {
+	return f32(rng().u32() >> 8) * (1.0 / 16777216.0)
+}
+
+fn next_f64() f64 {
+	return f64(rng().u64() >> 11) * (1.0 / 9007199254740992.0)
 }
 
 // f32n returns a pseudo random f32 in [0, max).
@@ -207,7 +218,7 @@ pub fn f32n(max f32) !f32 {
 	if max <= 0 {
 		return error('max has to be positive.')
 	}
-	return f32() * max
+	return next_f32() * max
 }
 
 // f64n returns a pseudo random f64 in [0, max).
@@ -215,7 +226,7 @@ pub fn f64n(max f64) !f64 {
 	if max <= 0 {
 		return error('max has to be positive.')
 	}
-	return f64() * max
+	return next_f64() * max
 }
 
 // f32_in_range returns a pseudo random f32 in [min, max).
@@ -223,7 +234,7 @@ pub fn f32_in_range(min f32, max f32) !f32 {
 	if max <= min {
 		return error('max must be greater than min')
 	}
-	return min + f32() * (max - min)
+	return min + next_f32() * (max - min)
 }
 
 // f64_in_range returns a pseudo random f64 in [min, max).
@@ -231,7 +242,7 @@ pub fn f64_in_range(min f64, max f64) !f64 {
 	if max <= min {
 		return error('max must be greater than min')
 	}
-	return min + f64() * (max - min)
+	return min + next_f64() * (max - min)
 }
 
 pub const english_letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -269,7 +280,7 @@ pub fn ascii(len int) string {
 pub fn uuid_v4() string {
 	mut b := []u8{len: 16}
 	for i in 0 .. 16 {
-		b[i] = u8(u32() & 0xff)
+		b[i] = u8(rng().u32() & 0xff)
 	}
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
