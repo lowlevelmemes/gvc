@@ -140,6 +140,7 @@ static const RtDecl rt_table[] = {
   { "__v_array_slice", "A:AIII" },
   { "__v_array_slice_gated", "A:AIIiiI" },
   { "__v_array_clone", "A:AI" },
+  { "__v_print_backtrace", "B:I" },
   { "__v_array_reverse", "A:AI" },
   { "__v_array_reverse_in_place", "V:aI" },
   { "__v_array_repeat", "A:AII" },

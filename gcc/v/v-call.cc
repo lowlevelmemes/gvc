@@ -1692,8 +1692,9 @@ lower_builtin_fn (FnCtx &fc, Expr *e, const std::string &name, bool *handled)
 		      fold_convert (boolean_type_node, call), yes, no));
       return Value (res, ot);
     }
-  if (name == "print_backtrace")
-    return Value (build_empty_stmt (e->loc), bt.void_);
+  if (name == "print_backtrace" && e->args.empty ())
+    return Value (build_call_n (rt ("__v_print_backtrace"), 1,
+				isize_cst (0)), bt.void_);
   *handled = false;
   return error_value ();
 }

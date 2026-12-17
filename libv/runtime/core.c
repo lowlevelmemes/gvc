@@ -257,6 +257,15 @@ void __v_panic_unwind (v_string msg) __attribute__ ((weak));
 /* The stack trace of hosted programs (backtrace.c).  */
 void __v_panic_capture (void) __attribute__ ((weak));
 void __v_panic_report (void) __attribute__ ((weak));
+bool __v_backtrace_print (v_int skip) __attribute__ ((weak));
+
+/* print_backtrace: false when the program has no stack traces.  */
+
+bool
+__v_print_backtrace (v_int skip)
+{
+  return __v_backtrace_print ? __v_backtrace_print (skip) : false;
+}
 
 
 /* Where the current panic() was called, for the report.  Like the str()
