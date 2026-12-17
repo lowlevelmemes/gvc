@@ -617,6 +617,142 @@ is_void (VType *t)
   return !t || t->kind == TK_VOID;
 }
 
+/* By-value storage: the types whose storage a value of T holds, through
+   its fields, variants, elements and payloads.  References, dynamic
+   arrays, maps and the like break a cycle of storage; fixed arrays,
+   options and tuples do not.  */
+
+struct LayoutEdge
+{
+  VType *to;
+  FieldInfo *field;		/* The field of a struct, or null.  */
+  VType *owner;
+};
+
+static void
+layout_edges (VType *u, std::vector<LayoutEdge> &out)
+{
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      if (u->is_c || !u->st)
+	return;
+      resolve_struct (u);
+      for (auto &f : u->st->fields)
+	out.push_back ({ f.type, &f, u });
+      return;
+    case TK_SUM:
+      for (VType *v : sum_variants (u))
+	out.push_back ({ v, nullptr, u });
+      return;
+    case TK_FIXED: case TK_OPTION: case TK_RESULT:
+      out.push_back ({ u->elem, nullptr, u });
+      return;
+    case TK_TUPLE:
+      for (VType *e : u->elems)
+	out.push_back ({ e, nullptr, u });
+      return;
+    default:
+      return;
+    }
+}
+
+static std::set<VType *> layout_checked;
+
+static bool
+find_layout_cycle (VType *t, std::vector<VType *> &stack,
+		   std::vector<LayoutEdge> &path, size_t *start)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || is_error (u) || layout_checked.count (u))
+    return false;
+  for (size_t i = 0; i < stack.size (); i++)
+    if (stack[i] == u)
+      {
+	*start = i;
+	return true;
+      }
+  stack.push_back (u);
+  std::vector<LayoutEdge> edges;
+  layout_edges (u, edges);
+  for (auto &e : edges)
+    {
+      path.push_back (e);
+      if (find_layout_cycle (e.to, stack, path, start))
+	return true;
+      path.pop_back ();
+    }
+  stack.pop_back ();
+  layout_checked.insert (u);
+  return false;
+}
+
+/* Report the cycles of storage that T is part of, which no layout can
+   hold, and break them, by making the field that closes one a reference,
+   so that what follows the errors does not lay out without end.  The
+   official V compiler reports those of sum types the same way.  */
+
+static void
+check_layout_cycles (VType *t)
+{
+  for (int tries = 0; tries < 16; tries++)
+    {
+      std::vector<VType *> stack;
+      std::vector<LayoutEdge> path;
+      size_t start = 0;
+      if (!find_layout_cycle (t, stack, path, &start))
+	return;
+      std::vector<VType *> cyc (stack.begin () + start, stack.end ());
+      std::vector<LayoutEdge> edges (path.begin () + start, path.end ());
+      /* The cycle as the official compiler shows it: from its sum type,
+	 if it has one.  */
+      size_t root = 0;
+      for (size_t i = 0; i < cyc.size (); i++)
+	if (cyc[i]->kind == TK_SUM)
+	  {
+	    root = i;
+	    break;
+	  }
+      std::string chain;
+      for (size_t i = 0; i <= cyc.size (); i++)
+	chain += (i ? " -> " : "") + cyc[(root + i) % cyc.size ()]->name;
+      const LayoutEdge *closing = nullptr;
+      for (size_t i = 0; i < edges.size (); i++)
+	{
+	  const LayoutEdge &e = edges[(root + edges.size () - 1 - i)
+				      % edges.size ()];
+	  if (e.field)
+	    {
+	      closing = &e;
+	      break;
+	    }
+	}
+      VType *r = cyc[root];
+      const char *what = r->kind == TK_SUM ? "sum type" : "struct";
+      if (closing)
+	{
+	  error_at (closing->field->loc, "%s %<%s%> cannot be defined "
+		    "recursively: field %<%s.%s%> closes the cycle; inline "
+		    "cycle: %<%s%>; use %<&%s%> or %<[]%s%> to break the cycle",
+		    what, r->name.c_str (), closing->owner->name.c_str (),
+		    closing->field->name.c_str (), chain.c_str (),
+		    r->name.c_str (), r->name.c_str ());
+	  closing->field->type = ptr_to (closing->field->type);
+	}
+      else
+	{
+	  error ("%s %<%s%> cannot be defined recursively: inline cycle: "
+		 "%<%s%>", what, r->name.c_str (), chain.c_str ());
+	  /* Nothing to break: give up on the types of the cycle.  */
+	  for (VType *c : cyc)
+	    layout_checked.insert (c);
+	  if (r->kind == TK_SUM)
+	    r->elems.clear ();
+	  return;
+	}
+    }
+}
+
 /* The structs that pointers were made to before they were laid out, as
    a sum type made first that has a reference to a struct that holds the
    sum type has them: they are laid out once the outermost type that is
@@ -801,6 +937,9 @@ gcc_type_1 (VType *t)
       return t->gtype;
     case TK_SUM:
       {
+	check_layout_cycles (t);
+	if (t->gtype && !t->shell)
+	  return t->gtype;
 	tree rec = make_node (RECORD_TYPE);
 	t->gtype = rec;
 	tree u = make_node (UNION_TYPE);
@@ -882,6 +1021,9 @@ void
 complete_struct (VType *t)
 {
   if (t->laying_out || (t->gtype && !t->shell))
+    return;
+  check_layout_cycles (t);
+  if (t->gtype && !t->shell)
     return;
   resolve_struct (t);
   t->laying_out = true;
