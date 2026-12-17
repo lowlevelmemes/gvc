@@ -2393,8 +2393,12 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
   if (e->kind == E_ARRAY_INIT)
     return lower_array_init (fc, e, expected);
   VType *ex = expected ? unalias (expected) : nullptr;
+  /* An array for an option is its payload, which the option wraps.  */
   if (ex && ex->kind == TK_OPTION)
-    ex = unalias (ex->elem);
+    {
+      expected = ex->elem;
+      ex = unalias (ex->elem);
+    }
   VType *et = nullptr;
   bool fixed = e->flag;
   if (ex && (ex->kind == TK_ARRAY || ex->kind == TK_FIXED))
