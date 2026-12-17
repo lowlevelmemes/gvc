@@ -2476,8 +2476,24 @@ resolve_const (ConstInfo *c)
 			     : c->mod->cprefix + "__") + c->decl->name;
 	  c->var = global_var_decl (sym, gcc_type (c->type),
 				    !c->mod->is_current);
-	  TREE_READONLY (c->var) = 0;
-	  c->needs_init = c->mod->is_current;
+	  /* A constant whose value is constant data, such as a fixed array
+	     or a struct, has it statically, in read-only memory; any other
+	     one gets it at run time, from the initialization of its
+	     module.  */
+	  c->is_static = (simple && !TREE_SIDE_EFFECTS (t)
+			  && initializer_constant_valid_p
+			       (t, TREE_TYPE (c->var)) != NULL_TREE);
+	  if (c->is_static)
+	    {
+	      if (c->mod->is_current)
+		DECL_INITIAL (c->var) = t;
+	      TREE_READONLY (c->var) = 1;
+	    }
+	  else
+	    {
+	      TREE_READONLY (c->var) = 0;
+	      c->needs_init = c->mod->is_current;
+	    }
 	}
     }
   c->resolving = false;

@@ -241,6 +241,8 @@ struct ConstInfo
   bool resolving = false;
   bool resolved = false;
   bool needs_init = false;
+  /* Not folded, but initialized statically rather than at run time.  */
+  bool is_static = false;
   bool used = false;		/* Referenced by the code (see v-ctfe.cc).  */
 };
 

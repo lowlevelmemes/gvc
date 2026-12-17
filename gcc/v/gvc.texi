@@ -518,7 +518,11 @@ compiler's @option{-check-overflow}, but @option{-ftrapv} makes signed
 overflow trap, and @option{-fno-wrapv}
 @option{-fsanitize=signed-integer-overflow} reports it.
 @code{__global} declarations are always accepted, without the official
-compiler's @option{-enable-globals}.  Heap memory is managed by the
+compiler's @option{-enable-globals}.  Constants and globals whose values
+are constant data, fixed arrays and structs included, have them
+statically, in the image of the program, rather than from the
+initialization of their module, so @code{@@[cinit]} only checks that the
+initializer is constant.  Heap memory is managed by the
 Boehm garbage collector unless @option{-fv-gc=none} is given.  Panics
 unwind the stack with GCC's exception handling, so that deferred code
 runs and @code{recover} works, as in the C backend of the official
