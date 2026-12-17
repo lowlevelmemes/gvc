@@ -607,6 +607,9 @@ value, with @code{len:} but without @code{init:}, or a fixed array of
 them.
 @item
 An @code{asm} block, as inline assembly does what it will with memory.
+@item
+Casting a struct to another struct type, which the official V compiler
+deprecates: the bits of a value could become references.
 @end itemize
 
 @section Library
