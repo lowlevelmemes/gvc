@@ -607,6 +607,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       Expr *a = args[i];
       if (f->param_mut[i])
 	{
+	  /* What is passed may be replaced, and what is in it.  */
+	  VType *upt = unalias (pt);
+	  invalidate_casts (fc, a, upt->kind == TK_SUM || upt->kind == TK_IFACE
+				   || upt->kind == TK_OPTION);
 	  /* Also in unsafe code, as with the official V compiler.  */
 	  if (!a->is_mut && !a->is_shared && !f->is_c)
 	    error_at (a->loc, "function %qs takes a %<mut%> argument here; "
@@ -1170,6 +1174,11 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	    return error_value ();
 	  return finish_call (f, fndecl, av, loc);
 	}
+      /* A mut method may replace what its receiver holds.  */
+      if (f->recv_mut && call && call->a && call->a->kind == E_SELECTOR)
+	invalidate_casts (fc, call->a->a,
+			  unalias (f->recv)->kind == TK_SUM
+			  || unalias (f->recv)->kind == TK_IFACE);
       std::vector<std::string> path;
       VType *on = nullptr;
       VType *rt0 = recv->type;

@@ -2641,8 +2641,19 @@ compound_op (TokKind k)
     }
 }
 
+static void lower_assign_stmt_1 (FnCtx &fc, Stmt *s);
+
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
+{
+  lower_assign_stmt_1 (fc, s);
+  /* What the targets held is replaced.  */
+  for (Expr *l : s->lhs)
+    invalidate_casts (fc, l, false);
+}
+
+static void
+lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 {
   for (Expr *l : s->lhs)
     {

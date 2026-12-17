@@ -102,6 +102,34 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
   fc.scopes.back ().casts.push_back (c);
 }
 
+/* The place X, or with SELF what it holds itself, may be replaced: drop
+   the smart casts, and the narrowings of options, of what is in it, as
+   the official V compiler does after a mutable method or argument, since
+   the variant or the value that they rely on may be gone.  */
+
+void
+invalidate_casts (FnCtx &fc, Expr *x, bool self)
+{
+  while (x && (x->kind == E_PAREN
+	       || (x->kind == E_PREFIX && x->op == T_AMP)))
+    x = x->a;
+  std::string path;
+  if (!x || !expr_path (x, path))
+    return;
+  for (auto &sc : fc.scopes)
+    for (auto it = sc.casts.begin (); it != sc.casts.end ();)
+      {
+	const std::string &p = it->path;
+	bool inside = p.size () > path.size ()
+		      && p.compare (0, path.size (), path) == 0
+		      && (p[path.size ()] == '.' || p[path.size ()] == '[');
+	if (inside || (self && p == path))
+	  it = sc.casts.erase (it);
+	else
+	  ++it;
+      }
+}
+
 void
 add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 {
