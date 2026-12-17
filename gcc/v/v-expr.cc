@@ -2222,6 +2222,33 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
   *found = true;
   if (FnInfo *m = find_method (obj.type, e->name, nullptr))
     {
+      /* obj.method[T] of a generic method: its instance, after the type
+	 arguments of the receiver, as a call has them.  */
+      if (m->is_generic && !m->generic_of)
+	{
+	  if (e->targs.empty ())
+	    {
+	      error_at (e->loc, "generic method %qs used as a value needs "
+			"type arguments", e->name.c_str ());
+	      return error_value ();
+	    }
+	  std::vector<VType *> targs;
+	  for (auto *t : e->targs)
+	    targs.push_back (fc.resolve (t));
+	  if (targs.size () < m->generic_params.size () && !m->subst.empty ())
+	    {
+	      std::vector<VType *> full;
+	      for (auto &g : m->generic_params)
+		if (m->subst.count (g))
+		  full.push_back (m->subst[g]);
+	      for (auto *t : targs)
+		full.push_back (t);
+	      targs = full;
+	    }
+	  m = instantiate_fn (m, targs, e->loc);
+	  if (!m)
+	    return error_value ();
+	}
       resolve_fn (m);
       bool by_ref = m->recv_ptr && !m->recv_mut;
       VType *ur = m->recv ? unalias (m->recv) : nullptr;

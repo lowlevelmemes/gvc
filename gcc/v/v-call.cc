@@ -1280,7 +1280,9 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      TypeCtx ctx;
 	      ctx.mod = f->mod;
 	      ctx.file = f->decl->file;
-	      std::map<std::string, VType *> s;
+	      /* The type arguments of a generic receiver that the method of
+		 its instance has, and the method's own parameters.  */
+	      std::map<std::string, VType *> s = f->subst;
 	      for (auto &g : f->generic_params)
 		s[g] = generic_param_type (g);
 	      ctx.subst = &s;
