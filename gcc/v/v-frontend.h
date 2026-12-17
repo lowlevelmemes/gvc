@@ -419,6 +419,12 @@ tree build_alloc (tree size, bool noscan = false);
 tree build_heap_copy (tree value);
 tree zero_value (VType *t);
 std::string mangle_type (VType *t);
+
+/* Deprecations.  */
+void report_deprecation (location_t loc, const char *kind,
+			 const std::string &name, const Attrs &attrs);
+void check_deprecation_attrs (const Attrs &attrs);
+
 tree mutable_global (const std::string &name, tree type);
 tree build_module_init_call (Module *m);
 

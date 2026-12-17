@@ -374,8 +374,14 @@ Parser::parse_attrs (Attrs &attrs)
 		  else if (at (T_NAME) && peek_kind () == T_COLON)
 		    {
 		      /* Named argument; keep the first string value.  */
+		      std::string key = cur ().val;
 		      next ();
 		      next ();
+		      if (at (T_STRING))
+			a.named[key] = cur ().val;
+		      else if (!at (T_RPAREN) && !at (T_COMMA))
+			a.named[key] = cur ().val.empty ()
+				       ? tok_kind_name (kind ()) : cur ().val;
 		      if (at (T_STRING) && s.empty ())
 			{
 			  a.arg_is_string = true;

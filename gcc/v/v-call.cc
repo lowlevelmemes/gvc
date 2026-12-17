@@ -988,6 +988,21 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       if (tree t = ctfe_forbid (fc, loc, "use the os module"))
 	fc.add (t);
     }
+  if (f->decl && !fc.discard)
+    {
+      if (f->recv && !f->is_static_method)
+	{
+	  VType *r = f->recv;
+	  std::string rn = r->decl ? r->decl->name : r->name;
+	  report_deprecation (loc, "method", rn + "." + f->name,
+			      f->decl->attrs);
+	}
+      else if (f->is_static_method)
+	report_deprecation (loc, "function", f->decl->static_type + "."
+					     + f->name, f->decl->attrs);
+      else
+	report_deprecation (loc, "function", f->name, f->decl->attrs);
+    }
   /* @[if cond ?] functions: without the condition, their calls (and the
      evaluation of their arguments) disappear.  */
   if (f->decl)

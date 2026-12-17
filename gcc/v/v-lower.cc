@@ -3068,4 +3068,103 @@ setup_script (Module *m)
   return m;
 }
 
+/* The day number of the date Y-M-D, and the date of a day number (Howard
+   Hinnant's algorithms for the proleptic Gregorian calendar).  */
+
+static long
+days_from_civil (long y, unsigned m, unsigned d)
+{
+  y -= m <= 2;
+  long era = (y >= 0 ? y : y - 399) / 400;
+  unsigned yoe = (unsigned) (y - era * 400);
+  unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (long) doe - 719468;
+}
+
+static std::string
+civil_from_days (long z)
+{
+  z += 719468;
+  long era = (z >= 0 ? z : z - 146096) / 146097;
+  unsigned doe = (unsigned) (z - era * 146097);
+  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  long y = (long) yoe + era * 400;
+  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  unsigned mp = (5 * doy + 2) / 153;
+  unsigned d = doy - (153 * mp + 2) / 5 + 1;
+  unsigned m = mp < 10 ? mp + 3 : mp - 9;
+  y += m <= 2;
+  char buf[32];
+  snprintf (buf, sizeof buf, "%04ld-%02u-%02u", y, m, d);
+  return buf;
+}
+
+/* As the official V compiler does, report a use of a declaration that
+   @[deprecated] marks: with a warning, or without a date, an error once
+   the date of @[deprecated_after] has come, and a note before it.  KIND
+   and NAME say what the declaration is.  */
+
+void
+report_deprecation (location_t loc, const char *kind, const std::string &name,
+		    const Attrs &attrs)
+{
+  const Attr *dep = find_attr (attrs, "deprecated");
+  if (!dep)
+    return;
+  std::string msg, after;
+  auto m = dep->named.find ("msg");
+  if (m != dep->named.end ())
+    msg = m->second;
+  else if (dep->has_arg && dep->named.empty ())
+    msg = dep->arg;
+  auto a = dep->named.find ("after");
+  if (a != dep->named.end ())
+    after = a->second;
+  if (const Attr *da = find_attr (attrs, "deprecated_after"))
+    after = da->arg;
+  std::string custom = msg.empty () ? "" : "; " + msg;
+  if (after.empty ())
+    {
+      warning_at (loc, OPT_Wdeprecated_declarations,
+		  "%s %qs has been deprecated%s", kind, name.c_str (),
+		  custom.c_str ());
+      return;
+    }
+  time_t now = build_time ();
+  struct tm tm;
+  gmtime_r (&now, &tm);
+  char today[32];
+  snprintf (today, sizeof today, "%04d-%02d-%02d", tm.tm_year + 1900,
+	    tm.tm_mon + 1, tm.tm_mday);
+  if (after <= today)
+    {
+      error_at (loc, "%s %qs has been deprecated since %s%s", kind,
+		name.c_str (), after.c_str (), custom.c_str ());
+      return;
+    }
+  long y;
+  unsigned mo, d;
+  if (sscanf (after.c_str (), "%ld-%u-%u", &y, &mo, &d) != 3)
+    return;
+  std::string error_after = civil_from_days (days_from_civil (y, mo, d)
+					     + 180);
+  inform (loc, "%s %qs will be deprecated after %s, and will become an "
+	  "error after %s%s", kind, name.c_str (), after.c_str (),
+	  error_after.c_str (), custom.c_str ());
+}
+
+/* As the official V compiler does, warn about @[deprecated_after] without
+   @[deprecated].  */
+
+void
+check_deprecation_attrs (const Attrs &attrs)
+{
+  const Attr *da = find_attr (attrs, "deprecated_after");
+  if (da && !find_attr (attrs, "deprecated"))
+    warning_at (da->loc, OPT_Wdeprecated_declarations,
+		"%<@[deprecated_after]%> is only valid, in the presence of a "
+		"%<@[deprecated]%> attribute");
+}
+
 } // namespace vfe

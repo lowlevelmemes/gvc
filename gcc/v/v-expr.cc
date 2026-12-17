@@ -1176,6 +1176,29 @@ lookup_fn_in (Module *m, const std::string &name)
   return it == m->fns.end () ? nullptr : it->second;
 }
 
+/* Report a use of the field NAME of the struct T (or of what a reference T
+   points to), where the field is public and deprecated.  */
+
+void
+report_field_deprecation (FnCtx &fc, VType *t, const std::string &name,
+			  location_t loc)
+{
+  if (fc.discard || !t)
+    return;
+  VType *u = unalias (t);
+  while (u && u->kind == TK_PTR)
+    u = unalias (u->elem);
+  if (!u || u->kind != TK_STRUCT || !u->st)
+    return;
+  for (auto &f : u->st->fields)
+    if (f.name == name)
+      {
+	if (f.is_pub && f.attrs)
+	  report_deprecation (loc, "field", name, *f.attrs);
+	return;
+      }
+}
+
 static Value
 fn_value (FnCtx &fc, FnInfo *f, Expr *e)
 {
@@ -1361,6 +1384,9 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
 {
   if (ConstInfo *c = find_const (m, name))
     {
+      if (c->decl && !fc.discard)
+	report_deprecation (e->loc, "const", m->path + "." + name,
+			    c->decl->attrs);
       resolve_const (c);
       if (is_error (c->type))
 	return error_value ();
@@ -1907,7 +1933,10 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
     return obj;
   Value f = field_access (fc, obj, e->name, e->loc, true);
   if (f.ok ())
-    return apply_smartcast (fc, e, f);
+    {
+      report_field_deprecation (fc, obj.type, e->name, e->loc);
+      return apply_smartcast (fc, e, f);
+    }
   /* A method used as a value: bound method closure.  */
   if (FnInfo *m = find_method (obj.type, e->name, nullptr))
     {
@@ -2364,6 +2393,8 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	if (!obj.ok ())
 	  return obj;
 	Value f = field_access (fc, obj, e->name, e->loc);
+	if (f.ok ())
+	  report_field_deprecation (fc, obj.type, e->name, e->loc);
 	return apply_smartcast (fc, e, f);
       }
     default:

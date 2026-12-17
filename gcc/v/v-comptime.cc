@@ -43,7 +43,7 @@ abs_path (const std::string &p)
   return p;
 }
 
-static time_t
+time_t
 build_time ()
 {
   const char *sde = getenv ("SOURCE_DATE_EPOCH");

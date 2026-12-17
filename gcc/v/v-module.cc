@@ -860,6 +860,32 @@ collect_current_module (Module *m)
   for (auto *fu : m->files)
     build_file_scope (fu);
   warn_unused_imports (m);
+  /* Imports of deprecated modules, and @[deprecated_after] without
+     @[deprecated].  */
+  for (auto *fu : m->files)
+    {
+      for (auto &imp : fu->imports)
+	{
+	  auto it = comp.modules.find (imp.path);
+	  if (it == comp.modules.end () || it->second == m)
+	    continue;
+	  for (auto *dfu : it->second->files)
+	    if (find_attr (dfu->module_attrs, "deprecated"))
+	      {
+		report_deprecation (imp.loc, "module", imp.path,
+				    dfu->module_attrs);
+		break;
+	      }
+	}
+      check_deprecation_attrs (fu->module_attrs);
+      for (auto *d : fu->decls)
+	{
+	  check_deprecation_attrs (d->attrs);
+	  if (d->kind == D_STRUCT)
+	    for (auto &f : static_cast<StructDecl *> (d)->fields)
+	      check_deprecation_attrs (f.attrs);
+	}
+    }
   collect_pass1 (m);
   collect_pass2 (m);
   comp.module_order.push_back (m);

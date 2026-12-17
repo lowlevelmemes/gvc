@@ -327,6 +327,10 @@ std::string fn_display_name (FnCtx &fc);
 std::string loc_file (location_t loc);
 int loc_line (location_t loc);
 long long parse_int_text (const std::string &s, bool *ok);
+time_t build_time ();
+void report_field_deprecation (FnCtx &fc, VType *t, const std::string &name,
+			       location_t loc);
+
 
 } // namespace vfe
 

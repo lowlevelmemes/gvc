@@ -1744,6 +1744,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   resolve_struct (u);
   complete_struct (u);
+  if (!fc.discard)
+    {
+      if (u->decl)
+	report_deprecation (e->loc, "struct",
+			    u->mod && u->mod->path != "main"
+			    ? u->mod->path + "." + u->decl->name
+			    : u->decl->name, u->decl->attrs);
+      for (size_t i = 0; i < e->names.size (); i++)
+	report_field_deprecation (fc, u, e->names[i], e->args[i]->loc);
+    }
   tree gt = gcc_type (u);
   /* Gather explicit initializers.  */
   std::map<std::string, Expr *> named;
