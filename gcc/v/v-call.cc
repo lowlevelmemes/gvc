@@ -617,14 +617,12 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  if (is_shared_param)
 	    {
 	      /* Pass the shared block pointer.  */
-	      if (a->kind == E_IDENT)
+	      tree blk;
+	      std::string sname;
+	      if (shared_block (fc, a, &blk, &sname))
 		{
-		  LocalVar *lv = fc.lookup_var (a->name);
-		  if (lv && lv->is_shared)
-		    {
-		      vec_safe_push (av, lv->decl);
-		      continue;
-		    }
+		  vec_safe_push (av, blk);
+		  continue;
 		}
 	      error_at (a->loc, "expected a shared variable");
 	      ok = false;

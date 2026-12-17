@@ -1133,25 +1133,64 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
   return smartcast_value (fc, v, *c);
 }
 
+/* The pointer to the value of the shared NAME, if a lock block, or an
+   operation on a shared map that locks it by itself, has locked it.  */
+
+static tree
+locked_shared (FnCtx &fc, const std::string &name)
+{
+  for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
+    {
+      auto f = it->locked.find (name);
+      if (f != it->locked.end ())
+	return f->second;
+    }
+  return NULL_TREE;
+}
+
 /* As the official V compiler has it, a shared struct or array, named N, is
-   used only in a lock or rlock block, which LOCKED says that the code is
-   in; shared maps and channels lock themselves for one operation.
-   Returns false after reporting an error.  */
+   used only in a lock or rlock block, which the code is in if N is locked;
+   shared maps and channels lock themselves for one operation.  Returns
+   false after reporting an error.  */
 
 static bool
 shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc)
 {
-  if (fc.discard)
+  if (fc.discard || locked_shared (fc, n))
     return true;
-  for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
-    if (it->locked.count (n))
-      return true;
   VType *u = unalias (t);
   if (u->kind == TK_MAP || u->kind == TK_CHAN)
     return true;
   error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
 	    "%<rlock%> block", n.c_str ());
   return false;
+}
+
+/* The field F that the selector E reads, when it is shared: its value,
+   which a lock block must have locked.  */
+
+static Value
+shared_field_value (FnCtx &fc, Expr *e, Value f)
+{
+  if (!f.ok () || unalias (f.type)->kind != TK_SHARED)
+    return f;
+  VType *et = unalias (f.type)->elem;
+  std::string path;
+  if (!expr_path (e, path))
+    path = e->name;
+  if (tree p = locked_shared (fc, path))
+    {
+      Value r (build_simple_mem_ref (p), et);
+      r.lvalue = true;
+      r.is_mut = true;
+      return r;
+    }
+  if (!shared_use_ok (fc, path, et, e->loc))
+    return error_value ();
+  Value r (component (build_simple_mem_ref (f.t), "val"), et);
+  r.lvalue = true;
+  r.is_mut = true;
+  return r;
 }
 
 static Value
@@ -2014,6 +2053,9 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       report_field_deprecation (fc, obj.type, e->name, e->loc);
       if (!union_read_ok (fc, f, e->loc))
 	return error_value ();
+      f = shared_field_value (fc, e, f);
+      if (!f.ok ())
+	return f;
       return apply_smartcast (fc, e, f);
     }
   /* A method used as a value: bound method closure.  */
@@ -2515,6 +2557,9 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	Value f = field_access (fc, obj, e->name, e->loc);
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
+	f = shared_field_value (fc, e, f);
+	if (!f.ok ())
+	  return f;
 	return apply_smartcast (fc, e, f);
       }
     default:

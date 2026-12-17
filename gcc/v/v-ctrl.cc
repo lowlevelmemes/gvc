@@ -1112,7 +1112,7 @@ lower_select (FnCtx &fc, Expr *e)
 
 /* The shared block pointer of a shared value expression.  */
 
-static bool
+bool
 shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 {
   if (x->kind == E_IDENT)
@@ -1567,6 +1567,28 @@ lower_string_interp (FnCtx &fc, Expr *e)
 /* ---------------------------------------------------------------------
    Struct literals.  */
 
+/* A new shared block of the type SH, holding VAL.  */
+
+static tree
+new_shared_block (FnCtx &fc, VType *sh, tree val)
+{
+  tree pt = gcc_type (sh);
+  tree blk_t = TREE_TYPE (pt);
+  tree p = fc.tmp (pt);
+  fc.add (build2 (MODIFY_EXPR, pt, p,
+		  fold_convert (pt, build_alloc (TYPE_SIZE_UNIT (blk_t)))));
+  tree mf = TYPE_FIELDS (blk_t);
+  tree vf = DECL_CHAIN (mf);
+  tree blk = build_simple_mem_ref (p);
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (mf),
+		  build3 (COMPONENT_REF, TREE_TYPE (mf), blk, mf, NULL_TREE),
+		  build_call_n (rt ("__v_mutex_new"), 0)));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vf),
+		  build3 (COMPONENT_REF, TREE_TYPE (vf), blk, vf, NULL_TREE),
+		  val));
+  return p;
+}
+
 static Value
 lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
 {
@@ -1850,8 +1872,20 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       auto it = named.find (f.name);
       if (it != named.end ())
 	{
-	  v = lower_expr (fc, it->second, f.type);
-	  v = convert_to (fc, v, f.type, it->second->loc, "field value");
+	  VType *sh = unalias (f.type);
+	  if (sh->kind == TK_SHARED)
+	    {
+	      /* A shared field gets a lock of its own.  */
+	      v = lower_expr (fc, it->second, sh->elem);
+	      v = convert_to (fc, v, sh->elem, it->second->loc, "field value");
+	      if (v.ok ())
+		v = Value (new_shared_block (fc, f.type, v.t), f.type);
+	    }
+	  else
+	    {
+	      v = lower_expr (fc, it->second, f.type);
+	      v = convert_to (fc, v, f.type, it->second->loc, "field value");
+	    }
 	}
       else if (promoted.count (f.name))
 	{
@@ -1908,9 +1942,20 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 			  "have unsafe function pointers, use %<= unsafe "
 			  "{ nil }%>)", t->name.c_str (), f.name.c_str ());
 	    }
-	  if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT)
+	  if (ft->kind == TK_SHARED)
+	    {
+	      FieldInfo inner = f;
+	      inner.type = ft->elem;
+	      Value iv = lower_field_default (fc, inner, u);
+	      if (iv.ok () && !iv.t)
+		iv = zero_val (ft->elem);
+	      v = iv.ok () ? Value (new_shared_block (fc, f.type, iv.t), f.type)
+		  : iv;
+	    }
+	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT)
 	    continue;
-	  v = lower_field_default (fc, f, u);
+	  else
+	    v = lower_field_default (fc, f, u);
 	}
       if (!v.ok ())
 	{
@@ -1988,7 +2033,8 @@ null_zero_kind (VType *t)
 {
   VType *u = unalias (t);
   return u->kind == TK_PTR ? "reference" : u->kind == TK_FN ? "function"
-	 : u->kind == TK_IFACE ? "interface" : nullptr;
+	 : u->kind == TK_IFACE ? "interface"
+	 : u->kind == TK_SHARED ? "shared" : nullptr;
 }
 
 /* Whether the zero value of the struct type U has a null field: a

@@ -3870,10 +3870,16 @@ emit_module_init (Module *m)
 		}
 	      if (zero_struct_null_field (ug, &field, &kind))
 		{
-		  error_at (gd->loc, "global %qs needs an initializer: its %s "
-			    "field %qs would be null; %<unsafe { %s{} }%> "
-			    "keeps it null", gd->name.c_str (), kind,
-			    field.c_str (), tn.c_str ());
+		  if (!strcmp (kind, "shared"))
+		    error_at (gd->loc, "global %qs needs an initializer: its "
+			      "shared field %qs would have no lock; %<%s{}%> "
+			      "gives it one", gd->name.c_str (), field.c_str (),
+			      tn.c_str ());
+		  else
+		    error_at (gd->loc, "global %qs needs an initializer: its "
+			      "%s field %qs would be null; %<unsafe { %s{} }%> "
+			      "keeps it null", gd->name.c_str (), kind,
+			      field.c_str (), tn.c_str ());
 		  continue;
 		}
 	    }
