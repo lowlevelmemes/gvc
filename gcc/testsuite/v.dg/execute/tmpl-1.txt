@@ -1,0 +1,14 @@
+name: @name
+age: @{age + 1}, ${age * 2}
+first: @user.name and @numbers[0]
+@for i, n in numbers
+  @i: @n
+@end
+@if age > 18
+adult
+@else
+minor
+@endif
+@include 'tmpl-1-part.txt'
+mail: me@@example.com, price $$5, 'quoted' \back
+@for n in numbers { -@n- }

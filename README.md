@@ -31,8 +31,8 @@ and the `COPYING*` files for its licences.
   declared in V, and their libraries are linked as usual.
 - `libv` provides `builtin`, `math`, `strings`, `strconv`, `time`, `sync`,
   `rand` and `os`. Modules that need a C compiler (`json2`, `net.http`,
-  `db.*`), the ORM's `sql` blocks, `$tmpl`, `$html`, `@[live]` and `$dbg`
-  are not supported.
+  `db.*`), the ORM's `sql` blocks, `$html` and `$veb.html`, whose
+  modules libv lacks, `@[live]` and `$dbg` are not supported.
 - The Boehm collector manages memory, or nothing does with `-fv-gc=none`.
   Panics unwind the stack with GCC's exception handling.
 - `$comptime` compiles and runs a native helper program, which is limited

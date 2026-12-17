@@ -1,0 +1,28 @@
+name: Bob
+age: 21, 40
+first: Ann and 3
+  0: 3
+  1: 4
+adult
+included Bob
+mail: me@example.com, price \@5, 'quoted' \back
+-3-
+-4-
+name: Kid
+age: 8, 14
+first: Ann and 5
+  0: 5
+minor
+included Kid
+mail: me@example.com, price \@5, 'quoted' \back
+-5-
+<!-- @name is not interpolated here -->
+<style>
+.a { color: red; }
+</style>
+<div class="box">
+<p>Eve</p>
+</div>
+<script>
+let x = 'Eve';
+</script>

@@ -756,9 +756,10 @@ supported.
 @command{gvc} is a compiler, not a build tool or package manager:
 @command{v install}, @command{v fmt}, @command{v test} and the other
 commands of the official V tool have no equivalent, nor do
-@code{$tmpl}, @code{$html}, hot code reloading (@code{@@[live]}) and the
-@code{$dbg} debugger (use @command{gdb}; @code{$dbg} is ignored with a
-warning).
+@code{$html} and @code{$veb.html}, whose modules libv does not provide,
+hot code reloading (@code{@@[live]}) and the @code{$dbg} debugger (use
+@command{gdb}; @code{$dbg} is ignored with a warning).  @code{$tmpl}
+expands text templates as the official compiler does.
 
 @include gpl_v3.texi
 

@@ -296,6 +296,45 @@ comptime_string (FnCtx &fc, Expr *e, std::string &out)
       if (LocalVar *lv = fc.lookup_var (e->name))
 	return !lv->is_mut && lv->init_expr && lv->init_expr != e
 	       && comptime_string (fc, lv->init_expr, out);
+      /* A constant of the module, of a compile-time string.  */
+      if (ConstInfo *c = fc.mod ? find_const (fc.mod, e->name) : nullptr)
+	if (c->decl && c->decl->value && c->decl->value != e
+	    && !c->resolving)
+	  {
+	    c->resolving = true;
+	    bool ok = comptime_string (fc, c->decl->value, out);
+	    c->resolving = false;
+	    return ok;
+	  }
+    }
+  /* os.path_separator, os.join_path(...): as the official V compiler
+     evaluates them in compile-time paths.  */
+  if (e->kind == E_SELECTOR && e->a && e->a->kind == E_IDENT
+      && e->a->name == "os" && e->name == "path_separator"
+      && !fc.lookup_var ("os"))
+    {
+      out = "/";
+      return true;
+    }
+  if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR && e->a->a
+      && e->a->a->kind == E_IDENT && e->a->a->name == "os"
+      && !fc.lookup_var ("os")
+      && (e->a->name == "join_path" || e->a->name == "join_path_single"))
+    {
+      std::string r;
+      for (auto *x : e->args)
+	{
+	  std::string t;
+	  if (!comptime_string (fc, x, t))
+	    return false;
+	  if (t.empty ())
+	    continue;
+	  if (!r.empty () && r.back () != '/')
+	    r += '/';
+	  r += t;
+	}
+      out = r;
+      return true;
     }
   if (e->kind == E_INFIX && e->op == T_PLUS)
     {
@@ -1174,10 +1213,49 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 		  "debug the program with gdb instead");
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
-  if (n == "tmpl" || n == "html" || n == "veb")
+  if (n == "tmpl")
     {
-      error_at (e->loc, "%<$%s%> templates are not supported by gvc",
-		n.c_str ());
+      std::string path;
+      if (e->args.size () != 1
+	  || (!string_arg (e->args[0], path)
+	      && !comptime_string (fc, e->args[0], path)))
+	{
+	  error_at (e->loc, "%<$tmpl%> needs a compile-time string path");
+	  return error_value ();
+	}
+      /* Relative to the source file, then to its `templates' directory.  */
+      std::string f = loc_file (e->loc);
+      size_t sl = f.rfind ('/');
+      std::string dir = sl == std::string::npos ? std::string (".")
+						 : f.substr (0, sl);
+      std::string full = path;
+      if (path.empty () || path[0] != '/')
+	{
+	  full = dir + "/" + path;
+	  std::string data;
+	  if (!read_whole_file (full, data)
+	      && read_whole_file (dir + "/templates/" + path, data))
+	    full = dir + "/templates/" + path;
+	}
+      std::string err;
+      std::string src = compile_template (full, err);
+      if (src.empty ())
+	{
+	  error_at (e->loc, "%s", err.c_str ());
+	  return error_value ();
+	}
+      Expr *x = parse_expr_string (src, e->loc);
+      if (!x)
+	{
+	  error_at (e->loc, "template %qs does not compile", full.c_str ());
+	  return error_value ();
+	}
+      return lower_expr (fc, x, bt.string);
+    }
+  if (n == "html" || n == "veb")
+    {
+      error_at (e->loc, "%<$%s%> templates are for the modules veb and "
+		"x.templating.html, which gvc does not provide", n.c_str ());
       return error_value ();
     }
   error_at (e->loc, "unknown compile-time function %<$%s%>", n.c_str ());

@@ -384,6 +384,7 @@ tree eq_fn_decl (VType *t);
 tree enum_name_fn (VType *t);
 bool has_custom_str (VType *t, FnInfo **f);
 tree closure_tramp (FnCtx &fc, tree fnaddr, tree env, VType *fn_t);
+std::string compile_template (const std::string &path, std::string &err);
 Value bound_method_closure (FnCtx &fc, Value obj, const std::string &name,
 			    const std::vector<VType *> &ps,
 			    const std::vector<bool> &pm, VType *ret,
