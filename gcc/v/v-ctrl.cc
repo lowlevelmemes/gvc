@@ -487,7 +487,7 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	return error_mark_node;
       VType *et = unalias (ch.type)->elem;
       tree out = fc.tmp_for (et);
-      mark_addressable (out);
+      v_mark_addressable (out);
       tree st = build_call_n (rt ("__v_chan_pop"), 2, ch.t,
 			      build_fold_addr_expr (out));
       *payload = Value (out, et);
@@ -550,7 +550,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   sv.lvalue = subj.lvalue;
   sv.is_mut = subj.is_mut;
   if (type_match && !DECL_P (s))
-    mark_addressable (s);
+    v_mark_addressable (s);
   IfResult res;
   /* Exhaustive matches without else: the last branch needs no test.  */
   bool has_else = false;
@@ -1021,9 +1021,9 @@ lower_select (FnCtx &fc, Expr *e)
   tree arr_i = fc.tmp (build_array_type_nelts (integer_type_node,
 					       n ? n : 1));
   tree arr_d = fc.tmp (build_array_type_nelts (ptr_type_node, n ? n : 1));
-  mark_addressable (arr_p);
-  mark_addressable (arr_i);
-  mark_addressable (arr_d);
+  v_mark_addressable (arr_p);
+  v_mark_addressable (arr_i);
+  v_mark_addressable (arr_d);
   struct OpInfo
   {
     tree buf;
@@ -1066,7 +1066,7 @@ lower_select (FnCtx &fc, Expr *e)
 	}
       info.et = unalias (ch.type)->elem;
       info.buf = fc.tmp_for (info.et);
-      mark_addressable (info.buf);
+      v_mark_addressable (info.buf);
       if (info.is_push)
 	{
 	  Value v = lower_expr (fc, val_e, info.et);
@@ -1279,7 +1279,7 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
   for (auto &l : locks)
     {
       tree val = component (build_simple_mem_ref (l.blk), "val");
-      mark_addressable (l.blk);
+      v_mark_addressable (l.blk);
       fc.scopes.back ().locked[l.name] = save_to_tmp
 	(fc, build_fold_addr_expr (val));
     }
@@ -1635,7 +1635,7 @@ lower_string_interp (FnCtx &fc, Expr *e)
 				parts[1]), bt.string);
   tree st = gcc_string_type ();
   tree arr = fc.tmp (build_array_type_nelts (st, parts.size ()));
-  mark_addressable (arr);
+  v_mark_addressable (arr);
   for (size_t i = 0; i < parts.size (); i++)
     fc.add (build2 (MODIFY_EXPR, st,
 		    build4 (ARRAY_REF, st, arr, size_int (i), NULL_TREE,
@@ -2098,7 +2098,7 @@ make_array_from (FnCtx &fc, VType *arr_type, const std::vector<tree> &elems)
   for (size_t i = 0; i < elems.size (); i++)
     CONSTRUCTOR_APPEND_ELT (ce, size_int (i), elems[i]);
   tree tmp = fc.tmp (at);
-  mark_addressable (tmp);
+  v_mark_addressable (tmp);
   fc.add (build2 (MODIFY_EXPR, at, tmp, build_constructor (at, ce)));
   return Value (build_call_n (rt ("__v_array_from"), 4,
 			      isize_cst (elems.size ()), elem_size_tree (et),
@@ -2377,7 +2377,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       if (!init.ok ())
 	return error_value ();
       tree tmp = fc.tmp (egt);
-      mark_addressable (tmp);
+      v_mark_addressable (tmp);
       fc.add (build2 (MODIFY_EXPR, egt, tmp, init.t));
       return Value (build_call_n (rt ("__v_array_new_init"), 5, len, cap,
 				  elem_size_tree (et),
@@ -2486,7 +2486,7 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
   tree arr = fc.tmp (gcc_array_type ());
   fc.add (build2 (MODIFY_EXPR, TREE_TYPE (arr), arr,
 		  build_constructor (gcc_array_type (), NULL)));
-  mark_addressable (arr);
+  v_mark_addressable (arr);
   for (size_t i = 0; i < vals.size (); i++)
     {
       Value av (arr, at);
@@ -2554,7 +2554,7 @@ lower_map_lit (FnCtx &fc, Expr *e, VType *expected)
   if (!t)
     t = map_of (kt, vt);
   tree m = fc.tmp (ptr_type_node);
-  mark_addressable (m);
+  v_mark_addressable (m);
   int kis = unalias (kt)->kind == TK_STRING;
   if (e->c)
     {
@@ -2574,7 +2574,7 @@ lower_map_lit (FnCtx &fc, Expr *e, VType *expected)
     {
       tree kp = map_key_ptr (fc, keys[i], kt);
       tree vtmp = fc.tmp (gcc_type (vt));
-      mark_addressable (vtmp);
+      v_mark_addressable (vtmp);
       fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vtmp), vtmp, vals[i].t));
       fc.add (build_call_n (rt ("__v_map_set"), 6,
 			    build_fold_addr_expr (m), kp,

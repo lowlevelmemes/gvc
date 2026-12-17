@@ -795,7 +795,7 @@ materialize (FnCtx &fc, CtfeVal *v, VType *t, location_t loc)
 	  return error_value ();
 	VType *kt = u->elem, *vt = u->elem2;
 	tree m = fc.tmp (ptr_type_node);
-	mark_addressable (m);
+	v_mark_addressable (m);
 	int kis = unalias (kt)->kind == TK_STRING;
 	fc.add (build2 (MODIFY_EXPR, ptr_type_node, m,
 			build_call_n (rt ("__v_map_new"), 3,
@@ -809,7 +809,7 @@ materialize (FnCtx &fc, CtfeVal *v, VType *t, location_t loc)
 	      return error_value ();
 	    tree kp = map_key_ptr (fc, kv, kt);
 	    tree vtmp = fc.tmp (gcc_type (vt));
-	    mark_addressable (vtmp);
+	    v_mark_addressable (vtmp);
 	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vtmp), vtmp, vv.t));
 	    fc.add (build_call_n (rt ("__v_map_set"), 6,
 				  build_fold_addr_expr (m), kp,
@@ -1366,7 +1366,7 @@ emit_request_fn (CtfeReq *r)
       else if (v.ok ())
 	{
 	  tree tmp = fc.tmp_for (v.type);
-	  mark_addressable (tmp);
+	  v_mark_addressable (tmp);
 	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, v.t));
 	  fc.add (call_ser (v.type, build_fold_addr_expr (tmp)));
 	}

@@ -61,6 +61,10 @@ Value error_value ();
 
 /* How the official V compiler reports what a rule of gvc's own refuses,
    which -fv-strictly-conforming follows.  */
+/* mark_addressable, which needs a function, also for the code that is
+   lowered outside one, to type it or to make a constant.  */
+void v_mark_addressable (tree x);
+
 enum class Upstream { error, warning, note, none };
 
 bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,

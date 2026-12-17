@@ -915,7 +915,7 @@ lower_asm (FnCtx &fc, Stmt *s)
 				   &is_inout, nullptr))
 	{
 	  if (!allows_reg)
-	    mark_addressable (TREE_VALUE (t));
+	    v_mark_addressable (TREE_VALUE (t));
 	}
       else
 	return;
@@ -929,7 +929,7 @@ lower_asm (FnCtx &fc, Stmt *s)
 				  &allows_mem, &allows_reg, nullptr))
 	{
 	  if (!allows_reg && allows_mem)
-	    mark_addressable (TREE_VALUE (t));
+	    v_mark_addressable (TREE_VALUE (t));
 	}
       else
 	return;

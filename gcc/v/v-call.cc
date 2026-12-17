@@ -48,7 +48,7 @@ static tree
 addressable_tmp (FnCtx &fc, tree value)
 {
   tree t = fc.tmp (TREE_TYPE (value));
-  mark_addressable (t);
+  v_mark_addressable (t);
   fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t), t, value));
   return t;
 }
@@ -2570,7 +2570,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 					build_int_cst (integer_type_node,
 						       !type_contains_pointers
 							 (et)))));
-	  mark_addressable (res);
+	  v_mark_addressable (res);
 	  for_each (fc, a, loc, [&] (Value el, tree, tree) {
 	    Value c = lower_with_it (fc, args[0], el, bt.bool_);
 	    c = convert_to (fc, c, bt.bool_, loc);
@@ -2615,7 +2615,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 					build_int_cst (integer_type_node,
 						       !type_contains_pointers
 							 (rt_)))));
-	  mark_addressable (res);
+	  v_mark_addressable (res);
 	  for_each (fc, a, loc, [&] (Value el, tree, tree) {
 	    Value m = lower_with_it (fc, args[0], el, rt_);
 	    m = convert_to (fc, m, rt_, loc);
@@ -2836,7 +2836,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      /* Sort the fixed array in place through a temporary view.  */
 	      tree addr = addr_of (fc, target);
 	      tree view = fc.tmp (gcc_array_type ());
-	      mark_addressable (view);
+	      v_mark_addressable (view);
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (view), view,
 			      build_constructor (gcc_array_type (), NULL)));
 	      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
@@ -3063,7 +3063,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      if (a == error_mark_node)
 		return error_value ();
 	      tree out = fc.tmp (gcc_type (et));
-	      mark_addressable (out);
+	      v_mark_addressable (out);
 	      fc.add (build_call_n (rt ("__v_array_pop"), 3, a,
 				    build_fold_addr_expr (out),
 				    elem_size_tree (et)));

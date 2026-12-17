@@ -794,7 +794,7 @@ gen_str_body (tree decl, VType *t)
 	Value el;
 	if (u->kind == TK_FIXED)
 	  {
-	    mark_addressable (px);
+	    v_mark_addressable (px);
 	    el = Value (build4 (ARRAY_REF, gcc_type (u->elem), px, idx,
 				NULL_TREE, NULL_TREE), u->elem);
 	  }
@@ -817,8 +817,8 @@ gen_str_body (tree decl, VType *t)
 	tree kp = fc.make_var (ptr_type_node, "kp");
 	tree vp = fc.make_var (ptr_type_node, "vp");
 	tree first = fc.make_var (boolean_type_node, "first");
-	mark_addressable (kp);
-	mark_addressable (vp);
+	v_mark_addressable (kp);
+	v_mark_addressable (vp);
 	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
 	fc.add (build2 (MODIFY_EXPR, boolean_type_node, first,
 			boolean_true_node));
@@ -1141,8 +1141,8 @@ gen_eq_body (tree decl, VType *t)
 				      3, build_fold_addr_expr (pa),
 				      build_fold_addr_expr (pb),
 				      TYPE_SIZE_UNIT (gt));
-	    mark_addressable (pa);
-	    mark_addressable (pb);
+	    v_mark_addressable (pa);
+	    v_mark_addressable (pb);
 	    require (build2 (EQ_EXPR, boolean_type_node, c,
 			     integer_zero_node));
 	    break;
@@ -1177,8 +1177,8 @@ gen_eq_body (tree decl, VType *t)
 	Value x, y;
 	if (u->kind == TK_FIXED)
 	  {
-	    mark_addressable (pa);
-	    mark_addressable (pb);
+	    v_mark_addressable (pa);
+	    v_mark_addressable (pb);
 	    x = Value (build4 (ARRAY_REF, gcc_type (u->elem), pa, idx,
 			       NULL_TREE, NULL_TREE), u->elem);
 	    y = Value (build4 (ARRAY_REF, gcc_type (u->elem), pb, idx,

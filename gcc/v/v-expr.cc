@@ -21,6 +21,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "fold-const.h"
 #include "tree-iterator.h"
 #include "gimple-expr.h"
+#include "function.h"
 #include "realmpfr.h"
 #include "builtins.h"
 #include "v-lower.h"
@@ -106,7 +107,7 @@ addr_of (FnCtx &fc, Value v)
       && TREE_CODE (t) != ARRAY_REF && TREE_CODE (t) != MEM_REF
       && TREE_CODE (t) != INDIRECT_REF)
     t = save_to_tmp (fc, t);
-  mark_addressable (t);
+  v_mark_addressable (t);
   return build_fold_addr_expr (t);
 }
 
@@ -355,6 +356,16 @@ string_literal (Expr *e)
 				  make_string_cst (e->name)), bt.charptr);
     }
   return Value (build_v_string (e->name), bt.string);
+}
+
+void
+v_mark_addressable (tree x)
+{
+  if (cfun)
+    mark_addressable (x);
+  else if (tree base = get_base_address (x))
+    if (DECL_P (base))
+      TREE_ADDRESSABLE (base) = 1;
 }
 
 /* ---------------------------------------------------------------------
@@ -644,7 +655,7 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_object"),
 			      component (src, "_object"));
       CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_itab"), itab);
-      mark_addressable (src);
+      v_mark_addressable (src);
       return Value (build_constructor (gt, ce), iface);
     }
   VType *concrete = vt;
@@ -888,7 +899,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  else
 	    {
 	      tree tmp = fc.tmp (TREE_TYPE (v.t));
-	      mark_addressable (tmp);
+	      v_mark_addressable (tmp);
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, v.t));
 	      p = build_fold_addr_expr (tmp);
 	    }
@@ -1079,7 +1090,7 @@ rechecked (tree place, tree cond, const std::string &msg)
   tree p = build_call_n (rt ("__v_panic"), 1, build_v_string (msg));
   tree check = build3 (COND_EXPR, void_type_node, cond,
 		       build_empty_stmt (UNKNOWN_LOCATION), p);
-  mark_addressable (place);
+  v_mark_addressable (place);
   tree addr = build_fold_addr_expr (place);
   return build_simple_mem_ref (build2 (COMPOUND_EXPR, TREE_TYPE (addr),
 				       check, addr));
@@ -2795,7 +2806,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	    return error_value ();
 	  tree kp = map_key_ptr (fc, key, bt_->elem);
 	  tree vtmp = save_to_tmp (fc, val.t);
-	  mark_addressable (vtmp);
+	  v_mark_addressable (vtmp);
 	  tree mp = addr_of (fc, base);
 	  return Value (build_call_n (rt ("__v_map_set"), 6,
 				      fold_convert (build_pointer_type
@@ -4042,7 +4053,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Value z = zero_val (ct->elem);
 	if (z.ok () && z.t)
 	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (out), out, z.t));
-	mark_addressable (out);
+	v_mark_addressable (out);
 	fc.add (build_call_n (rt ("__v_chan_pop"), 2, ch.t,
 			      build_fold_addr_expr (out)));
 	return Value (out, ct->elem);
@@ -4152,7 +4163,7 @@ lower_is (FnCtx &fc, Expr *e)
       tree r;
       if (unalias (t)->kind == TK_IFACE)
 	{
-	  mark_addressable (o);
+	  v_mark_addressable (o);
 	  r = build_call_n (rt ("__v_iface_is"), 2, build_fold_addr_expr (o),
 			    build_fold_addr_expr (typeinfo_decl (unalias (t))));
 	}
@@ -4231,7 +4242,7 @@ lower_as (FnCtx &fc, Expr *e)
 	}
       tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
       if (!v.lvalue)
-	mark_addressable (s);
+	v_mark_addressable (s);
       /* Name the variant the sum holds, as V does.  */
       const std::vector<VType *> &vs = sum_variants (vt);
       tree held = build_v_string (v.type->name);
@@ -4374,7 +4385,7 @@ lower_dump (FnCtx &fc, Expr *e)
   fc.add (build2 (MODIFY_EXPR, gcc_string_type (),
 		  build4 (ARRAY_REF, gcc_string_type (), parts, size_int (1),
 			  NULL_TREE, NULL_TREE), s.t));
-  mark_addressable (parts);
+  v_mark_addressable (parts);
   tree joined = build_call_n (rt ("__v_string_concat_n"), 2, isize_cst (2),
 			      build_fold_addr_expr (parts));
   fc.add (build_call_n (rt ("__v_print"), 3, joined,
@@ -4564,7 +4575,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t2), t2, tmp));
 		tmp = t2;
 	      }
-	    mark_addressable (tmp);
+	    v_mark_addressable (tmp);
 	    tree st = save_to_tmp (fc, build_call_n (rt ("__v_chan_push"), 2,
 						     ch.t,
 						     build_fold_addr_expr
