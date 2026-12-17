@@ -124,6 +124,8 @@ private:
   int in_unsafe_;
   bool range_ok_ = false;
   bool stmt_shl_ = false;
+  /* The token at which the last unexpected token was reported.  */
+  size_t last_unexpected_ = (size_t) -1;
 
   /* Token access.  */
   const Token &cur () const { return toks_[pos_]; }
@@ -3981,9 +3983,20 @@ Parser::parse_primary ()
       return e;
     }
 
-  error_at (l, "unexpected %qs in expression", tok_kind_name (kind ()));
+  /* A closing brace is left for the block that it may close, unless it
+     was reported already: a caller that waits for something else would
+     report it forever.  */
+  bool again = last_unexpected_ == pos_;
+  if (!again)
+    error_at (l, "unexpected %qs in expression", tok_kind_name (kind ()));
   errors_++;
-  if (!at (T_EOF) && !at (T_RBRACE))
+  last_unexpected_ = pos_;
+  if (at (T_EOF))
+    {
+      if (again)
+	fatal_error (l, "unexpected end of file");
+    }
+  else if (!at (T_RBRACE) || again)
     next ();
   return new_expr (E_INT, l);
 }
