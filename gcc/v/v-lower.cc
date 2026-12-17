@@ -2814,7 +2814,9 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  else
 	    {
 	      /* Initialize once at first use.  */
-	      tree flag = build_decl (l->loc, VAR_DECL, NULL_TREE,
+	      tree flag = build_decl (l->loc, VAR_DECL,
+				      get_identifier ((l->name + "_initialized")
+						      .c_str ()),
 				      boolean_type_node);
 	      TREE_STATIC (flag) = 1;
 	      DECL_CONTEXT (flag) = fc.fndecl;
