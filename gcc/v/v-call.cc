@@ -1576,9 +1576,12 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       {
 	if (e->args.size () != 1)
 	  {
-	    if (e->args.empty () && unalias (t)->kind != TK_FN)
-	      return zero_val (t);
-	    error_at (loc, "type conversion takes one argument");
+	    /* As with the official V compiler: T() is no zero value.  */
+	    if (e->args.empty ())
+	      error_at (loc, "type cast %<%s()%> is missing its argument, use "
+			"e.g. %<%s(x)%>", t->name.c_str (), t->name.c_str ());
+	    else
+	      error_at (loc, "type conversion takes one argument");
 	    return error_value ();
 	  }
 	return lower_cast (fc, t, e->args[0], loc);
