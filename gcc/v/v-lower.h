@@ -38,6 +38,8 @@ struct Value
   bool null_const = false;
   /* The value of an `unsafe { ... }` expression.  */
   bool unsafe_value = false;
+  /* An immutable reference parameter or receiver (see LocalVar).  */
+  bool ref_param = false;
   /* A field that cannot be modified, of the struct IMM_OWNER, which may
      be.  */
   const FieldInfo *imm_field = nullptr;
@@ -59,12 +61,12 @@ struct Value
 
 Value error_value ();
 
-/* How the official V compiler reports what a rule of gvc's own refuses,
-   which -fv-strictly-conforming follows.  */
 /* mark_addressable, which needs a function, also for the code that is
    lowered outside one, to type it or to make a constant.  */
 void v_mark_addressable (tree x);
 
+/* How the official V compiler reports what a rule of gvc's own refuses,
+   which -fv-strictly-conforming follows.  */
 enum class Upstream { error, warning, note, none };
 
 bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,
@@ -92,6 +94,9 @@ struct LocalVar
      value that it was initialized with, as `mut b := a`.  */
   bool aliases_immutable = false;
   bool is_param = false;	/* A parameter or a receiver.  */
+  /* An immutable parameter or receiver of a reference type, which == and
+     != compare by address.  */
+  bool ref_param = false;
   bool captured = false;	/* An anonymous function's capture.  */
   /* Declared by the compiler (err, it, index), not by the program.  */
   bool implicit = false;

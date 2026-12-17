@@ -1,0 +1,13 @@
+locals: true
+both_params: false
+param_and_local: false
+local_and_param: false
+mut_params: true
+fields: true
+elems: true
+addr: false
+index: 1
+in: false
+arr eq: false
+value: true true
+nil: true

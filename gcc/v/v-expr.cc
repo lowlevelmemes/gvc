@@ -1434,11 +1434,13 @@ local_value (FnCtx &fc, LocalVar *lv)
       r.lvalue = true;
       r.is_mut = lv->is_mut;
       r.mut_ref = lv->is_mut_param;
+      r.ref_param = lv->ref_param;
       return r;
     }
   Value r (lv->decl, lv->type);
   r.lvalue = true;
   r.is_mut = lv->is_mut;
+  r.ref_param = lv->ref_param;
   return r;
 }
 
@@ -2975,12 +2977,22 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
       return Value (fold_build2 (ne ? NE_EXPR : EQ_EXPR, boolean_type_node,
 				 a.t, b.t), bt.bool_);
     }
+  /* A reference compared with a value of what it refers to compares
+     that value, as with the official V compiler.  */
+  if (ta->kind == TK_PTR && tb->kind != TK_PTR && ta->elem
+      && unalias (ta->elem) == tb)
+    return build_eq (fc, deref (a), b, loc, ne);
+  if (tb->kind == TK_PTR && ta->kind != TK_PTR && tb->elem
+      && unalias (tb->elem) == ta)
+    return build_eq (fc, a, deref (b), loc, ne);
   if (ta->kind == TK_IFACE && tb->kind != TK_IFACE)
     b = convert_to (fc, b, a.type, loc);
   else if (ta->kind == TK_SUM && tb->kind != TK_SUM)
     b = convert_to (fc, b, a.type, loc);
   else if (tb->kind == TK_SUM && ta->kind != TK_SUM)
     a = convert_to (fc, a, b.type, loc);
+  else if (tb->kind == TK_OPTION && ta->kind != TK_OPTION)
+    return build_eq (fc, b, a, loc, ne);
   else if (ta->kind == TK_OPTION && tb->kind != TK_OPTION)
     {
       /* opt == value: present and equal.  */
@@ -3005,7 +3017,8 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   tb = unalias (b.type);
   switch (ta->kind)
     {
-    case TK_BOOL: case TK_ENUM: case TK_PTR: case TK_VOIDPTR: case TK_FN:
+    case TK_PTR:
+    case TK_BOOL: case TK_ENUM: case TK_VOIDPTR: case TK_FN:
     case TK_CHAN: case TK_THREAD:
       return Value (fold_build2 (ne ? NE_EXPR : EQ_EXPR, boolean_type_node,
 				 a.t, fold_convert (TREE_TYPE (a.t), b.t)),
@@ -3044,7 +3057,22 @@ Value
 build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 {
   if (op == T_EQ || op == T_NE)
-    return build_eq (fc, a, b, loc, op == T_NE);
+    {
+      /* As with the official V compiler, == and != on references to
+	 structs compare what they refer to, but for immutable reference
+	 parameters and receivers, which compare by address, as V's
+	 documentation says; index(), `in` and the equality of arrays
+	 compare references by address.  */
+      VType *ta = unalias (a.type), *tb = unalias (b.type);
+      if (ta->kind == TK_PTR && tb->kind == TK_PTR && ta->elem && tb->elem
+	  && unalias (ta->elem)->kind == TK_STRUCT
+	  && unalias (ta->elem) == unalias (tb->elem)
+	  && !a.ref_param && !b.ref_param
+	  && !integer_zerop (tree_strip_nop_conversions (a.t))
+	  && !integer_zerop (tree_strip_nop_conversions (b.t)))
+	return build_eq (fc, deref (a), deref (b), loc, op == T_NE);
+      return build_eq (fc, a, b, loc, op == T_NE);
+    }
   VType *ta = unalias (a.type), *tb = unalias (b.type);
   /* User defined <.  */
   if (FnInfo *lt = operator_method (a.type, "<"))

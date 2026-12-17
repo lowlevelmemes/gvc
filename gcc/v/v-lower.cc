@@ -2081,7 +2081,12 @@ emit_fn_body (FnInfo *f)
     }
   if (!fc.scopes.empty ())
     for (auto &v : fc.scopes.back ().vars)
-      v.second->is_param = true;
+      {
+	v.second->is_param = true;
+	v.second->ref_param = !v.second->is_mut && !v.second->is_mut_param
+			      && v.second->type
+			      && unalias (v.second->type)->kind == TK_PTR;
+      }
   DECL_ARGUMENTS (fndecl) = parms;
 
   /* The body.  */

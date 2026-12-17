@@ -2693,7 +2693,10 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	  lv->captured = true;
 	  auto o = outer.find (c.name);
 	  if (o != outer.end ())
-	    lv->loc = o->second->loc;
+	    {
+	      lv->loc = o->second->loc;
+	      lv->ref_param = o->second->ref_param;
+	    }
 	}
     }
   fc.push_scope ();
