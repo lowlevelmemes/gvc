@@ -702,6 +702,7 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	  FnCtx::ComptimeBinding b;
 	  b.kind = "string";
 	  b.str = part;
+	  b.depth = fc.scopes.size ();
 	  fc.ct[s->val_var] = b;
 	  fc.add (lower_block (fc, s->body));
 	  if (had)
@@ -721,6 +722,7 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
     auto saved = fc.ct.count (s->val_var) ? fc.ct[s->val_var]
 					   : FnCtx::ComptimeBinding ();
     bool had = fc.ct.count (s->val_var);
+    b.depth = fc.scopes.size ();
     fc.ct[s->val_var] = b;
     fc.add (lower_block (fc, s->body));
     if (had)

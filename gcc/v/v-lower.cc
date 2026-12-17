@@ -385,8 +385,15 @@ check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
 LocalVar *
 FnCtx::lookup_var (const std::string &name)
 {
-  for (auto it = scopes.rbegin (); it != scopes.rend (); ++it)
+  /* A compile-time loop variable hides the variables of its name around
+     the loop.  */
+  auto c = ct.find (name);
+  size_t hidden = c != ct.end () ? c->second.depth : 0;
+  size_t depth = scopes.size ();
+  for (auto it = scopes.rbegin (); it != scopes.rend (); ++it, --depth)
     {
+      if (depth <= hidden)
+	return nullptr;
       auto f = it->vars.find (name);
       if (f != it->vars.end ())
 	return f->second;

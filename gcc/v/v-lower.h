@@ -213,6 +213,9 @@ public:
   /* Comptime $for bindings: name -> value description.  */
   struct ComptimeBinding
   {
+    /* The number of scopes when it was bound: it hides the variables of
+       its name in them, as the official compiler has it.  */
+    size_t depth = 0;
     std::string kind;		/* "field", "method", "value", "variant",
 				   "attr", "param", "string".  */
     VType *owner = nullptr;
