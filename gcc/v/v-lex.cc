@@ -188,6 +188,9 @@ struct InterpState
   char quote;
   char str_kind;
   int depth;
+  /* Open parentheses and brackets, in which a `:' is that of a named
+     argument or a map, not a format specifier.  */
+  int nest = 0;
   std::string fmt;
 };
 
@@ -605,6 +608,7 @@ Lexer::lex_string_body (char quote, char str_kind, location_t start,
 	      toks_.back ().fmt = interp_.back ().fmt;
 	      interp_.back ().fmt.clear ();
 	      interp_.back ().depth = 0;
+	      interp_.back ().nest = 0;
 	    }
 	  else
 	    {
@@ -636,10 +640,18 @@ Lexer::lex_operator ()
 
   switch (c)
     {
-    case '(': op (T_LPAREN, 1); return;
-    case ')': op (T_RPAREN, 1); return;
-    case '[': op (T_LBRACKET, 1); return;
-    case ']': op (T_RBRACKET, 1); return;
+    case '(':
+    case '[':
+      if (!interp_.empty ())
+	interp_.back ().nest++;
+      op (c == '(' ? T_LPAREN : T_LBRACKET, 1);
+      return;
+    case ')':
+    case ']':
+      if (!interp_.empty () && interp_.back ().nest > 0)
+	interp_.back ().nest--;
+      op (c == ')' ? T_RPAREN : T_RBRACKET, 1);
+      return;
     case '{':
       if (!interp_.empty ())
 	interp_.back ().depth++;
@@ -667,7 +679,8 @@ Lexer::lex_operator ()
     case ':':
       if (c1 == '=')
 	op (T_DECL_ASSIGN, 2);
-      else if (!interp_.empty () && interp_.back ().depth == 0)
+      else if (!interp_.empty () && interp_.back ().depth == 0
+	       && interp_.back ().nest == 0)
 	{
 	  /* A format specifier inside an interpolation.  */
 	  p_++;
