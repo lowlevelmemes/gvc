@@ -2241,7 +2241,17 @@ resolve_fn (FnInfo *f)
 	  && !generic_param)
 	{
 	  VType *u = unalias (pt);
-	  if (u->kind != TK_PTR && u->kind != TK_VOIDPTR
+	  /* An option of what may be mutable is too: the callee changes
+	     the caller's option.  As for a parameter of an alias, an
+	     option of an alias passes whatever the alias names.  */
+	  bool alias_payload = false;
+	  if (u->kind == TK_OPTION && u->elem)
+	    {
+	      alias_payload = u->elem->kind == TK_ALIAS;
+	      u = unalias (u->elem);
+	    }
+	  if (!alias_payload
+	      && u->kind != TK_PTR && u->kind != TK_VOIDPTR
 	      && u->kind != TK_ARRAY && u->kind != TK_FIXED
 	      && u->kind != TK_MAP && u->kind != TK_STRUCT
 	      && u->kind != TK_SUM && u->kind != TK_IFACE

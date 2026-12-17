@@ -1,0 +1,9 @@
+Option(Box{
+    v: 2
+})
+Option(none)
+Option(Box{
+    v: 100
+})
+Option([1, 2, 9])
+7
