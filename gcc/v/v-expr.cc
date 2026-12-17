@@ -3597,6 +3597,7 @@ lower_postfix (FnCtx &fc, Expr *e)
   Value v = lower_lvalue (fc, e->a);
   if (!v.ok ())
     return v;
+  check_alias_write (fc, e->a);
   if (!v.lvalue)
     {
       error_at (e->loc, "%qs needs a variable", tok_kind_name (e->op));

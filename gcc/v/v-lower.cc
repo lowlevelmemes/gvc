@@ -1319,6 +1319,75 @@ lower_loop_body (FnCtx &fc, Block *body, tree cont_label)
 
 static void lower_for_in (FnCtx &fc, Stmt *s);
 
+/* Whether a value of type T holds arrays or maps, whose storage a copy of
+   the value shares with it.  */
+
+static bool
+holds_shared_storage (VType *t)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u)
+    return false;
+  if (u->kind == TK_ARRAY || u->kind == TK_MAP)
+    return true;
+  if (u->kind == TK_FIXED)
+    return u->elem && unalias (u->elem)->kind == TK_PTR;
+  if (u->kind == TK_STRUCT && u->st)
+    {
+      resolve_struct (u);
+      for (auto &f : u->st->fields)
+	{
+	  VType *ft = f.type ? unalias (f.type) : nullptr;
+	  if (ft && (ft->kind == TK_ARRAY || ft->kind == TK_MAP))
+	    return true;
+	}
+    }
+  return false;
+}
+
+/* Whether a mutable variable of type T that RHS initializes shares, as
+   the official V compiler takes it, the arrays or maps of an immutable
+   value: RHS names an immutable variable or parameter, or a constant.  */
+
+static bool
+aliases_immutable_p (FnCtx &fc, Expr *rhs, VType *t)
+{
+  while (rhs && rhs->kind == E_PAREN)
+    rhs = rhs->a;
+  if (!rhs || rhs->kind != E_IDENT || !holds_shared_storage (t))
+    return false;
+  if (LocalVar *lv = fc.lookup_var (rhs->name))
+    return !lv->is_mut;
+  return fc.mod && find_const (fc.mod, rhs->name);
+}
+
+/* LHS is assigned to or incremented.  As the official V compiler does,
+   refuse outside unsafe to write through a variable that shares the arrays
+   or maps of an immutable value into them.  */
+
+void
+check_alias_write (FnCtx &fc, Expr *lhs)
+{
+  if (fc.unsafe_depth > 0 || fc.discard)
+    return;
+  Expr *x = lhs;
+  while (x && x->kind == E_PAREN)
+    x = x->a;
+  if (!x || x->kind != E_INDEX || (x->b && x->b->kind == E_RANGE))
+    return;
+  Expr *root = x->a;
+  while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
+		  || root->kind == E_INDEX))
+    root = root->a;
+  if (!root || root->kind != E_IDENT)
+    return;
+  LocalVar *lv = fc.lookup_var (root->name);
+  if (lv && lv->aliases_immutable)
+    error_at (x->a->loc, "%qs aliases mutable data from an immutable value, "
+	      "clone it first (or use %<unsafe%>)",
+	      expr_to_string (x->a).c_str ());
+}
+
 static void
 lower_decl_stmt (FnCtx &fc, Stmt *s)
 {
@@ -1493,6 +1562,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	}
       LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
 				    s->lhs_mut[i], l->loc);
+      if (dl && s->lhs_mut[i] && i < s->rhs.size ())
+	dl->aliases_immutable = aliases_immutable_p (fc, s->rhs[i], v.type);
       if (s->is_volatile && dl)
 	{
 	  if (dl->is_ref)
@@ -1533,6 +1604,16 @@ compound_op (TokKind k)
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
+  for (Expr *l : s->lhs)
+    check_alias_write (fc, l);
+  /* A variable that is assigned an immutable value shares its arrays and
+     maps from then on.  */
+  if (s->op == T_ASSIGN && s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      if (s->lhs[i]->kind == E_IDENT)
+	if (LocalVar *lv = fc.lookup_var (s->lhs[i]->name))
+	  if (lv->is_mut && aliases_immutable_p (fc, s->rhs[i], lv->type))
+	    lv->aliases_immutable = true;
   if (s->op == T_ASSIGN)
     {
       if (s->lhs.size () > 1 && s->rhs.size () == 1)

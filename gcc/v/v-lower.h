@@ -66,6 +66,9 @@ struct LocalVar
   /* The initializer of an immutable variable, for compile-time string
      evaluation.  */
   Expr *init_expr = nullptr;
+  /* A mutable variable whose arrays or maps are those of an immutable
+     value that it was initialized with, as `mut b := a`.  */
+  bool aliases_immutable = false;
 };
 
 struct SmartCast
@@ -355,6 +358,9 @@ void before_vinit_check_indirect (FnCtx &fc, location_t loc, const char *what);
 void before_vinit_check_const (FnCtx &fc, ConstInfo *c, location_t loc);
 void before_vinit_check_global (FnCtx &fc, GlobalInfo *g, location_t loc);
 void before_vinit_check_rt (const char *name);
+
+/* Aliases of immutable data (v-lower.cc).  */
+void check_alias_write (FnCtx &fc, Expr *lhs);
 
 
 } // namespace vfe
