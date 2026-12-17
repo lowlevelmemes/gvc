@@ -218,6 +218,7 @@ private:
   Expr *parse_string ();
   Expr *parse_or_block (Expr *e);
   bool looks_like_generic_args () const;
+  bool looks_like_type_args_value () const;
   bool looks_like_struct_init () const;
   bool looks_like_for_in () const;
   bool definitely_type_at (size_t i) const;
@@ -2759,6 +2760,81 @@ Parser::looks_like_generic_args () const
 	 && !toks_[i + 1].nl_before;
 }
 
+/* Current token is `[' after a name.  Decide whether the brackets hold
+   type arguments alone, as those of a generic function used as a value
+   (identity[int]), whatever follows them: every token must be one of a
+   type's, names of types (capitalized, builtin, or mod.Type), &, ?, !,
+   [], the lengths of fixed arrays, and function types.  C.NAME reads as a
+   value, as does anything in a translated file, whose constants may be
+   capitalized.  */
+
+bool
+Parser::looks_like_type_args_value () const
+{
+  if (fu_ && fu_->is_translated)
+    return false;
+  size_t i = pos_ + 1;
+  int depth = 1;
+  int parens = 0;
+  bool any = false;
+  while (i + 2 < toks_.size ())
+    {
+      const Token &t = toks_[i];
+      switch (t.kind)
+	{
+	case T_LBRACKET:
+	  depth++;
+	  /* The length of a fixed array: [4]u8.  */
+	  if (toks_[i + 1].kind == T_INT && toks_[i + 2].kind == T_RBRACKET)
+	    i++;
+	  break;
+	case T_RBRACKET:
+	  if (--depth == 0)
+	    return any && parens == 0;
+	  break;
+	case T_LPAREN:
+	  /* Only the parameters of a function type.  */
+	  if (toks_[i - 1].kind != K_FN)
+	    return false;
+	  parens++;
+	  break;
+	case T_RPAREN:
+	  if (--parens < 0)
+	    return false;
+	  break;
+	case T_COMMA:
+	case T_AMP:
+	case T_AND:
+	case T_QUESTION:
+	case K_FN:
+	case K_SHARED:
+	case K_MUT:
+	  break;
+	case T_NOT:
+	  if (toks_[i + 1].kind != T_NAME)
+	    return false;
+	  break;
+	case T_NAME:
+	  if (toks_[i + 1].kind == T_DOT)
+	    {
+	      if (t.val == "C" || toks_[i + 2].kind != T_NAME
+		  || !is_upper_name (toks_[i + 2].val))
+		return false;
+	      i += 2;
+	    }
+	  else if (!is_upper_name (t.val) && !is_builtin_type_name (t.val)
+		   && t.val != "chan")
+	    return false;
+	  any = true;
+	  break;
+	default:
+	  return false;
+	}
+      i++;
+    }
+  return false;
+}
+
 bool
 Parser::looks_like_struct_init () const
 {
@@ -3037,7 +3113,7 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	    s->loc = loc ();
 	    s->name = take_name ();
 	    if (at (T_LBRACKET) && !cur ().nl_before
-		&& looks_like_generic_args ())
+		&& (looks_like_generic_args () || looks_like_type_args_value ()))
 	      {
 		next ();
 		while (!at (T_RBRACKET) && !at (T_EOF))
@@ -3083,7 +3159,7 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	    if (cur ().nl_before)
 	      return e;
 	    if (at (T_LBRACKET) && (e->kind == E_IDENT || e->kind == E_SELECTOR)
-		&& looks_like_generic_args ())
+		&& (looks_like_generic_args () || looks_like_type_args_value ()))
 	      {
 		next ();
 		while (!at (T_RBRACKET) && !at (T_EOF))

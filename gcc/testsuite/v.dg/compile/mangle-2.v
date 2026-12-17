@@ -15,6 +15,8 @@ fn main() {
 	_ = mangmod.gen[&mangmod.St](&s)
 	_ = mangmod.gen[[]int]([1])
 	mangmod.plain()
+	h := mangmod.gen[u32]
+	_ = h(u32(1))
 }
 
 // { dg-final { scan-assembler "mangmod__En_em" } }
@@ -24,3 +26,4 @@ fn main() {
 // { dg-final { scan-assembler "mangmod__gen_T_ptr_mangmod__St" } }
 // { dg-final { scan-assembler "mangmod__gen_T_Array_int" } }
 // { dg-final { scan-assembler "mangmod__plain" } }
+// { dg-final { scan-assembler "mangmod__gen_T_u32" } }
