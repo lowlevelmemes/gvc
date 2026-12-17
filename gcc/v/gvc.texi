@@ -605,6 +605,8 @@ official V compiler warns about: an array of references or of
 interfaces, or of structs with reference fields that have no default
 value, with @code{len:} but without @code{init:}, or a fixed array of
 them.
+@item
+An @code{asm} block, as inline assembly does what it will with memory.
 @end itemize
 
 @section Library
