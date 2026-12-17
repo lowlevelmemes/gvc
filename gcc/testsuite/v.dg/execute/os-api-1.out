@@ -1,0 +1,209 @@
+['hello', 'world', 'third', 'fourth']
+eof at start: false
+read: 5 hello
+read_bytes: hel
+read_bytes_at: world
+with newline: 6 hello\n
+read_bytes_into: 4 
+thi
+read_from: 4 hell
+read at end: true eof=true
+eof after seek: false
+write_to: 2
+tell: 25
+HEllo\nworld\r\nthird\rfourth
+closed read: os: file not opened
+closed write: os: file not opened
+size=51 tail=4433221111223344fffeab0102030400000000
+struct 1020304 506 7
+raw 1020304
+le 11223344 be 11223344 i16 -2 u8 ab
+be int 1020304
+read_u8 at end: fread
+eof=true
+raw_at 7
+file array 25 304
+write_file_array 010002000300
+x|y|
+set_buffer 0
+x|y|z
+x alone: os.open_file: mode `x` must be combined with `w` or `a`
+wx exists: true
+write_ptr 3 at 1
+aZc
+reopened: HE
+cp fail_if_exists: cp: failed to open BASE/c.txt for writing
+mv no overwrite: target path already exist
+true
+aZ
+os.copy_file: source and destination are the same file
+false
+true
+stat size=25 type=regular mode=640 nlink=1
+os.FilePermission{
+    read: true
+    write: true
+    execute: false
+} 4 0 640
+lstat type=symbolic_link
+inode symbolic_link directory unknown
+same true
+os.same_file: cannot stat `/nonexistent`
+utime 1000000 2000000 2000000
+perm 740
+perm 600
+stat: No such file or directory; code: 2 2
+61440
+4000 a000 1000
+socket
+disk true true
+page 4096
+gid true true
+uname Linux true
+`/nonexistent` does not exist; code: 1
+`BASE/a.txt` is not a folder
+users true
+out=out err=err code=3 status=exited
+status closed
+cat: piped
+cat code 0
+alive true running
+stopped stopped
+killed aborted code=137 err=Terminated by signal  9 (SIGKILL)
+nonexistent: code=1 err=os: failed to execute "/nonexistent/prog"
+not found: code=1 os: failed to find executable
+pwd /
+env FOO=bar
+stdin path true
+run_stopped stopped
+after continue exited 0
+system_args 5 -1
+waited
+wait without run exited 0
+line: one
+line: two
+line: three
+cmd args exit 0
+cmd line: `a`
+cmd line: `b`
+cmd line: ``
+cmd exit 2
+execute 4 hi|there|
+exec 0 x|y|
+exec missing -1 exec("no_such_program_xyz") failed
+exec empty -1 exec requires at least one argument
+execute killed 9
+exec_opt: ``
+raw
+system 7
+exists_in_system_path true false
+os: failed to find executable
+/bin/sh
+'a b'\''c'
+pipe read 4 thro
+slurp ['ugh the pipe!']
+pending false
+pending true
+fd_read da 2
+fd_slurp ['tamore']
+fd_close -1: 0
+capture ['captured out
+'] ['captured err
+']
+../../d
+.
+c/d
+path_rel: cannot make "b" relative to "/a"
+path_rel: cannot make "b" relative to "../a"
+x/y
+/a/b
+/
+
+[]
+a
+true
+/
+path does not exist
+false
+true
+true
+[] /a/b
+true
+true
+a~/x
+x=alpha y=alphaz w=.  x  unterminated $
+['a', 'b c', 'd e', 'f g', 'h"i', 'j\k', 'l\m']
+unterminated quote in argument list
+[]
+true
+true
+SIGKILL
+unknown
+term
+10
+true
+false
+2
+No such file or directory; code: 2 true false true
+custom; code: 5
+File exists
+Operation not permitted
+4096
+true
+true
+86
+true
+os.log: message
+true
+ignored usr2
+true
+true
+['.hidden.v', 'a.v', 'abc_test.v', 'b.v']
+['.hidden.v', 'a.v', 'abc_test.v', 'b.v', 'c.txt', 'sub/']
+['sub/d.v', 'sub/deep/', 'sub/e.c']
+['./sub/d.v']
+['./a.v', './abc_test.v', './b.v', './sub/d.v', './sub/deep/f.v']
+['a.v', 'abc_test.v']
+['abc_test.v', 'c.txt']
+['./sub/d.v']
+['abc_test.v']
+['c.txt']
+['/a.v', '/abc_test.v', '/b.v', '/sub/d.v', '/sub/deep/f.v']
+['/.hidden.v', '/a.v', '/abc_test.v', '/b.v', '/sub/d.v', '/sub/deep/f.v']
+[':g:true:directory', '/.hidden.v:.hidden.v:false:regular', '/a.v:a.v:false:regular', '/abc_test.v:abc_test.v:false:regular', '/b.v:b.v:false:regular', '/c.txt:c.txt:false:regular', '/sub:sub:true:directory', '/sub/d.v:d.v:false:regular', '/sub/deep:deep:true:directory', '/sub/e.c:e.c:false:regular']
+['g', '.hidden.v', 'a.v']
+os: walk_dir needs a non-empty root path
+['nonexistent_dir true']
+mmap len 8
+os.Mmap.sync: mapping is closed
+410000000000005a
+read Z
+os.Mmap.sync: mapping is read-only
+os.mmap_create: length must be positive
+os.mmap_open: cannot map empty file `BASE/empty.bin`
+No such file or directory; code: 2
+via fifo then eof true
+os: `BASE/a.txt` is not a fifo
+open: failed to open file "/nonexistent/x"; code: 2 2
+create: failed to open file "/nonexistent/x"; code: 2
+append: failed to create(append) file "/nonexistent/x"; code: 2
+open_file: No such file or directory; code: 2
+vfopen: failed to open file "/nonexistent/x"; code: 2
+vfopen: vfopen called with ""
+true
+os: file not opened
+os: size of type is 0
+os: failed to find executable
+true
+failed to rename /nonexistent/a to /nonexistent/b: No such file or directory; code: 2
+No such file or directory; code: 2
+Failed to remove "/nonexistent": No such file or directory; code: 2
+No such file or directory; code: 2
+ls() couldnt open dir "/nonexistent"; code: 2
+ls() expects a folder, not an empty string
+failed to open file "/nonexistent"; code: 2
+os.create_temp_file: `/nonexistent` is not a directory
+38 tmp
+true
+true
+true

@@ -106,6 +106,9 @@ official compiler leaves some of those references dangling.
 - `strings.Builder.indent` keeps the bytes of UTF-8 sequences as they
   are, where the official one writes each byte as a rune of its own, and
   `Builder.grow_len` fills what it adds with zeros, so needs no `unsafe`.
+- An `os.File` reads and writes its file descriptor, without the C
+  library's buffering, so `setvbuf`, `set_buffer` and the like change
+  nothing; `os.vfopen` gives a C `FILE` for C functions that want one.
 
 ## Strictly conforming mode
 

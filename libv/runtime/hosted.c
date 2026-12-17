@@ -37,6 +37,19 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <spawn.h>
+#include <poll.h>
+#include <termios.h>
+#include <utime.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+#ifdef __linux__
+#include <sys/ptrace.h>
+#endif
 
 extern char **environ;
 
@@ -173,7 +186,8 @@ __v_os_access (v_string path, int mode)
 }
 
 /* Open flags, from V's os module: 1 read, 2 write, 4 append, 8 create,
-   16 truncate, 32 exclusive.  Returns the descriptor or -1.  */
+   16 truncate, 32 exclusive, 64 synchronous, 128 nonblocking, 256 no
+   controlling terminal.  Returns the descriptor or -1.  */
 v_int
 __v_os_open (v_string path, int vflags, int perm)
 {
@@ -192,6 +206,12 @@ __v_os_open (v_string path, int vflags, int perm)
     flags |= O_TRUNC;
   if (vflags & 32)
     flags |= O_EXCL;
+  if (vflags & 64)
+    flags |= O_SYNC;
+  if (vflags & 128)
+    flags |= O_NONBLOCK;
+  if (vflags & 256)
+    flags |= O_NOCTTY;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
@@ -425,56 +445,713 @@ __v_os_hostname (void)
   return vstr (buf);
 }
 
-/* Runs CMD with the shell; returns the wait status decoded as an exit
-   code, or -1.  */
+/* Runs CMD with the shell; returns its exit code, or 128 and the number
+   of the signal that killed it, which *SIG also gets, or -1.  */
 v_int
-__v_os_system (v_string cmd)
+__v_os_system (v_string cmd, v_int *sig)
 {
+  *sig = 0;
   int r = system (cstr (cmd));
   if (r == -1)
     return -1;
   if (WIFEXITED (r))
     return WEXITSTATUS (r);
-  return 128 + (WIFSIGNALED (r) ? WTERMSIG (r) : 0);
-}
-
-/* Runs CMD with the shell and returns its standard output (and error, if
-   the command redirects it), and its exit code in *CODE.  */
-v_string
-__v_os_execute (v_string cmd, v_int *code)
-{
-  FILE *f = popen (cstr (cmd), "r");
-  if (!f)
+  if (WIFSIGNALED (r))
     {
-      *code = -1;
-      return vstr (strerror (errno));
+      *sig = WTERMSIG (r);
+      return 128 + *sig;
     }
-  size_t cap = 4096, len = 0;
-  char *buf = (char *) __v_alloc_noscan (cap);
-  for (;;)
-    {
-      if (len == cap)
-	{
-	  buf = (char *) __v_realloc (buf, cap, cap * 2);
-	  cap *= 2;
-	}
-      size_t n = fread (buf + len, 1, cap - len, f);
-      if (n == 0)
-	break;
-      len += n;
-    }
-  int r = pclose (f);
-  if (r == -1)
-    *code = -1;
-  else if (WIFEXITED (r))
-    *code = WEXITSTATUS (r);
-  else
-    *code = 128 + (WIFSIGNALED (r) ? WTERMSIG (r) : 0);
-  return __v_string_from_bytes (buf, (v_int) len);
+  return 0;
 }
 
 void
 __v_os_exit (int code)
 {
   exit (code);
+}
+
+/* ------------------------------------------------------------------
+   More of the os module: what needs the structures of the system, or
+   must not allocate between a fork and an exec.  */
+
+/* A NULL terminated vector of C copies of the strings of A, after FIRST
+   if it is not NULL: made before a fork, as the child must not
+   allocate.  */
+
+static char **
+cstr_vector (const char *first, v_array a)
+{
+  v_int n = a.len + (first ? 1 : 0), k = 0;
+  char **v = (char **) __v_alloc ((n + 1) * sizeof (char *));
+  if (first)
+    v[k++] = (char *) first;
+  for (v_int i = 0; i < a.len; i++)
+    v[k++] = cstr (((v_string *) a.data)[i]);
+  v[k] = 0;
+  return v;
+}
+
+static void
+fill_stat (const struct stat *st, int64_t *f)
+{
+  f[0] = (int64_t) st->st_dev;
+  f[1] = (int64_t) st->st_ino;
+  f[2] = (int64_t) st->st_mode;
+  f[3] = (int64_t) st->st_nlink;
+  f[4] = (int64_t) st->st_uid;
+  f[5] = (int64_t) st->st_gid;
+  f[6] = (int64_t) st->st_rdev;
+  f[7] = (int64_t) st->st_size;
+  f[8] = (int64_t) st->st_atime;
+  f[9] = (int64_t) st->st_mtime;
+  f[10] = (int64_t) st->st_ctime;
+}
+
+/* Fills F with the fields of os.Stat, in its order: dev, inode, mode,
+   nlink, uid, gid, rdev, size, atime, mtime and ctime.  Returns 0, or -1
+   with errno set.  */
+v_int
+__v_os_stat_full (v_string path, int follow, int64_t *f)
+{
+  struct stat st;
+  const char *p = cstr (path);
+  if ((follow ? stat (p, &st) : lstat (p, &st)) != 0)
+    return -1;
+  fill_stat (&st, f);
+  return 0;
+}
+
+v_int
+__v_os_fstat_full (int fd, int64_t *f)
+{
+  struct stat st;
+  if (fstat (fd, &st) != 0)
+    return -1;
+  fill_stat (&st, f);
+  return 0;
+}
+
+/* Fills OUT with sysname, nodename, release, version and machine.  */
+v_int
+__v_os_uname (v_string *out)
+{
+  struct utsname u;
+  if (uname (&u) < 0)
+    return -1;
+  out[0] = vstr (u.sysname);
+  out[1] = vstr (u.nodename);
+  out[2] = vstr (u.release);
+  out[3] = vstr (u.version);
+  out[4] = vstr (u.machine);
+  return 0;
+}
+
+v_int
+__v_os_utime (v_string path, int64_t actime, int64_t modtime)
+{
+  struct utimbuf u;
+  u.actime = (time_t) actime;
+  u.modtime = (time_t) modtime;
+  return utime (cstr (path), &u);
+}
+
+/* Fills OUT with the total, available and used bytes of the file system
+   of PATH.  */
+v_int
+__v_os_disk_usage (v_string path, uint64_t *out)
+{
+  struct statvfs vfs;
+  if (statvfs (cstr (path), &vfs) == -1)
+    return -1;
+  uint64_t unit = vfs.f_frsize ? (uint64_t) vfs.f_frsize
+			       : (uint64_t) vfs.f_bsize;
+  out[0] = unit * (uint64_t) vfs.f_blocks;
+  out[1] = unit * (uint64_t) vfs.f_bavail;
+  out[2] = unit * ((uint64_t) vfs.f_blocks - (uint64_t) vfs.f_bfree);
+  return 0;
+}
+
+v_int
+__v_os_truncate (v_string path, uint64_t len)
+{
+  int fd = open (cstr (path), O_WRONLY | O_CLOEXEC);
+  if (fd < 0)
+    return -1;
+  int r = ftruncate (fd, (off_t) len);
+  int e = errno;
+  close (fd);
+  errno = e;
+  return r;
+}
+
+v_int
+__v_os_chown (v_string path, int owner, int group)
+{
+  return chown (cstr (path), (uid_t) owner, (gid_t) group);
+}
+
+v_int
+__v_os_getgid (void)
+{
+  return (int) getgid ();
+}
+
+v_int
+__v_os_getegid (void)
+{
+  return (int) getegid ();
+}
+
+v_int
+__v_os_page_size (void)
+{
+  return (int) sysconf (_SC_PAGESIZE);
+}
+
+v_string
+__v_os_getlogin (v_int *ok)
+{
+  const char *s = getlogin ();
+  *ok = s != 0;
+  return vstr (s ? s : "");
+}
+
+/* Creates and removes a file in FOLDER, to see whether it is
+   writable.  */
+v_int
+__v_os_try_temp_file (v_string folder)
+{
+  v_string sep = { (uint8_t *) "/XXXXXX", 7, 1 };
+  char *p = cstr (__v_string_concat (folder, sep));
+  int fd = mkstemp (p);
+  if (fd == -1)
+    return -1;
+  close (fd);
+  unlink (p);
+  return 0;
+}
+
+v_int
+__v_os_mkfifo (v_string path, uint32_t mode)
+{
+  return mkfifo (cstr (path), (mode_t) mode);
+}
+
+v_int
+__v_os_is_fifo_mode (int64_t mode)
+{
+  return S_ISFIFO ((mode_t) mode);
+}
+
+/* Whether a read from FD would not wait.  */
+v_int
+__v_os_fd_pending (int fd)
+{
+  int avail = 0;
+  if (ioctl (fd, FIONREAD, &avail) == 0)
+    return avail > 0;
+  struct pollfd p = { fd, POLLIN, 0 };
+  if (poll (&p, 1, 0) <= 0 || (p.revents & POLLNVAL))
+    return 0;
+  return (p.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
+}
+
+v_int
+__v_os_dup (int fd)
+{
+  return dup (fd);
+}
+
+v_int
+__v_os_dup2 (int fd1, int fd2)
+{
+  return dup2 (fd1, fd2);
+}
+
+v_int
+__v_os_pipe (int *fds)
+{
+  return pipe (fds);
+}
+
+static int
+pipe_cloexec (int *fds)
+{
+#ifdef O_CLOEXEC
+  return pipe2 (fds, O_CLOEXEC);
+#else
+  if (pipe (fds) != 0)
+    return -1;
+  fcntl (fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl (fds[1], F_SETFD, FD_CLOEXEC);
+  return 0;
+#endif
+}
+
+/* Starts `sh -c CMD' if SHELL, and else ARGV with a search of PATH, with
+   its standard output and error going to a pipe.  Returns 0, the pid of
+   the child and the read end of the pipe, or -1.  */
+v_int
+__v_os_capture_start (v_array argv, v_string cmd, int shell, int *pid,
+		      int *fd)
+{
+  char **av;
+  if (shell)
+    {
+      av = (char **) __v_alloc (4 * sizeof (char *));
+      av[0] = (char *) "/bin/sh";
+      av[1] = (char *) "-c";
+      av[2] = cstr (cmd);
+      av[3] = 0;
+    }
+  else
+    {
+      if (argv.len == 0)
+	return -1;
+      av = cstr_vector (0, argv);
+    }
+  int p[2];
+  if (pipe_cloexec (p) != 0)
+    return -1;
+  posix_spawn_file_actions_t fa;
+  if (posix_spawn_file_actions_init (&fa) != 0)
+    {
+      close (p[0]);
+      close (p[1]);
+      return -1;
+    }
+  int err = posix_spawn_file_actions_adddup2 (&fa, p[1], STDOUT_FILENO);
+  if (!err)
+    err = posix_spawn_file_actions_adddup2 (&fa, p[1], STDERR_FILENO);
+  pid_t child = 0;
+  if (!err)
+    err = shell ? posix_spawn (&child, "/bin/sh", &fa, 0, av, environ)
+		: posix_spawnp (&child, av[0], &fa, 0, av, environ);
+  posix_spawn_file_actions_destroy (&fa);
+  close (p[1]);
+  if (err)
+    {
+      close (p[0]);
+      return -1;
+    }
+  *pid = (int) child;
+  *fd = p[0];
+  return 0;
+}
+
+/* Waits for the child PID; MODE is 0 to wait, 1 not to wait (WNOHANG)
+   and 2 to report stopped children too (WUNTRACED).  Returns what waitpid
+   returns, and when that is the pid, the way the child ended in *KIND (0
+   exited, 1 killed by a signal, 2 stopped) and its exit code or signal in
+   *VALUE.  */
+v_int
+__v_os_wait_child (int pid, int mode, int *kind, int *value)
+{
+  int status = 0, r;
+  int options = mode == 1 ? WNOHANG : mode == 2 ? WUNTRACED : 0;
+  do
+    r = waitpid ((pid_t) pid, &status, options);
+  while (r < 0 && errno == EINTR);
+  if (r <= 0)
+    return r;
+  if (WIFSTOPPED (status))
+    {
+      *kind = 2;
+      *value = WSTOPSIG (status);
+    }
+  else if (WIFSIGNALED (status))
+    {
+      *kind = 1;
+      *value = WTERMSIG (status);
+    }
+  else
+    {
+      *kind = 0;
+      *value = WEXITSTATUS (status);
+    }
+  return r;
+}
+
+/* Sends to PID (to its process group if GROUP): WHICH is 0 for SIGKILL,
+   1 for SIGTERM, 2 for SIGSTOP and 3 for SIGCONT.  */
+v_int
+__v_os_signal_process (int pid, int which, int group)
+{
+  static const int sigs[] = { SIGKILL, SIGTERM, SIGSTOP, SIGCONT };
+  return kill (group ? -(pid_t) pid : (pid_t) pid, sigs[which & 3]);
+}
+
+/* Writes S and a decimal CODE to the standard error of a child that
+   failed to start, without allocating.  */
+static void
+child_report (const char *s, v_int len, int code, bool with_code)
+{
+  if (len > 0 && write (2, s, (size_t) len) < 0)
+    return;
+  if (!with_code)
+    return;
+  char buf[32] = "; code: ";
+  int n = 8;
+  char digits[16];
+  int d = 0;
+  unsigned u = code > 0 ? (unsigned) code : 0;
+  do
+    digits[d++] = (char) ('0' + u % 10);
+  while ((u /= 10) != 0);
+  while (d > 0)
+    buf[n++] = digits[--d];
+  buf[n++] = '\n';
+  if (write (2, buf, (size_t) n) < 0)
+    return;
+}
+
+/* Starts a process for os.Process: EXE, already resolved, with the
+   arguments ARGV (EXE's name not included) and the environment ENV.
+   FLAGS: 1 a new process group, 2 a new session, 4 standard input,
+   output and error through pipes, 8 standard error into the pipe of
+   standard output, 16 stopped before it runs EXE, 32 standard input from
+   the file STDIN_PATH.  FDS receives the parent's ends of the pipes, or
+   -1.  WORK_DIR, when not empty, is the child's working folder.  The
+   child writes RESOLVE_ERROR, when it is not empty, or the reasons it
+   could not open STDIN_PATH (STDIN_ERROR) or run EXE (EXEC_ERROR), to its
+   standard error, and exits with 1.  Returns the pid, or -1.  */
+v_int
+__v_os_spawn (v_string exe, v_array argv, v_array env, v_string work_dir,
+	      v_string stdin_path, v_string resolve_error,
+	      v_string stdin_error, v_string exec_error, int flags, int *fds)
+{
+  char *cexe = cstr (exe);
+  char **av = cstr_vector (cexe, argv);
+  char **ev = cstr_vector (0, env);
+  char *cwork = work_dir.len ? cstr (work_dir) : 0;
+  char *cstdin = (flags & 32) ? cstr (stdin_path) : 0;
+  bool redirect = flags & 4, merge = flags & 8;
+  int in[2] = { -1, -1 }, out[2] = { -1, -1 }, err[2] = { -1, -1 };
+  fds[0] = fds[1] = fds[2] = -1;
+  if (redirect)
+    {
+      if (!cstdin && pipe_cloexec (in) != 0)
+	return -1;
+      if (pipe_cloexec (out) != 0)
+	return -1;
+      if (!merge && pipe_cloexec (err) != 0)
+	return -1;
+    }
+  pid_t pid = fork ();
+  if (pid != 0)
+    {
+      if (redirect)
+	{
+	  if (!cstdin)
+	    {
+	      fds[0] = in[1];
+	      close (in[0]);
+	    }
+	  fds[1] = out[0];
+	  close (out[1]);
+	  if (!merge)
+	    {
+	      fds[2] = err[0];
+	      close (err[1]);
+	    }
+	}
+      return (int) pid;
+    }
+  if (flags & 2)
+    setsid ();
+  else if (flags & 1)
+    setpgid (0, 0);
+  if (flags & 16)
+    kill (getpid (), SIGSTOP);
+  int stdin_fd = -1;
+  if (cstdin)
+    {
+      stdin_fd = open (cstdin, O_RDONLY);
+      if (stdin_fd == -1)
+	{
+	  child_report ((const char *) stdin_error.str, stdin_error.len,
+			errno, true);
+	  _exit (1);
+	}
+    }
+  if (redirect)
+    {
+      dup2 (cstdin ? stdin_fd : in[0], 0);
+      dup2 (out[1], 1);
+      dup2 (merge ? out[1] : err[1], 2);
+    }
+  else if (cstdin)
+    dup2 (stdin_fd, 0);
+  if (stdin_fd > 2)
+    close (stdin_fd);
+  if (resolve_error.len)
+    {
+      child_report ((const char *) resolve_error.str, resolve_error.len,
+		    0, false);
+      _exit (1);
+    }
+  if (cwork && chdir (cwork) != 0)
+    {
+      /* Like the official os module, try to run EXE anyway.  */
+    }
+  execve (cexe, av, ev);
+  child_report ((const char *) exec_error.str, exec_error.len, errno, true);
+  _exit (1);
+}
+
+v_int
+__v_os_execvp (v_string path, v_array args)
+{
+  char *p = cstr (path);
+  return execvp (p, cstr_vector (p, args));
+}
+
+v_int
+__v_os_execve (v_string path, v_array args, v_array env)
+{
+  char *p = cstr (path);
+  return execve (p, cstr_vector (p, args), cstr_vector (0, env));
+}
+
+v_int
+__v_os_fork (void)
+{
+  return (int) fork ();
+}
+
+v_int
+__v_os_wait (void)
+{
+  return (int) wait (0);
+}
+
+v_int
+__v_os_wait4 (int pid, v_int *status, int options, void *rusage)
+{
+  int st = 0;
+  int r = (int) wait4 ((pid_t) pid, status ? &st : 0, options,
+		       (struct rusage *) rusage);
+  if (r > 0 && status)
+    *status = st;
+  return r;
+}
+
+/* Maps PATH: LEN bytes of a file it creates, if CREATE, and else the whole
+   file.  Returns the address and the size in *SIZE, or NULL with *ERR 1
+   for errors with errno, 2 when the size of the file is unknown and 3 for
+   empty files.  */
+void *
+__v_os_mmap (v_string path, uint64_t len, int write, int create,
+	     uint64_t *size, v_int *err)
+{
+  int flags = (write ? O_RDWR : O_RDONLY) | O_CLOEXEC;
+  if (create)
+    flags |= O_CREAT | O_TRUNC;
+  int fd = open (cstr (path), flags, 0644);
+  *err = 1;
+  if (fd == -1)
+    return 0;
+  uint64_t n = len;
+  void *addr = 0;
+  if (create)
+    {
+      if (ftruncate (fd, (off_t) n) != 0)
+	goto fail;
+    }
+  else
+    {
+      struct stat st;
+      if (fstat (fd, &st) != 0)
+	{
+	  *err = 2;
+	  goto fail;
+	}
+      n = (uint64_t) st.st_size;
+      if (n == 0)
+	{
+	  *err = 3;
+	  goto fail;
+	}
+    }
+  addr = mmap (0, (size_t) n, write ? PROT_READ | PROT_WRITE : PROT_READ,
+	       MAP_SHARED, fd, 0);
+  if (addr == MAP_FAILED)
+    {
+      addr = 0;
+      goto fail;
+    }
+  close (fd);
+  *size = n;
+  *err = 0;
+  return addr;
+ fail:;
+  int e = errno;
+  close (fd);
+  errno = e;
+  return 0;
+}
+
+v_int
+__v_os_munmap (void *addr, uint64_t len)
+{
+  return munmap (addr, (size_t) len);
+}
+
+v_int
+__v_os_msync (void *addr, uint64_t len)
+{
+  return msync (addr, (size_t) len, MS_SYNC);
+}
+
+/* Signal handlers: a C handler calls the V handler of each signal.  */
+
+static void *signal_handlers[65];
+
+static void
+signal_trampoline (int sig)
+{
+  void (*h) (v_int) = (void (*) (v_int)) signal_handlers[sig];
+  if (h)
+    h ((v_int) sig);
+}
+
+/* Makes the V function H the handler of SIG.  Returns the previous V
+   handler, or the previous C handler if there was none (such as SIG_DFL),
+   and sets *ERR on errors.  */
+void *
+__v_os_signal (int sig, void *h, v_int *err)
+{
+  *err = 0;
+  if (sig <= 0 || sig >= 65)
+    {
+      *err = EINVAL;
+      return 0;
+    }
+  void *prev_v = signal_handlers[sig];
+  signal_handlers[sig] = h;
+  void (*prev) (int) = signal (sig, signal_trampoline);
+  if (prev == SIG_ERR)
+    {
+      signal_handlers[sig] = prev_v;
+      *err = EINVAL;
+      return 0;
+    }
+  return prev == signal_trampoline ? prev_v : (void *) prev;
+}
+
+/* Blocks the N signals SIGS in the calling thread.  */
+void
+__v_os_block_signals (const v_int *sigs, v_int n)
+{
+  sigset_t set;
+  sigemptyset (&set);
+  for (v_int i = 0; i < n; i++)
+    sigaddset (&set, (int) sigs[i]);
+  pthread_sigmask (SIG_BLOCK, &set, 0);
+}
+
+/* Turns the echo of the terminal FD on or off.  */
+v_int
+__v_os_set_echo (int fd, int on)
+{
+  struct termios t;
+  if (tcgetattr (fd, &t) != 0)
+    return -1;
+  if (on)
+    t.c_lflag |= ECHO;
+  else
+    t.c_lflag &= ~(tcflag_t) ECHO;
+  return tcsetattr (fd, TCSANOW, &t);
+}
+
+/* Whether a debugger traces the program: a child that cannot trace its
+   parent says so.  */
+v_int
+__v_os_debugger_present (void)
+{
+#ifdef __linux__
+  pid_t pid = fork ();
+  if (pid == 0)
+    {
+      pid_t ppid = getppid ();
+      if (ptrace (PTRACE_ATTACH, ppid, 0, 0) == 0)
+	{
+	  waitpid (ppid, 0, 0);
+	  ptrace (PTRACE_DETACH, ppid, 0, 0);
+	  _exit (0);
+	}
+      _exit (1);
+    }
+  int status = 0;
+  waitpid (pid, &status, 0);
+  return WEXITSTATUS (status) != 0;
+#else
+  return 0;
+#endif
+}
+
+void *
+__v_os_popen (v_string cmd)
+{
+  return popen (cstr (cmd), "r");
+}
+
+/* Closes F, and returns the exit code of its command, or its signal.  */
+v_int
+__v_os_pclose (void *f)
+{
+  int r = pclose ((FILE *) f);
+  if (r == -1)
+    return -1;
+  if (WIFEXITED (r))
+    return WEXITSTATUS (r);
+  return WIFSIGNALED (r) ? WTERMSIG (r) : 0;
+}
+
+/* Reads a line from F, without its newline; at the end of F, sets
+   *EOF.  */
+v_string
+__v_os_read_line (void *f, v_int *eof)
+{
+  size_t cap = 256, len = 0;
+  char *buf = (char *) __v_alloc_noscan (cap);
+  for (;;)
+    {
+      int c = getc ((FILE *) f);
+      if (c == EOF)
+	{
+	  *eof = 1;
+	  break;
+	}
+      if (c == '\n')
+	break;
+      if (len == cap)
+	{
+	  buf = (char *) __v_realloc (buf, cap, cap * 2);
+	  cap *= 2;
+	}
+      buf[len++] = (char) c;
+    }
+  return __v_string_from_bytes (buf, (v_int) len);
+}
+
+void *
+__v_os_fopen (v_string path, v_string mode)
+{
+  FILE *f = fopen (cstr (path), cstr (mode));
+  if (f)
+    fcntl (fileno (f), F_SETFD, FD_CLOEXEC);
+  return f;
+}
+
+v_int
+__v_os_fileno (void *f)
+{
+  return fileno ((FILE *) f);
+}
+
+void
+__v_os_flush (void)
+{
+  fflush (stdout);
 }

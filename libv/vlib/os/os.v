@@ -38,8 +38,7 @@ fn C.__v_os_getuid() int
 fn C.__v_os_geteuid() int
 fn C.__v_os_isatty(fd int) int
 fn C.__v_os_hostname() string
-fn C.__v_os_system(cmd string) int
-fn C.__v_os_execute(cmd string, code &int) string
+fn C.__v_os_system(cmd string, sig &int) int
 
 // args holds the command line arguments of the program, the program name
 // first.
@@ -50,14 +49,9 @@ pub const path_delimiter = ':'
 pub const path_devnull = '/dev/null'
 
 // last_error returns an error for the current errno.
-fn last_error() IError {
+pub fn last_error() IError {
 	e := C.__v_os_errno()
 	return error_with_code(C.__v_os_strerror(e), e)
-}
-
-fn path_error(op string, path string) IError {
-	e := C.__v_os_errno()
-	return error_with_code('${op} ${path}: ${C.__v_os_strerror(e)}', e)
 }
 
 // user_os returns the name of the operating system.
@@ -200,14 +194,14 @@ pub fn file_last_mod_unix(path string) i64 {
 // rm removes the file `path`.
 pub fn rm(path string) ! {
 	if C.__v_os_unlink(path) != 0 {
-		return path_error('Failed to remove', path)
+		return error_posix(msg: 'Failed to remove "${path}": ' + posix_get_error_msg(C.__v_os_errno()))
 	}
 }
 
 // rmdir removes the empty directory `path`.
 pub fn rmdir(path string) ! {
 	if C.__v_os_rmdir(path) != 0 {
-		return path_error('Failed to remove directory', path)
+		return error_posix()
 	}
 }
 
@@ -241,7 +235,7 @@ pub fn mkdir(path string, params MkdirParams) ! {
 		return
 	}
 	if C.__v_os_mkdir(path, int(params.mode)) != 0 {
-		return path_error('Failed to create directory', path)
+		return error_posix()
 	}
 }
 
@@ -269,23 +263,84 @@ pub fn mkdir_all(opath string, params MkdirParams) ! {
 // rename renames the file or directory `src` to `dst`.
 pub fn rename(src string, dst string) ! {
 	if C.__v_os_rename(src, dst) != 0 {
-		return path_error('Failed to rename to ${dst}:', src)
+		code := C.__v_os_errno()
+		return error_posix(
+			msg:  'failed to rename ${src} to ${dst}: ${posix_get_error_msg(code)}'
+			code: code
+		)
 	}
 }
 
-// mv moves `src` to `dst`, into it when `dst` is a directory.
-pub fn mv(src string, dst string) ! {
-	mut rdst := dst
-	if is_dir(rdst) {
-		rdst = join_path_single(rdst.trim_right(path_separator), file_name(src.trim_right(path_separator)))
-	}
-	rename(src, rdst)!
+// MvParams are the options of mv.
+@[params]
+pub struct MvParams {
+pub:
+	overwrite bool = true // whether to replace an existing target
 }
 
-// cp copies the file `src` to `dst`.
-pub fn cp(src string, dst string) ! {
-	data := read_bytes(src)!
-	write_file_array(dst, data)!
+// mv moves `src` to `dst`, into it when `dst` is a directory, copying it
+// when it cannot be renamed.
+pub fn mv(src string, dst string, opts MvParams) ! {
+	if !opts.overwrite && exists(dst) {
+		return error('target path already exist')
+	}
+	rdst := if is_dir(dst) {
+		join_path_single(dst.trim_right(path_separator), file_name(src.trim_right(path_separator)))
+	} else {
+		dst
+	}
+	rename(src, rdst) or { mv_by_cp(src, dst, opts)! }
+}
+
+// CopyParams are the options of cp.
+@[params]
+pub struct CopyParams {
+pub:
+	fail_if_exists bool // whether to fail instead of replacing `dst`
+}
+
+// cp copies the file `src` to `dst`, into it when `dst` is a directory,
+// with its permissions.
+pub fn cp(src string, dst string, config CopyParams) ! {
+	mut target := dst
+	if is_dir(dst) {
+		target = join_path_single(target, file_name(src))
+	}
+	from := C.__v_os_open(src, o_read, 0)
+	if from < 0 {
+		return error_with_code('cp: failed to open ${src} for reading', from)
+	}
+	defer {
+		C.__v_os_close(from)
+	}
+	mut flags := o_write | o_create | o_trunc
+	if config.fail_if_exists {
+		flags |= o_excl
+	}
+	to := C.__v_os_open(target, flags, 0o600)
+	if to < 0 {
+		return error_with_code('cp: failed to open ${target} for writing', to)
+	}
+	defer {
+		C.__v_os_close(to)
+	}
+	mut buf := []u8{len: 65536}
+	for {
+		n := C.__v_os_read(from, buf.data, buf.len)
+		if n == 0 {
+			break
+		}
+		if n < 0 {
+			return error_with_code('cp: failed to read from ${src}', int(n))
+		}
+		if C.__v_os_write(to, buf.data, n) < 0 {
+			return error_with_code('cp: failed to write to ${target}', -1)
+		}
+	}
+	attr := stat(src)!
+	if C.__v_os_chmod(target, int(attr.mode)) < 0 {
+		return error_with_code('failed to set permissions for ${target}', -1)
+	}
 }
 
 // cp_all copies `src` to `dst`, recursively for directories.
@@ -322,21 +377,21 @@ pub fn cp_all(src string, dst string, overwrite bool) ! {
 // chmod changes the permissions of `path` to `mode`.
 pub fn chmod(path string, mode int) ! {
 	if C.__v_os_chmod(path, mode) != 0 {
-		return path_error('chmod failed for', path)
+		return error_posix(msg: 'chmod failed: ' + posix_get_error_msg(C.__v_os_errno()))
 	}
 }
 
 // symlink creates the symbolic link `link` to `target`.
 pub fn symlink(target string, link string) ! {
 	if C.__v_os_symlink(target, link) != 0 {
-		return last_error()
+		return error(posix_get_error_msg(C.__v_os_errno()))
 	}
 }
 
 // link creates the hard link `link` to `target`.
 pub fn link(target string, link string) ! {
 	if C.__v_os_link(target, link) != 0 {
-		return last_error()
+		return error(posix_get_error_msg(C.__v_os_errno()))
 	}
 }
 
@@ -358,8 +413,7 @@ pub fn ls(path string) ![]string {
 	mut err := 0
 	res := C.__v_os_listdir(path, &err)
 	if err != 0 {
-		return error_with_code('ls() couldnt open dir "${path}": ${C.__v_os_strerror(err)}',
-			err)
+		return error_with_code('ls() couldnt open dir "${path}"', err)
 	}
 	return res
 }
@@ -382,7 +436,7 @@ pub fn walk(path string, f fn (string)) {
 
 // walk_with_context calls `fcb(context, path)` for every file below the
 // directory `path`.
-pub fn walk_with_context(path string, context voidptr, fcb fn (voidptr, string)) {
+pub fn walk_with_context(path string, context voidptr, fcb FnWalkContextCB) {
 	if path == '' || !is_dir(path) {
 		return
 	}
@@ -396,25 +450,27 @@ pub fn walk_with_context(path string, context voidptr, fcb fn (voidptr, string))
 	}
 }
 
-// walk_ext returns the paths of the files below `path` ending with `ext`.
-pub fn walk_ext(path string, ext string) []string {
+// walk_ext returns the paths of the files below `path` ending with `ext`,
+// without hidden files and folders unless `opts.hidden`.
+pub fn walk_ext(path string, ext string, opts WalkParams) []string {
 	mut res := []string{}
-	walk_ext_into(path, ext, mut res)
+	walk_ext_into(path, ext, mut res, opts)
 	return res
 }
 
-fn walk_ext_into(path string, ext string, mut out []string) {
-	if path == '' || !is_dir(path) {
+fn walk_ext_into(path string, ext string, mut out []string, opts WalkParams) {
+	if !is_dir(path) {
 		return
 	}
 	files := ls(path) or { return }
+	separator := if path.ends_with(path_separator) { '' } else { path_separator }
 	for file in files {
-		if file.starts_with('.') {
+		if !opts.hidden && file.starts_with('.') {
 			continue
 		}
-		p := join_path_single(path, file)
+		p := path + separator + file
 		if is_dir(p) && !is_link(p) {
-			walk_ext_into(p, ext, mut out)
+			walk_ext_into(p, ext, mut out, opts)
 		} else if file.ends_with(ext) {
 			out << p
 		}
@@ -429,7 +485,7 @@ pub fn getwd() string {
 // chdir changes the current working directory to `path`.
 pub fn chdir(path string) ! {
 	if C.__v_os_chdir(path) != 0 {
-		return path_error('Failed to change directory to', path)
+		return error_posix()
 	}
 }
 
@@ -457,13 +513,10 @@ pub fn temp_dir() string {
 	return path
 }
 
-// cache_dir returns the directory for the user's cached data.
+// cache_dir returns the directory for the user's cached data, creating it
+// if needed.
 pub fn cache_dir() string {
-	xdg := getenv('XDG_CACHE_HOME')
-	if xdg != '' {
-		return xdg
-	}
-	return join_path_single(home_dir(), '.cache')
+	return xdg_home_folder('XDG_CACHE_HOME', '.cache')
 }
 
 // config_dir returns the directory for the user's configuration files.
@@ -473,10 +526,10 @@ pub fn config_dir() !string {
 		return xdg
 	}
 	home := home_dir()
-	if home == '' {
-		return error('Cannot find the home directory')
+	if home != '' {
+		return home + '/.config'
 	}
-	return join_path_single(home, '.config')
+	return error('Cannot find config directory')
 }
 
 // vtmp_dir returns the directory for the temporary files of V programs:
@@ -485,13 +538,13 @@ pub fn config_dir() !string {
 // not exist.
 pub fn vtmp_dir() string {
 	mut vtmp := getenv('VTMP')
-	if vtmp.len == 0 {
-		vtmp = join_path_single(temp_dir(), 'v_${getuid()}')
-		setenv('VTMP', vtmp, true)
+	if vtmp.len > 0 {
+		create_folder_when_it_does_not_exist(vtmp)
+		return vtmp
 	}
-	if !is_dir(vtmp) {
-		mkdir_all(vtmp, mode: 0o700) or {}
-	}
+	vtmp = join_path_single(temp_dir(), 'v_${getuid()}')
+	create_folder_when_it_does_not_exist(vtmp)
+	setenv('VTMP', vtmp, true)
 	return vtmp
 }
 
@@ -519,7 +572,7 @@ pub fn geteuid() int {
 pub fn hostname() !string {
 	h := C.__v_os_hostname()
 	if h == '' {
-		return last_error()
+		return error(posix_get_error_msg(C.__v_os_errno()))
 	}
 	return h
 }
@@ -537,15 +590,15 @@ pub:
 	output    string
 }
 
-// execute runs `cmd` with the shell and returns its exit code and its
-// standard output.  Add 2>&1 to `cmd` to capture standard error too.
+// free releases the output of the result.
+@[unsafe]
+pub fn (mut result Result) free() {
+}
+
+// execute runs `cmd` with the shell and returns its exit code (or the
+// signal that killed it) and its output, standard error included.
 pub fn execute(cmd string) Result {
-	mut code := 0
-	out := C.__v_os_execute(cmd, &code)
-	return Result{
-		exit_code: code
-		output:    out
-	}
+	return capture([]string{}, cmd, true, cmd)
 }
 
 // execute_opt is execute, returning an error for a nonzero exit code.
@@ -580,39 +633,46 @@ pub fn execute_or_exit(cmd string) Result {
 	return res
 }
 
-// system runs `cmd` with the shell, and returns its exit code.
+// system runs `cmd` with the shell, and returns its exit code, or 128 and
+// the number of the signal that killed it.
 pub fn system(cmd string) int {
-	return C.__v_os_system(cmd)
+	mut sig := 0
+	code := C.__v_os_system(cmd, &sig)
+	if sig != 0 {
+		eprintln('Terminated by signal ${sig:2d} (' + sigint_to_signal_name(sig) + ')')
+	}
+	return code
 }
 
-// quoted_path returns `path`, quoted for the shell when needed.
+// quoted_path returns `path` quoted for the shell.
 pub fn quoted_path(path string) string {
-	if path.contains(' ') || path.contains("'") || path.contains('"') {
-		return "'" + path.replace("'", "'\\''") + "'"
-	}
-	return path
+	return "'" + path.replace("'", "'\\''") + "'"
 }
 
 // find_abs_path_of_executable returns the absolute path of the program
-// `exe_name`, searched in PATH.
+// `exe_name`, searched in PATH unless it contains a slash.
 pub fn find_abs_path_of_executable(exe_name string) !string {
 	if exe_name == '' {
 		return error('expected non empty `exe_name`')
 	}
+	return find_executable_in(exe_name, getenv('PATH'))
+}
+
+fn find_executable_in(exe_name string, env_path string) !string {
 	if is_abs_path(exe_name) {
-		return real_path(exe_name)
+		return exe_name
 	}
-	if exe_name.contains(path_separator) && exists(exe_name) {
-		return real_path(join_path_single(getwd(), exe_name))
-	}
-	for dir in getenv('PATH').split(path_delimiter) {
-		if dir == '' {
-			continue
+	if exe_name.contains(path_separator) {
+		if is_file(exe_name) && is_executable(exe_name) {
+			return abs_path(exe_name)
 		}
+		return error_failed_to_find_executable()
+	}
+	for dir in env_path.split(path_delimiter) {
 		candidate := join_path_single(dir, exe_name)
 		if is_file(candidate) && is_executable(candidate) {
-			return real_path(candidate)
+			return abs_path(candidate)
 		}
 	}
-	return error('failed to find executable')
+	return error_failed_to_find_executable()
 }

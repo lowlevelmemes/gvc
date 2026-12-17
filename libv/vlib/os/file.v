@@ -16,10 +16,15 @@ const o_append = 4
 const o_create = 8
 const o_trunc = 16
 const o_excl = 32
+const o_sync = 64
+const o_nonblock = 128
+const o_noctty = 256
 
 // File is an open file.  Its operations are not buffered.
 pub struct File {
 mut:
+	at_eof bool
+pub:
 	fd int = -1
 pub mut:
 	is_opened bool
@@ -32,10 +37,10 @@ pub enum SeekMode {
 	end
 }
 
-fn open_fd(path string, flags int, perm int) !File {
+fn open_fd(path string, flags int, perm int, what string) !File {
 	fd := C.__v_os_open(path, flags, perm)
 	if fd < 0 {
-		return path_error('failed to open file', '"${path}"')
+		return error_posix(msg: '${what} "${path}"')
 	}
 	return File{
 		fd:        fd
@@ -45,34 +50,83 @@ fn open_fd(path string, flags int, perm int) !File {
 
 // open opens `path` for reading.
 pub fn open(path string) !File {
-	return open_fd(path, o_read, 0)
+	return open_fd(path, o_read, 0, 'failed to open file')
 }
 
 // create creates (or truncates) `path`, and opens it for writing.
 pub fn create(path string) !File {
-	return open_fd(path, o_write | o_create | o_trunc, 0o666)
+	return open_fd(path, o_write | o_create | o_trunc, 0o666, 'failed to open file')
 }
 
 // open_append opens `path` for appending, creating it if needed.
 pub fn open_append(path string) !File {
-	return open_fd(path, o_write | o_create | o_append, 0o666)
+	return open_fd(path, o_write | o_create | o_append, 0o666, 'failed to create(append) file')
 }
 
-// open_file opens `path` with a C fopen style `mode` (r, w, a, r+, w+,
-// a+, with an optional b) and the permissions `options[0]` for new files.
+// open_file opens `path` with a C fopen style `mode`: r, w (write, create,
+// truncate), a (append, create), + (also read or write), x (with w or a:
+// the file must not exist), s (synchronous), n (nonblocking), c (no
+// controlling terminal) and b (ignored).  `options[0]` gives the
+// permissions of new files.
 pub fn open_file(path string, mode string, options ...int) !File {
-	m := mode.replace('b', '')
-	flags := match m {
-		'r' { o_read }
-		'w' { o_write | o_create | o_trunc }
-		'a' { o_write | o_create | o_append }
-		'r+' { o_read | o_write }
-		'w+' { o_read | o_write | o_create | o_trunc }
-		'a+' { o_read | o_write | o_create | o_append }
-		else { return error('invalid file mode `${mode}`') }
+	mut read := false
+	mut write := false
+	mut flags := 0
+	for m in mode {
+		match m {
+			`w` {
+				write = true
+				flags |= o_create | o_trunc
+			}
+			`a` {
+				write = true
+				flags |= o_create | o_append
+			}
+			`r` {
+				read = true
+			}
+			`s` {
+				flags |= o_sync
+			}
+			`n` {
+				flags |= o_nonblock
+			}
+			`c` {
+				flags |= o_noctty
+			}
+			`x` {
+				flags |= o_create | o_excl
+			}
+			`+` {
+				read = true
+				write = true
+			}
+			else {}
+		}
+	}
+	if flags & o_excl != 0 && !mode.contains_any('wa') {
+		return error('os.open_file: mode `x` must be combined with `w` or `a`')
+	}
+	if mode == 'r+' {
+		read = true
+		write = true
+		flags = 0
+	}
+	if write {
+		flags |= o_write
+	}
+	if read || !write {
+		flags |= o_read
 	}
 	perm := if options.len > 0 { options[0] } else { 0o666 }
-	return open_fd(path, flags, perm)
+	fd := C.__v_os_open(path, flags, perm)
+	if fd < 0 {
+		return error_posix()
+	}
+	return File{
+		fd:        fd
+		is_opened: true
+	}
 }
 
 // stdin returns the standard input.
@@ -113,70 +167,76 @@ pub fn (mut f File) close() {
 	C.__v_os_close(f.fd)
 }
 
-// write writes `buf`, and returns the number of bytes written.
-pub fn (mut f File) write(buf []u8) !int {
-	if !f.is_opened {
-		return error('file is not opened')
+// set_eof records whether a read reached the end of the file, as the C
+// library's FILE does, also for the methods that do not change `f`.
+fn (f &File) set_eof(v bool) {
+	unsafe {
+		mut m := &File(f)
+		m.at_eof = v
 	}
-	n := C.__v_os_write(f.fd, buf.data, buf.len)
-	if n < 0 {
-		return last_error()
-	}
-	return int(n)
 }
 
-// write_string writes `s`, and returns the number of bytes written.
-pub fn (mut f File) write_string(s string) !int {
+// eof reports whether a read reached the end of the file.
+pub fn (f &File) eof() bool {
+	return f.at_eof
+}
+
+// write writes all of `buf`, and returns its length.
+pub fn (mut f File) write(buf []u8) !int {
 	if !f.is_opened {
-		return error('file is not opened')
+		return error_file_not_opened()
 	}
-	n := C.__v_os_write(f.fd, s.str, s.len)
-	if n < 0 {
-		return last_error()
+	if buf.len == 0 {
+		return 0
 	}
-	return int(n)
+	f.write_full_buffer(buf.data, uint(buf.len))!
+	return buf.len
+}
+
+// write_string writes all of `s`, and returns its length.
+pub fn (mut f File) write_string(s string) !int {
+	unsafe { f.write_full_buffer(s.str, uint(s.len))! }
+	return s.len
 }
 
 // writeln writes `s` and a newline, and returns the number of bytes
 // written.
 pub fn (mut f File) writeln(s string) !int {
+	if !f.is_opened {
+		return error_file_not_opened()
+	}
 	n := f.write_string(s)!
 	f.write_string('\n')!
 	return n + 1
 }
 
-// write_u8 writes the byte `b`.
-pub fn (mut f File) write_u8(b u8) ! {
-	mut x := b
-	if C.__v_os_write(f.fd, &x, 1) != 1 {
-		return last_error()
-	}
-}
-
 // read reads up to buf.len bytes into `buf`, and returns how many it read.
-// It returns an error at the end of the file.
+// At the end of the file, and for an empty `buf`, it returns Eof.
 pub fn (f &File) read(mut buf []u8) !int {
+	if !f.is_opened {
+		return error_file_not_opened()
+	}
 	if buf.len == 0 {
-		return 0
+		return Eof{}
 	}
 	n := C.__v_os_read(f.fd, buf.data, buf.len)
 	if n < 0 {
-		return last_error()
+		e := C.__v_os_errno()
+		return NotExpected{
+			cause: 'unexpected error from read: ${posix_get_error_msg(e)}'
+			code:  e
+		}
 	}
 	if n == 0 {
-		return error('end of file')
+		f.set_eof(true)
+		return Eof{}
 	}
 	return int(n)
 }
 
-// read_bytes reads up to `size` bytes.
+// read_bytes reads up to `size` bytes from the start of the file.
 pub fn (f &File) read_bytes(size int) []u8 {
-	mut buf := []u8{len: size}
-	n := C.__v_os_read(f.fd, buf.data, size)
-	if n <= 0 {
-		return []u8{}
-	}
-	return buf[..int(n)]
+	return f.read_bytes_at(size, 0)
 }
 
 // read_all reads everything that is left in the file.
@@ -189,6 +249,7 @@ pub fn (f &File) read_all() ![]u8 {
 			return last_error()
 		}
 		if n == 0 {
+			f.set_eof(true)
 			break
 		}
 		unsafe { res.push_many(buf.data, int(n)) }
@@ -207,6 +268,7 @@ pub fn (f &File) read_line() !string {
 			return last_error()
 		}
 		if n == 0 {
+			f.set_eof(true)
 			if line.len == 0 {
 				return error('end of file')
 			}
@@ -225,16 +287,23 @@ pub fn (f &File) read_line() !string {
 
 // seek moves the file position to `pos` relative to `mode`.
 pub fn (mut f File) seek(pos i64, mode SeekMode) ! {
-	if C.__v_os_lseek(f.fd, pos, int(mode)) < 0 {
-		return last_error()
+	if !f.is_opened {
+		return error_file_not_opened()
 	}
+	if C.__v_os_lseek(f.fd, pos, int(mode)) < 0 {
+		return error(posix_get_error_msg(C.__v_os_errno()))
+	}
+	f.at_eof = false
 }
 
 // tell returns the file position.
 pub fn (f &File) tell() !i64 {
+	if !f.is_opened {
+		return error_file_not_opened()
+	}
 	r := C.__v_os_lseek(f.fd, 0, 1)
 	if r < 0 {
-		return last_error()
+		return error(posix_get_error_msg(C.__v_os_errno()))
 	}
 	return r
 }
@@ -267,10 +336,27 @@ pub fn read_bytes(path string) ![]u8 {
 	return f.read_all()!
 }
 
-// read_lines returns the lines of the file `path`.
+// read_lines returns the lines of the file `path`, which \n, \r and \r\n
+// end.
 pub fn read_lines(path string) ![]string {
-	s := read_file(path)!
-	mut lines := s.split_into_lines()
+	data := read_bytes(path)!
+	mut lines := []string{}
+	mut start := 0
+	mut i := 0
+	for i < data.len {
+		c := data[i]
+		if c == `\n` || c == `\r` {
+			lines << data[start..i].bytestr()
+			if c == `\r` && i + 1 < data.len && data[i + 1] == `\n` {
+				i++
+			}
+			start = i + 1
+		}
+		i++
+	}
+	if start < data.len {
+		lines << data[start..].bytestr()
+	}
 	return lines
 }
 
@@ -283,14 +369,14 @@ pub fn write_file(path string, text string) ! {
 	f.write_string(text)!
 }
 
-// write_file_array writes `buffer` to the file `path`, replacing its
-// contents.
-pub fn write_file_array(path string, buffer []u8) ! {
+// write_file_array writes the elements of the array `buffer` to the file
+// `path`, replacing its contents.
+pub fn write_file_array(path string, buffer array) ! {
 	mut f := create(path)!
 	defer {
 		f.close()
 	}
-	f.write(buffer)!
+	unsafe { f.write_full_buffer(buffer.data, uint(buffer.len * buffer.element_size))! }
 }
 
 // write_bytes is write_file_array.
@@ -313,42 +399,55 @@ pub fn input(prompt string) string {
 	return res
 }
 
-// input_opt prints `prompt` and returns the line the user types, or none
-// at the end of the input.
+// input_opt prints `prompt` and returns the line the user types, without
+// its newline, or none at the end of the input.
 pub fn input_opt(prompt string) ?string {
-	if prompt != '' {
-		print(prompt)
+	print(prompt)
+	flush()
+	res := get_raw_line()
+	if res.len > 0 {
+		return res.trim_right('\r\n')
 	}
-	f := stdin()
-	line := f.read_line() or { return none }
-	return line
+	return none
 }
 
 // get_line returns a line of the standard input, without its newline.
 pub fn get_line() string {
-	f := stdin()
-	return f.read_line() or { '' }
+	return get_raw_line().trim_right('\r\n')
 }
 
-// get_lines returns the lines of the standard input.
+// get_lines returns the lines of the standard input, without blanks at
+// their ends, until an empty line or the end of the input.
 pub fn get_lines() []string {
 	mut res := []string{}
-	f := stdin()
 	for {
-		line := f.read_line() or { break }
-		res << line
+		line := get_line()
+		if line.len <= 0 {
+			break
+		}
+		res << line.trim_space()
 	}
 	return res
 }
 
-// get_lines_joined returns the standard input, as one string.
+// get_lines_joined returns the lines get_lines returns, joined.
 pub fn get_lines_joined() string {
-	return get_lines().join('\n')
+	return get_lines().join('')
 }
 
-// get_raw_line returns a line of the standard input, with its newline.
+// get_raw_line returns a line of the standard input, with its newline if
+// it has one, or '' at the end of the input.
 pub fn get_raw_line() string {
-	f := stdin()
-	line := f.read_line() or { return '' }
-	return line + '\n'
+	mut line := []u8{cap: 128}
+	mut c := u8(0)
+	for {
+		if C.__v_os_read(0, &c, 1) != 1 {
+			break
+		}
+		line << c
+		if c == `\n` {
+			break
+		}
+	}
+	return line.bytestr()
 }
