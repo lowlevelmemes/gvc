@@ -1,0 +1,13 @@
+Pt@local@helper{
+    s: 'q'
+} [Pt@local@helper{
+    s: 'r'
+}] Pt@local@helper
+Inner@local@Outer_x2e_meth{
+    v: 7
+}
+Pt@local@main{
+    x: 4
+    y: Option(none)
+}
+true

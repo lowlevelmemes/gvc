@@ -224,6 +224,8 @@ public:
     VType *type = nullptr;
   };
   std::map<std::string, ComptimeBinding> ct;
+  /* The structs declared in the function, by name.  */
+  std::map<std::string, VType *> local_types;
 
   TypeCtx tctx () const
   {
@@ -231,6 +233,7 @@ public:
     c.mod = mod;
     c.file = file;
     c.subst = subst.empty () ? nullptr : &subst;
+    c.locals = local_types.empty () ? nullptr : &local_types;
     return c;
   }
 

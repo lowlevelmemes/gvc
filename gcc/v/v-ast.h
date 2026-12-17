@@ -229,7 +229,7 @@ enum StmtKind
   S_EXPR, S_DECL, S_ASSIGN, S_RETURN, S_BREAK, S_CONTINUE,
   S_FOR_C, S_FOR_IN, S_FOR_COND, S_FOR, S_BLOCK, S_DEFER, S_ASSERT,
   S_LOCK, S_GOTO, S_LABEL, S_COMPTIME_IF, S_COMPTIME_FOR, S_ASM,
-  S_HASH, S_EMPTY
+  S_HASH, S_STRUCT, S_EMPTY
 };
 
 struct Stmt
@@ -259,6 +259,7 @@ struct Stmt
   std::string text;		/* asm / # text.  */
   std::vector<std::string> asm_lines;
   std::string asm_arch;
+  StructDecl *sdecl = nullptr;	/* S_STRUCT: a struct of the function.  */
 };
 
 struct Block

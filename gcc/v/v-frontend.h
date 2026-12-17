@@ -107,6 +107,8 @@ struct StructInfo
   bool is_packed = false;
   /* For generic instances: the generic arguments by parameter name.  */
   std::map<std::string, VType *> subst;
+  /* For the structs of functions: the types of the function.  */
+  std::map<std::string, VType *> locals;
 };
 
 struct EnumInfo
@@ -395,6 +397,8 @@ struct TypeCtx
   Module *mod = nullptr;
   FileUnit *file = nullptr;
   const std::map<std::string, VType *> *subst = nullptr;
+  /* The structs declared in the function.  */
+  const std::map<std::string, VType *> *locals = nullptr;
 };
 
 VType *resolve_type (TypeRef *t, const TypeCtx &ctx);

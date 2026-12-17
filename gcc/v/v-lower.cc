@@ -3077,6 +3077,49 @@ compound_op (TokKind k)
 
 static void lower_assign_stmt_1 (FnCtx &fc, Stmt *s);
 
+/* A struct declared in a function, which only the function names.  As
+   with the official compiler, it prints as Name@local@function.  */
+
+static void
+lower_local_struct (FnCtx &fc, Stmt *s)
+{
+  static int counter;
+  StructDecl *sd = s->sdecl;
+  if (!sd)
+    return;
+  if (!sd->generic_params.empty ())
+    {
+      error_at (sd->loc, "a struct of a function cannot be generic");
+      return;
+    }
+  if (fc.local_types.count (sd->name))
+    {
+      error_at (sd->loc, "redefinition of type %qs", sd->name.c_str ());
+      return;
+    }
+  sd->mod = fc.mod;
+  sd->file = fc.file;
+  std::string where = "anon";
+  if (fc.fn)
+    {
+      where = fc.fn->name;
+      if (fc.fn->recv)
+	where = fc.fn->recv->name.substr (fc.fn->recv->name.rfind ('.') + 1)
+		+ "_x2e_" + where;
+    }
+  VType *t = new VType ();
+  t->kind = TK_STRUCT;
+  t->decl = sd;
+  t->mod = fc.mod;
+  t->name = sd->name + "@local@" + where;
+  t->cname = (fc.mod && !fc.mod->cprefix.empty () ? fc.mod->cprefix + "__"
+	      : std::string ()) + sd->name + "__local" + std::to_string (++counter);
+  t->st = new StructInfo ();
+  t->st->is_union = sd->is_union;
+  fc.local_types[sd->name] = t;
+  t->st->locals = fc.local_types;
+}
+
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
@@ -3446,6 +3489,9 @@ lower_stmt (FnCtx &fc, Stmt *s)
   switch (s->kind)
     {
     case S_EMPTY:
+      break;
+    case S_STRUCT:
+      lower_local_struct (fc, s);
       break;
     case S_EXPR:
       {

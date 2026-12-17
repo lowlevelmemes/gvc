@@ -2388,6 +2388,16 @@ Parser::parse_stmt ()
   location_t l = loc ();
   switch (kind ())
     {
+    case K_STRUCT:
+    case K_UNION:
+      /* A struct of the function, as the official compiler has them.  */
+      if (peek_kind () == T_NAME && is_upper_name (peek ().val))
+	{
+	  Stmt *s = new_stmt (S_STRUCT, l);
+	  s->sdecl = parse_struct (Attrs (), false, at (K_UNION));
+	  return s;
+	}
+      break;
     case T_LBRACE:
       {
 	Stmt *s = new_stmt (S_BLOCK, l);

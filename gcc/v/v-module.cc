@@ -1645,6 +1645,12 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
       if (it != ctx.subst->end ())
 	return it->second;
     }
+  if (ctx.locals)
+    {
+      auto it = ctx.locals->find (name);
+      if (it != ctx.locals->end ())
+	return it->second;
+    }
   if (VType *p = primitive_type (name))
     {
       /* As with the official V compiler, isize and usize are deprecated,
@@ -2024,6 +2030,8 @@ resolve_struct (VType *t)
   ctx.mod = t->mod ? t->mod : sd->mod;
   ctx.file = sd->file;
   std::map<std::string, VType *> subst = t->st->subst;
+  if (!t->st->locals.empty ())
+    ctx.locals = &t->st->locals;
   if (t->is_generic_template)
     for (auto &g : t->generic_params)
       subst[g] = generic_param_type (g);
