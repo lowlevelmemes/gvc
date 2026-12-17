@@ -161,6 +161,7 @@ struct IfBranch
   bool is_guard = false;
   std::vector<std::string> guard_vars;
   std::vector<bool> guard_mut;
+  std::vector<location_t> guard_locs;
   Block *body = nullptr;
   location_t loc = UNKNOWN_LOCATION;
 };
@@ -245,6 +246,7 @@ struct Stmt
   Stmt *post = nullptr;
   std::string label;
   std::string key_var, val_var;	/* for k, v in ...  */
+  location_t key_loc = UNKNOWN_LOCATION, val_loc = UNKNOWN_LOCATION;
   bool val_mut = false;
   bool key_mut = false;
   Block *body = nullptr;

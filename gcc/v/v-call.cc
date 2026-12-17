@@ -1897,7 +1897,7 @@ lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
   fc.push_scope ();
   tree v = fc.make_var (gcc_type (elem.type), name);
   fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, elem.t));
-  fc.declare (name, elem.type, v, false, arg->loc);
+  fc.declare (name, elem.type, v, false, arg->loc)->implicit = true;
   Value r = lower_expr (fc, arg, expected);
   fc.pop_scope ();
   return r;
@@ -2062,18 +2062,18 @@ sort_compare_fn (FnCtx &fc, VType *et, Expr *cond, bool desc_default)
 	c.add (build2 (MODIFY_EXPR, pt, vb, fold_convert (pt, pb)));
 	c.push_scope ();
 	LocalVar *la = c.declare ("a", et, va, false, UNKNOWN_LOCATION);
-	la->is_ref = true;
+	la->is_ref = la->implicit = true;
 	LocalVar *lb = c.declare ("b", et, vb, false, UNKNOWN_LOCATION);
-	lb->is_ref = true;
+	lb->is_ref = lb->implicit = true;
 	Value v1 = lower_expr (c, cond, bt.bool_);
 	v1 = convert_to (c, v1, bt.bool_, cond->loc);
 	c.pop_scope ();
 	/* Swapped.  */
 	c.push_scope ();
 	la = c.declare ("a", et, vb, false, UNKNOWN_LOCATION);
-	la->is_ref = true;
+	la->is_ref = la->implicit = true;
 	lb = c.declare ("b", et, va, false, UNKNOWN_LOCATION);
-	lb->is_ref = true;
+	lb->is_ref = lb->implicit = true;
 	Value v2 = lower_expr (c, cond, bt.bool_);
 	v2 = convert_to (c, v2, bt.bool_, cond->loc);
 	c.pop_scope ();
@@ -2758,8 +2758,8 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      /* Rename by declaring the lambda parameters as a and b.  */
 	      Expr *wrapped = body;
 	      std::vector<std::string> names = cond->names;
-	      static int lc;
-	      (void) lc;
+	      for (auto &n : names)
+		check_shadowing (fc, n, cond->loc, ShadowKind::lambda, et);
 	      cmp = sort_compare_fn (fc, et, nullptr, false);
 	      /* Build a dedicated comparator binding the lambda names.  */
 	      tree egt = gcc_type (et);

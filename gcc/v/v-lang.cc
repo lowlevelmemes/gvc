@@ -425,6 +425,11 @@ v_langhook_post_options (const char **pfilename ATTRIBUTE_UNUSED)
   if (flag_v_strictly_conforming
       && !global_options_set.x_flag_v_unscoped_globals)
     flag_v_unscoped_globals = 1;
+  /* The official V compiler always reports a variable that has the name
+     of a constant or of a function, which -Wshadow does by default (see
+     check_shadowing).  */
+  if (!global_options_set.x_warn_shadow)
+    warn_shadow = 1;
   /* Tail calls interfere with nothing in V.  */
   return false;
 }

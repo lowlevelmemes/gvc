@@ -4,6 +4,6 @@
 // { dg-options "-fv-strictly-conforming" }
 
 fn main() {
-	main := 4
+	main := 4 // { dg-warning "declaration of 'main' shadows a function" }
 	println(main)
 }

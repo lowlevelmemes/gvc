@@ -275,7 +275,9 @@ unless @option{-fno-v-unscoped-globals} is given; with
 (which only matters for the module that contains @code{fn main}); the
 initializer of a global that @code{@@[_linker_section]} puts in a
 section need not be constant; a variable of a file without a
-@code{module} clause may be named @code{main}; and
+@code{module} clause may be named @code{main}; an anonymous function may
+redeclare what it captures, and @code{select} may receive into a new
+variable of the name of one around it (@pxref{Warnings}); and
 @code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}
 are unknown attributes.  The checks that @command{gvc} makes at run time,
 and the locals that it keeps on the heap, stay: they only change what
@@ -331,6 +333,41 @@ V reports most problems as errors.  @command{gvc} accepts the warning
 options of @command{gcc}; @option{-Wall}, @option{-Wextra} and
 @option{-Wunused-variable} are accepted for compatibility with build
 systems and currently do not add V specific warnings.
+
+@table @gcctabopt
+@opindex Wshadow
+@opindex Wno-shadow
+@cindex shadowing
+@item -Wshadow
+Warn when a local variable has the name of something else that the code
+could mean by it.  A local may not have the name of a local of the same
+function that it can see, and a @code{for} variable may not have the
+name of a constant of its module, as with the official V compiler: those
+are errors.  An anonymous function may not redeclare what it captures,
+nor @code{select} receive into a new variable of the name of one around
+it, as V's documentation has it, which the official compiler accepts.
+
+Where the official compiler always reports a shadowing, @option{-Wshadow}
+is on by default: a variable that @code{:=} declares with the name of a
+constant of its module, or with that of a function that its module calls
+by its name alone, one of its own or a public one of @code{builtin} (but
+in test files, for functions).  @option{-Wno-shadow} disables these
+warnings, and @option{-Werror} makes them errors.
+
+@option{-Wshadow} itself also warns about the shadowings that the
+official compiler accepts: of those constants and functions by
+parameters, receivers, and the variables of @code{if} guards and
+@code{for} loops, and of the locals of the functions around an anonymous
+function by its parameters and locals, and by the parameters of lambda
+expressions, which V's documentation allows.
+
+@opindex Wshadow=local
+@opindex Wshadow=compatible-local
+@item -Wshadow=local
+@itemx -Wshadow=compatible-local
+Warn only about the shadowings of the locals around an anonymous
+function or a lambda expression, or only about those of the same type.
+@end table
 
 @node Linking
 @section Options for Linking

@@ -1996,18 +1996,22 @@ Parser::parse_for ()
     {
       Stmt *s = new_stmt (S_FOR_IN, l);
       bool m1 = accept (K_MUT);
+      location_t l1 = loc ();
       std::string n1 = take_name ();
       if (accept (T_COMMA))
 	{
 	  s->key_var = n1;
 	  s->key_mut = m1;
+	  s->key_loc = l1;
 	  s->val_mut = accept (K_MUT);
+	  s->val_loc = loc ();
 	  s->val_var = take_name ();
 	}
       else
 	{
 	  s->val_var = n1;
 	  s->val_mut = m1;
+	  s->val_loc = l1;
 	}
       expect (K_IN);
       no_struct_init_++;
@@ -3305,6 +3309,7 @@ Parser::parse_if_expr (bool is_comptime)
 	{
 	  std::vector<std::string> vars;
 	  std::vector<bool> muts;
+	  std::vector<location_t> locs;
 	  while (true)
 	    {
 	      bool m = accept (K_MUT);
@@ -3312,6 +3317,7 @@ Parser::parse_if_expr (bool is_comptime)
 		break;
 	      vars.push_back (cur ().val);
 	      muts.push_back (m);
+	      locs.push_back (loc ());
 	      next ();
 	      if (accept (T_COMMA))
 		continue;
@@ -3327,6 +3333,7 @@ Parser::parse_if_expr (bool is_comptime)
 	      br.is_guard = true;
 	      br.guard_vars = vars;
 	      br.guard_mut = muts;
+	      br.guard_locs = locs;
 	    }
 	  else
 	    pos_ = save;

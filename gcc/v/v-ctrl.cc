@@ -321,6 +321,10 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 		    {
 		      if (br.guard_vars[k] == "_")
 			continue;
+		      check_shadowing (fc, br.guard_vars[k],
+				       k < br.guard_locs.size ()
+				       ? br.guard_locs[k] : br.loc,
+				       ShadowKind::guard, upt->elems[k]);
 		      tree v = fc.make_var (TREE_TYPE (f),
 					    br.guard_vars[k].c_str ());
 		      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v,
@@ -333,6 +337,9 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 	    }
 	  else if (br.guard_vars[0] != "_")
 	    {
+	      check_shadowing (fc, br.guard_vars[0],
+			       br.guard_locs.empty () ? br.loc
+			       : br.guard_locs[0], ShadowKind::guard, pt);
 	      tree v = fc.make_var (gcc_type (pt), br.guard_vars[0].c_str ());
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, payload.t));
 	      fc.declare (br.guard_vars[0], pt, v, br.guard_mut[0], br.loc);
@@ -346,7 +353,7 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 	{
 	  fc.push_scope ();
 	  if (err)
-	    fc.declare ("err", bt.ierror, err, false, br.loc);
+	    fc.declare ("err", bt.ierror, err, false, br.loc)->implicit = true;
 	  lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
 	  fc.pop_scope ();
 	}
@@ -922,6 +929,11 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
       bool in_main = fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
 		     && fc.fn->name == "main" && !fc.fn->recv;
+      if (flag_v_test && fc.fn && !fc.fn->recv && fc.fn->mod == comp.current
+	  && (fc.fn->name.compare (0, 5, "test_") == 0
+	      || fc.fn->name == "testsuite_begin"
+	      || fc.fn->name == "testsuite_end"))
+	in_main = true;
       const char *fname = fc.fn ? fc.fn->name.c_str () : "";
       if (!in_main && t->kind == TK_OPTION && ret->kind != TK_OPTION)
 	{
@@ -929,11 +941,6 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 			    "an Option", fname);
 	  return error_value ();
 	}
-      if (flag_v_test && fc.fn && !fc.fn->recv && fc.fn->mod == comp.current
-	  && (fc.fn->name.compare (0, 5, "test_") == 0
-	      || fc.fn->name == "testsuite_begin"
-	      || fc.fn->name == "testsuite_end"))
-	in_main = true;
       if (!in_main && t->kind == TK_RESULT && ret->kind != TK_RESULT)
 	{
 	  error_at (e->loc, "to propagate the Result call, %qs must return "
@@ -968,7 +975,8 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   fc.push_stmts ();
   fc.push_scope ();
   if (t->kind == TK_RESULT)
-    fc.declare ("err", bt.ierror, res_err (o), false, e->loc);
+    fc.declare ("err", bt.ierror, res_err (o), false, e->loc)->implicit
+      = true;
   Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false);
   fc.pop_scope ();
   if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
@@ -1115,6 +1123,8 @@ lower_select (FnCtx &fc, Expr *e)
 	  if (s->kind == S_DECL && !s->lhs.empty ()
 	      && s->lhs[0]->kind == E_IDENT)
 	    {
+	      check_shadowing (fc, s->lhs[0]->name, s->lhs[0]->loc,
+			       ShadowKind::select, infos[i].et);
 	      tree v = fc.make_var (gcc_type (infos[i].et),
 				    s->lhs[0]->name.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, infos[i].buf));
@@ -2248,7 +2258,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 			  build1 (GOTO_EXPR, void_type_node, brk),
 			  build_empty_stmt (e->loc)));
 	  fc.push_scope ();
-	  fc.declare ("index", bt.int_, idx, false, e->loc);
+	  fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
 	  Value v;
 	  if (init_e)
 	    v = lower_expr (fc, init_e, et);
@@ -2328,7 +2338,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 		      build1 (GOTO_EXPR, void_type_node, brk),
 		      build_empty_stmt (e->loc)));
       fc.push_scope ();
-      fc.declare ("index", bt.int_, idx, false, e->loc);
+      fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
       Value v = lower_expr (fc, init_e, et);
       fc.pop_scope ();
       v = convert_to (fc, v, et, init_e->loc);
@@ -2594,7 +2604,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   std::vector<VType *> ptypes, VType *ret,
 		   std::vector<CaptureInfo> caps, tree env_type,
 		   std::vector<std::string> pnames, Expr *lambda_body,
-		   int unsafe_depth)
+		   int unsafe_depth, std::map<std::string, LocalVar *> outer)
 {
   FnCtx fc;
   fc.mod = mod;
@@ -2603,6 +2613,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
   fc.fndecl = fndecl;
   fc.ret = ret;
   fc.unsafe_depth = unsafe_depth;
+  fc.outer_locals = outer;
   current_function_decl = fndecl;
   allocate_struct_function (fndecl, false);
   fc.push_scope ();
@@ -2626,13 +2637,12 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
       if (n.empty () || n == "_")
 	continue;
       bool is_mut = fd && i < fd->sig.params.size () && fd->sig.params[i].is_mut;
+      location_t ploc = fd && i < fd->sig.params.size ()
+			? fd->sig.params[i].loc : UNKNOWN_LOCATION;
+      LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut, ploc);
+      lv->is_param = true;
       if (is_mut)
-	{
-	  LocalVar *lv = fc.declare (n, ptypes[i], p, true, UNKNOWN_LOCATION);
-	  lv->is_ref = true;
-	}
-      else
-	fc.declare (n, ptypes[i], p, false, UNKNOWN_LOCATION);
+	lv->is_ref = true;
     }
   DECL_ARGUMENTS (fndecl) = parms;
   if (env_type)
@@ -2660,6 +2670,10 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	  LocalVar *lv = fc.declare (c.name, c.type, p, c.is_mut,
 				     UNKNOWN_LOCATION);
 	  lv->is_ref = true;
+	  lv->captured = true;
+	  auto o = outer.find (c.name);
+	  if (o != outer.end ())
+	    lv->loc = o->second->loc;
 	}
     }
   fc.push_scope ();
@@ -2751,9 +2765,10 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   FileUnit *file = fc.file;
   std::map<std::string, VType *> subst = fc.subst;
   int ud = fc.unsafe_depth;
+  std::map<std::string, LocalVar *> outer = visible_locals (fc);
   queue_job ([=] () {
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
-		       env_type, pnames, lambda_body, ud);
+		       env_type, pnames, lambda_body, ud, outer);
   });
   tree fnaddr = build_fold_addr_expr (decl);
   if (!env_type)
@@ -2798,6 +2813,7 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
       ptypes.push_back (t);
       pmut.push_back (p.is_mut);
       pnames.push_back (p.name);
+      check_shadowing (fc, p.name, p.loc, ShadowKind::lambda, t);
     }
   VType *ret = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
   return make_closure (fc, fd, ptypes, pmut, ret, pnames, fd->captures,
@@ -2847,6 +2863,9 @@ lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t)
 		(unsigned) e->names.size (), (unsigned) fn_t->params.size ());
       return error_value ();
     }
+  for (size_t i = 0; i < e->names.size (); i++)
+    check_shadowing (fc, e->names[i], e->loc, ShadowKind::lambda,
+		     fn_t->params[i]);
   std::vector<Capture> caps;
   lambda_captures (fc, e->a, e->names, caps);
   return make_closure (fc, nullptr, fn_t->params, fn_t->param_mut,

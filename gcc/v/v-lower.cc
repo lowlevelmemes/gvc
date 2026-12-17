@@ -156,6 +156,200 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
   return lv;
 }
 
+/* The locals of FC that the code being lowered can see, the innermost of
+   each name, with those of the functions around FC's anonymous function:
+   what an anonymous function made here sees around it.  */
+
+std::map<std::string, LocalVar *>
+visible_locals (FnCtx &fc)
+{
+  std::map<std::string, LocalVar *> m = fc.outer_locals;
+  for (auto &sc : fc.scopes)
+    for (auto &v : sc.vars)
+      if (v.second && !v.second->implicit)
+	m[v.first] = v.second;
+  return m;
+}
+
+/* The function that NAME calls where FC's code is: one of FC's module,
+   or a public one of the builtin module, which every module calls without
+   its prefix.  */
+
+static bool
+names_function (FnCtx &fc, const std::string &name, location_t *where)
+{
+  *where = UNKNOWN_LOCATION;
+  if (fc.mod)
+    {
+      auto it = fc.mod->fns.find (name);
+      if (it != fc.mod->fns.end () && it->second && !it->second->recv
+	  && !it->second->is_c)
+	{
+	  if (it->second->decl)
+	    *where = it->second->decl->loc;
+	  return true;
+	}
+    }
+  if (comp.builtin && fc.mod != comp.builtin)
+    {
+      auto it = comp.builtin->fns.find (name);
+      if (it != comp.builtin->fns.end () && it->second && !it->second->recv
+	  && !it->second->is_c && it->second->decl && it->second->decl->is_pub)
+	{
+	  *where = it->second->decl->loc;
+	  return true;
+	}
+    }
+  static const char *const intrinsics[]
+    = { "copy", "eprint", "eprintln", "exit", "isnil", "panic", "print",
+	"print_backtrace", "println", "recover" };
+  for (const char *n : intrinsics)
+    if (name == n)
+      return true;
+  return false;
+}
+
+static bool
+in_test_file (FnCtx &fc)
+{
+  if (!fc.file)
+    return false;
+  const std::string &p = fc.file->path;
+  size_t slash = p.rfind ('/');
+  std::string base = slash == std::string::npos ? p : p.substr (slash + 1);
+  return base.find ("_test.") != std::string::npos;
+}
+
+/* Whether -Wshadow itself is given, rather than on by default, which
+   only the shadowings that the official V compiler reports are.  */
+
+static bool
+explicit_wshadow ()
+{
+  return warn_shadow && global_options_set.x_warn_shadow;
+}
+
+/* Check NAME, a local of the program that KIND declares at LOC, with type
+   TYPE if known, against the names around it.
+
+   As with the official V compiler, a local may not have the name of a
+   local of the same function that it can see, but for a lambda's
+   parameter; a `for` variable may not have the name of a constant of its
+   module.  Other shadowings are -Wshadow warnings: those that the
+   official compiler reports, of a constant or a function by a variable
+   of `:=`, are on by default; the others, which it accepts, are only with
+   -Wshadow itself, as in C, the shadowings of the locals of the functions
+   around an anonymous function also with -Wshadow=local.  */
+
+void
+check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
+		 ShadowKind kind, VType *type)
+{
+  if (name.empty () || name == "_" || loc == UNKNOWN_LOCATION)
+    return;
+  static std::set<std::pair<location_t, std::string> > reported;
+  if (!reported.insert (std::make_pair (loc, name)).second)
+    return;
+  const char *n = name.c_str ();
+  LocalVar *prev = fc.lookup_var (name);
+  if (prev && prev->implicit)
+    prev = nullptr;
+  if (prev && prev->type && is_error (prev->type))
+    return;
+  /* Parameters with the same name are another error.  */
+  if (prev && (kind == ShadowKind::param || kind == ShadowKind::receiver))
+    return;
+  if (prev && kind != ShadowKind::lambda)
+    {
+      auto_diagnostic_group d;
+      bool reported_p;
+      if (prev->captured)
+	/* The official compiler lets an anonymous function redeclare what
+	   it captures, which V's documentation does not.  */
+	reported_p = stricter_rule (loc, Upstream::none,
+				    "redefinition of %qs, which the anonymous "
+				    "function captures", n);
+      else if (kind == ShadowKind::select)
+	/* The official compiler does not check the receiving declarations
+	   of select, which the documentation does not except.  */
+	reported_p = stricter_rule (loc, Upstream::none,
+				    "redefinition of %qs", n);
+      else
+	{
+	  error_at (loc, "redefinition of %qs", n);
+	  reported_p = true;
+	}
+      if (reported_p && prev->loc != UNKNOWN_LOCATION)
+	inform (prev->loc, "previous declaration of %qs", n);
+      return;
+    }
+  if (!prev)
+    {
+      /* A local of a function around this anonymous function.  */
+      auto it = fc.outer_locals.find (name);
+      if (it != fc.outer_locals.end ())
+	prev = it->second;
+    }
+  if (prev)
+    {
+      /* A lambda's parameter, or a local of an anonymous function, which
+	 V's documentation lets have the name of a local around it that
+	 the function does not capture.  */
+      int opt = explicit_wshadow () ? OPT_Wshadow
+		: type && prev->type
+		    && (type == prev->type || unalias (type) == unalias (prev->type))
+		  ? OPT_Wshadow_compatible_local
+		  : OPT_Wshadow_local;
+      auto_diagnostic_group d;
+      bool warned
+	= prev->is_param
+	  ? warning_at (loc, opt, "declaration of %qs shadows a parameter", n)
+	  : warning_at (loc, opt,
+			"declaration of %qs shadows a previous local", n);
+      if (warned && prev->loc != UNKNOWN_LOCATION)
+	inform (prev->loc, "shadowed declaration is here");
+      return;
+    }
+  if (!fc.mod)
+    return;
+  auto ci = fc.mod->consts.find (name);
+  if (ci != fc.mod->consts.end ())
+    {
+      location_t where = ci->second && ci->second->decl
+			 ? ci->second->decl->loc : UNKNOWN_LOCATION;
+      auto_diagnostic_group d;
+      bool reported_p;
+      if (kind == ShadowKind::loop)
+	{
+	  error_at (loc, "declaration of %qs shadows a constant", n);
+	  reported_p = true;
+	}
+      else if (fc.mod->is_vlib
+	       || (kind != ShadowKind::decl && !explicit_wshadow ()))
+	reported_p = false;
+      else
+	reported_p = warning_at (loc, OPT_Wshadow,
+				 "declaration of %qs shadows a constant", n);
+      if (reported_p && where != UNKNOWN_LOCATION)
+	inform (where, "shadowed declaration is here");
+      return;
+    }
+  location_t where;
+  if (!fc.mod->is_vlib && names_function (fc, name, &where))
+    {
+      /* The official compiler notes the shadowing of a function by a
+	 variable of `:=`, but in test files.  */
+      if ((kind != ShadowKind::decl || in_test_file (fc))
+	  && !explicit_wshadow ())
+	return;
+      auto_diagnostic_group d;
+      if (warning_at (loc, OPT_Wshadow,
+		      "declaration of %qs shadows a function", n)
+	  && where != UNKNOWN_LOCATION)
+	inform (where, "shadowed declaration is here");
+    }
+}
+
 /* As with the official V compiler, a parameter, a receiver or a variable
    that `:=` declares in FILE does not have the name of a module that FILE
    imports, or that of its own module, which is not nested, but for the
@@ -1828,6 +2022,7 @@ emit_fn_body (FnInfo *f)
     {
       Param &r = f->decl->receiver;
       check_import_name (fc, f->decl->file, r.name, r.loc);
+      check_shadowing (fc, r.name, r.loc, ShadowKind::receiver);
       tree p = add_parm (r.name, r.loc);
       VType *rt_ = f->recv;
       bool explicit_ptr = r.type && r.type->kind == TR_PTR;
@@ -1857,6 +2052,8 @@ emit_fn_body (FnInfo *f)
       if (pd.name.empty () || pd.name == "_")
 	continue;
       check_import_name (fc, f->decl->file, pd.name, pd.loc);
+      check_shadowing (fc, pd.name, pd.loc, ShadowKind::param,
+		       f->params[i]);
       if (pd.is_shared)
 	{
 	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
@@ -1881,6 +2078,9 @@ emit_fn_body (FnInfo *f)
       else
 	fc.declare (pd.name, f->params[i], p, false, pd.loc);
     }
+  if (!fc.scopes.empty ())
+    for (auto &v : fc.scopes.back ().vars)
+      v.second->is_param = true;
   DECL_ARGUMENTS (fndecl) = parms;
 
   /* The body.  */
@@ -2493,6 +2693,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	      continue;
 	    }
 	  check_import_name (fc, fc.file, l->name, l->loc);
+	  check_shadowing (fc, l->name, l->loc, ShadowKind::decl,
+			   tt->elems[i]);
 	  tree val = build3 (COMPONENT_REF, TREE_TYPE (f), tmp, f, NULL_TREE);
 	  declare_local (fc, l->name, tt->elems[i], val, s->lhs_mut[i],
 			 l->loc);
@@ -2571,12 +2773,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  continue;
 	}
       check_import_name (fc, fc.file, l->name, l->loc);
-      if (l->name != "_" && fc.lookup_var (l->name))
-	{
-	  LocalVar *prev = fc.lookup_var (l->name);
-	  if (prev->type && !is_error (prev->type))
-	    error_at (l->loc, "redefinition of %qs", l->name.c_str ());
-	}
+      check_shadowing (fc, l->name, l->loc, ShadowKind::decl, v.type);
       if (l->is_shared || (s->lhs_mut[i] && false))
 	{
 	  /* shared x := value: allocate the shared block.  */
@@ -3432,6 +3629,18 @@ body_deletes_from (Block *block, const std::string &map)
   return found;
 }
 
+/* Check the variable of the for-in statement S, its key if KEY, of type
+   T, and return where it is declared.  */
+
+static location_t
+loop_var (FnCtx &fc, Stmt *s, bool key, VType *t)
+{
+  const std::string &n = key ? s->key_var : s->val_var;
+  location_t l = key ? s->key_loc : s->val_loc;
+  check_shadowing (fc, n, l, ShadowKind::loop, t);
+  return l != UNKNOWN_LOCATION ? l : s->loc;
+}
+
 static void
 lower_for_in (FnCtx &fc, Stmt *s)
 {
@@ -3469,7 +3678,8 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		      goto_label (brk), build_empty_stmt (s->loc)));
       fc.push_scope ();
       if (!s->val_var.empty () && s->val_var != "_")
-	declare_local (fc, s->val_var, t, idx, s->val_mut, s->loc);
+	declare_local (fc, s->val_var, t, idx, s->val_mut,
+		       loop_var (fc, s, false, t));
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
@@ -3560,7 +3770,8 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		      goto_label (brk), build_empty_stmt (s->loc)));
       fc.push_scope ();
       if (!s->key_var.empty () && s->key_var != "_")
-	declare_local (fc, s->key_var, bt.int_, idx, false, s->loc);
+	declare_local (fc, s->key_var, bt.int_, idx, false,
+		       loop_var (fc, s, true, bt.int_));
       if (!s->val_var.empty () && s->val_var != "_")
 	{
 	  tree elt;
@@ -3588,16 +3799,19 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	      tree p = fc.make_var (pt, s->val_var.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, pt, p, build_fold_addr_expr (elt)));
 	      if (by_ref && !s->val_mut)
-		fc.declare (s->val_var, ptr_to (elem), p, false, s->loc);
+		fc.declare (s->val_var, ptr_to (elem), p, false,
+			    loop_var (fc, s, false, ptr_to (elem)));
 	      else
 		{
-		  LocalVar *lv = fc.declare (s->val_var, elem, p, true, s->loc);
+		  LocalVar *lv = fc.declare (s->val_var, elem, p, true,
+					     loop_var (fc, s, false, elem));
 		  lv->is_ref = true;
 		  lv->is_mut_param = true;
 		}
 	    }
 	  else
-	    declare_local (fc, s->val_var, elem, elt, false, s->loc);
+	    declare_local (fc, s->val_var, elem, elt, false,
+			   loop_var (fc, s, false, elem));
 	}
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
@@ -3641,7 +3855,8 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  tree kv = build_simple_mem_ref (fold_convert
 					  (build_pointer_type (gcc_type (kt)),
 					   kp));
-	  declare_local (fc, s->key_var, kt, kv, false, s->loc);
+	  declare_local (fc, s->key_var, kt, kv, false,
+			 loop_var (fc, s, true, kt));
 	}
       if (!s->val_var.empty () && s->val_var != "_")
 	{
@@ -3651,10 +3866,12 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	      tree p = fc.make_var (vpt, s->val_var.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, vpt, p, fold_convert (vpt, vp)));
 	      if (by_ref && !s->val_mut)
-		fc.declare (s->val_var, ptr_to (vt), p, false, s->loc);
+		fc.declare (s->val_var, ptr_to (vt), p, false,
+			    loop_var (fc, s, false, ptr_to (vt)));
 	      else
 		{
-		  LocalVar *lv = fc.declare (s->val_var, vt, p, true, s->loc);
+		  LocalVar *lv = fc.declare (s->val_var, vt, p, true,
+					     loop_var (fc, s, false, vt));
 		  lv->is_ref = true;
 		  lv->is_mut_param = true;
 		}
@@ -3662,7 +3879,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  else
 	    declare_local (fc, s->val_var, vt,
 			   build_simple_mem_ref (fold_convert (vpt, vp)),
-			   false, s->loc);
+			   false, loop_var (fc, s, false, vt));
 	}
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
@@ -3715,10 +3932,11 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		      goto_label (brk), build_empty_stmt (s->loc)));
       fc.push_scope ();
       if (idx && s->key_var != "_")
-	declare_local (fc, s->key_var, bt.int_, idx, false, s->loc);
+	declare_local (fc, s->key_var, bt.int_, idx, false,
+		       loop_var (fc, s, true, bt.int_));
       if (!s->val_var.empty () && s->val_var != "_")
 	declare_local (fc, s->val_var, next->ret->elem, opt_data (opt),
-		       s->val_mut, s->loc);
+		       s->val_mut, loop_var (fc, s, false, next->ret->elem));
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
       fc.add (label_stmt (cont));

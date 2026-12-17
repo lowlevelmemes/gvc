@@ -117,6 +117,7 @@ fn main() {
 	mut o := Outer{}
 	o.inner.bump()
 	main := 4 // { dg-error "duplicate of a module name 'main'" }
+	// { dg-warning "shadows a function" "" { target *-*-* } .-1 }
 	mut su := Sum(S{1})
 	if mut su is S {
 		q := &su.x

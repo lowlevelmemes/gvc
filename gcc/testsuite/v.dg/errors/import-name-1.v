@@ -12,5 +12,6 @@ fn main() {
 	sb.write_string('x')
 	strings := 3 // { dg-error "duplicate of an import symbol 'strings'" }
 	main := 4 // { dg-error "duplicate of a module name 'main'" }
+	// { dg-warning "shadows a function" "" { target *-*-* } .-1 }
 	println(f(strings + main))
 }

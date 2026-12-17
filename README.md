@@ -94,6 +94,12 @@ official compiler leaves some of those references dangling.
   as the program's loader reads it before the program runs.
 - A variable is never named `main` in the module `main`, also in a file
   without a `module` clause, as in any other module.
+- An anonymous function may not redeclare what it captures, nor `select`
+  receive into a new variable of the name of one around it, as V's
+  documentation has no exception to its ban on shadowing for them.
+- The shadowings that the official compiler warns or notes about, of a
+  constant or a function by a variable of `:=`, are `-Wshadow` warnings,
+  on by default; `-Wshadow` also reports those that it accepts, as in C.
 
 ## Strictly conforming mode
 

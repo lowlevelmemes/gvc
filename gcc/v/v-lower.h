@@ -87,6 +87,22 @@ struct LocalVar
   /* A mutable variable whose arrays or maps are those of an immutable
      value that it was initialized with, as `mut b := a`.  */
   bool aliases_immutable = false;
+  bool is_param = false;	/* A parameter or a receiver.  */
+  bool captured = false;	/* An anonymous function's capture.  */
+  /* Declared by the compiler (err, it, index), not by the program.  */
+  bool implicit = false;
+};
+
+/* What declares a local variable of the program, for check_shadowing.  */
+enum class ShadowKind
+{
+  decl,		/* x := value  */
+  loop,		/* for k, v in ...  */
+  guard,	/* if x := expr {  */
+  select,	/* select { x := <-ch {  */
+  param,	/* A parameter.  */
+  receiver,	/* A method's receiver.  */
+  lambda	/* A parameter of a lambda or an anonymous function.  */
 };
 
 struct SmartCast
@@ -146,6 +162,9 @@ public:
   bool implicit_zero = false;
   /* Closures.  */
   tree static_chain = NULL_TREE;
+  /* In an anonymous function, the locals of the functions around it
+     that it can see, for -Wshadow.  */
+  std::map<std::string, LocalVar *> outer_locals;
   /* defer(fn) support.  */
   std::vector<std::pair<tree, tree> > fn_defers;	/* flag, body */
   const std::vector<Stmt *> *fn_body_stmts = nullptr;
@@ -222,6 +241,9 @@ private:
 };
 
 /* v-lower.cc */
+void check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
+		      ShadowKind kind, VType *type = nullptr);
+std::map<std::string, LocalVar *> visible_locals (FnCtx &fc);
 tree lower_block (FnCtx &fc, Block *b);
 void lower_stmt (FnCtx &fc, Stmt *s);
 void lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from);
