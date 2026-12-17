@@ -649,7 +649,9 @@ select_scan (v_int n, void **chans, const int *is_push, void **ptrs,
 	__builtin_memset (ptrs[ready_closed], 0, (size_t) c->esize);
       return ready_closed;
     }
-  return nclosed == n ? -2 : -1;
+  /* A select of no channels waits for its timeout, or takes its else,
+     as with the official V compiler.  */
+  return n > 0 && nclosed == n ? -2 : -1;
 }
 
 /* While a select waits, its pops count as receivers of their channels.  */
