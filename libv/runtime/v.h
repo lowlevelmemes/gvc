@@ -236,6 +236,11 @@ void __v_array_insert (v_array *a, v_int idx, const void *elem,
 void __v_array_insert_many (v_array *a, v_int idx, const void *src,
 			    v_int n, v_int esize);
 void __v_array_delete (v_array *a, v_int idx, v_int count, v_int esize);
+bool __v_array_try_insert (v_array *a, v_int idx, const void *elem,
+			   v_int esize);
+bool __v_array_try_push (v_array *a, const void *elem, v_int esize);
+void __v_array_pop_left (v_array *a, void *out, v_int esize);
+void __v_array_drop (v_array *a, v_int n, v_int esize);
 void __v_array_clear (v_array *a);
 void __v_array_free (v_array *a);
 void __v_array_trim (v_array *a, v_int len);
@@ -265,6 +270,10 @@ void *__v_map_get_or_insert (void **mp, const void *key, v_int key_size,
 void __v_map_set (void **mp, const void *key, const void *val,
 		  v_int key_size, v_int val_size, int key_is_string);
 bool __v_map_delete (void *m, const void *key);
+void __v_map_reserve (void **mp, v_int n, v_int key_size, v_int val_size,
+		      int key_is_string);
+bool __v_map_try_put (void **mp, const void *key, const void *val,
+		      v_int key_size, v_int val_size, int key_is_string);
 v_int __v_map_len (void *m);
 v_array __v_map_keys (void *m);
 v_array __v_map_values (void *m);

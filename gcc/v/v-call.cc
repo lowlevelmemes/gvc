@@ -2591,6 +2591,41 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	}
       if (name == "clear" && args.empty ())
 	return Value (build_call_n (rt ("__v_map_clear"), 1, m), bt.void_);
+      /* reserve(n), try_put(k, v): as the official builtin module's.  */
+      if ((name == "reserve" && args.size () == 1)
+	  || (name == "try_put" && args.size () == 2))
+	{
+	  if (!r.lvalue || (!r.is_mut && fc.unsafe_depth == 0))
+	    {
+	      error_at (loc, "%qs needs a mutable map", name.c_str ());
+	      return error_value ();
+	    }
+	  tree mp = fold_convert (build_pointer_type (ptr_type_node),
+				  addr_of (fc, r));
+	  tree ks = elem_size_tree (t->elem), vs = elem_size_tree (t->elem2);
+	  tree is_str = build_int_cst (integer_type_node,
+				       unalias (t->elem)->kind == TK_STRING);
+	  if (name == "reserve")
+	    {
+	      Value n = convert_to (fc, lower_expr (fc, args[0], bt.int_),
+				    bt.int_, loc);
+	      if (!n.ok ())
+		return error_value ();
+	      return Value (build_call_n (rt ("__v_map_reserve"), 5, mp, n.t,
+					  ks, vs, is_str), bt.void_);
+	    }
+	  Value k = convert_to (fc, lower_expr (fc, args[0], t->elem), t->elem,
+				args[0]->loc);
+	  Value v = convert_to (fc, lower_expr (fc, args[1], t->elem2),
+				t->elem2, args[1]->loc);
+	  if (!k.ok () || !v.ok ())
+	    return error_value ();
+	  tree vp = build_fold_addr_expr (addressable_tmp (fc, v.t));
+	  tree c = build_call_n (rt ("__v_map_try_put"), 6, mp,
+				 map_key_ptr (fc, k, t->elem), vp, ks, vs,
+				 is_str);
+	  return Value (fold_convert (gcc_type (bt.bool_), c), bt.bool_);
+	}
       if (name == "str" && args.empty ())
 	return to_string (fc, r, loc);
       *handled = false;
@@ -3197,6 +3232,57 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      if (a == error_mark_node)
 		return error_value ();
 	      return Value (build_call_n (rt ("__v_array_clear"), 1, a),
+			    bt.void_);
+	    }
+	  /* try_push(x), try_insert(i, x): add an element if the array has
+	     room for it, as the official builtin module's do.  */
+	  if ((name == "try_push" && args.size () == 1)
+	      || (name == "try_insert" && args.size () == 2))
+	    {
+	      tree a = need_mut ();
+	      tree idx = NULL_TREE;
+	      if (name == "try_insert")
+		{
+		  Value i = convert_to (fc, lower_expr (fc, args[0], bt.int_),
+					bt.int_, loc);
+		  if (!i.ok ())
+		    return i;
+		  idx = i.t;
+		}
+	      Value v = convert_to (fc, lower_expr (fc, args.back (), et), et,
+				    loc);
+	      if (!v.ok () || a == error_mark_node)
+		return error_value ();
+	      tree tmp = build_fold_addr_expr (addressable_tmp (fc, v.t));
+	      tree c = idx ? build_call_n (rt ("__v_array_try_insert"), 4, a, idx,
+					   tmp, elem_size_tree (et))
+			   : build_call_n (rt ("__v_array_try_push"), 3, a, tmp,
+					   elem_size_tree (et));
+	      return Value (fold_convert (gcc_type (bt.bool_), c), bt.bool_);
+	    }
+	  if (name == "pop_left" && args.empty ())
+	    {
+	      tree a = need_mut ();
+	      if (a == error_mark_node)
+		return error_value ();
+	      tree out = fc.tmp (gcc_type (et));
+	      v_mark_addressable (out);
+	      fc.add (build_call_n (rt ("__v_array_pop_left"), 3, a,
+				    build_fold_addr_expr (out),
+				    elem_size_tree (et)));
+	      return Value (out, et);
+	    }
+	  if ((name == "drop" || name == "ensure_cap") && args.size () == 1)
+	    {
+	      tree a = need_mut ();
+	      Value n = convert_to (fc, lower_expr (fc, args[0], bt.int_),
+				    bt.int_, loc);
+	      if (!n.ok () || a == error_mark_node)
+		return error_value ();
+	      return Value (build_call_n (rt (name == "drop"
+					      ? "__v_array_drop"
+					      : "__v_array_ensure_cap"), 3, a,
+					  n.t, elem_size_tree (et)),
 			    bt.void_);
 	    }
 	  if (name == "trim" && args.size () == 1)

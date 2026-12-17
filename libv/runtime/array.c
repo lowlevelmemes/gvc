@@ -161,6 +161,49 @@ __v_array_push_many (v_array *a, const void *src, v_int n, v_int esize)
   a->len += n;
 }
 
+/* a.try_push(x) and a.try_insert(i, x): add an element without growing
+   the array, or fail if it is full or a slice, or if I is out of it.  */
+
+bool
+__v_array_try_insert (v_array *a, v_int idx, const void *elem, v_int esize)
+{
+  if (idx < 0 || idx > a->len || a->len >= a->cap || (a->flags & F_SLICE))
+    return false;
+  uint8_t *d = (uint8_t *) a->data;
+  __builtin_memmove (d + (idx + 1) * esize, d + idx * esize,
+		     (size_t) ((a->len - idx) * esize));
+  __builtin_memcpy (d + idx * esize, elem, (size_t) esize);
+  a->len++;
+  return true;
+}
+
+bool
+__v_array_try_push (v_array *a, const void *elem, v_int esize)
+{
+  return __v_array_try_insert (a, a->len, elem, esize);
+}
+
+/* a.pop_left(): remove the first element, into OUT.  */
+
+void
+__v_array_pop_left (v_array *a, void *out, v_int esize)
+{
+  if (a->len == 0)
+    __v_panic_cstr ("array.pop_left: array is empty");
+  __builtin_memcpy (out, a->data, (size_t) esize);
+  __v_array_delete (a, 0, 1, esize);
+}
+
+/* a.drop(n): remove the first N elements, or all of them.  */
+
+void
+__v_array_drop (v_array *a, v_int n, v_int esize)
+{
+  if (n <= 0)
+    return;
+  __v_array_delete (a, 0, n < a->len ? n : a->len, esize);
+}
+
 void
 __v_array_insert (v_array *a, v_int idx, const void *elem, v_int esize)
 {

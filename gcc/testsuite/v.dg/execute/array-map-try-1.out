@@ -1,0 +1,11 @@
+true true true false false [0, 1, 2]
+false true false ['x', 'y']
+false [2, 3]
+1
+[2, 3, 4, 5]
+[4, 5]
+[] 0
+0 true
+false
+true true true {'a': 2, 'b': 3}
+ab

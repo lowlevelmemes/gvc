@@ -88,13 +88,11 @@ rebuild_index (v_map *m, v_int index_cap)
     }
 }
 
+/* Compact the deleted entries away, with room for NCAP entries.  */
+
 static void
-grow (v_map *m)
+grow_to (v_map *m, v_int ncap)
 {
-  /* Compact deleted entries, then make room.  */
-  v_int ncap = m->cap ? m->cap * 2 : 8;
-  if (m->len * 2 < m->used && m->cap)
-    ncap = m->cap;
   uint8_t *nk = (uint8_t *) __v_alloc (ncap * m->key_size);
   uint8_t *nv = (uint8_t *) __v_alloc (ncap * (m->val_size ? m->val_size
 					       : 1));
@@ -124,6 +122,16 @@ grow (v_map *m)
   while (icap < ncap * 2)
     icap *= 2;
   rebuild_index (m, icap);
+}
+
+static void
+grow (v_map *m)
+{
+  /* Compact deleted entries, then make room.  */
+  v_int ncap = m->cap ? m->cap * 2 : 8;
+  if (m->len * 2 < m->used && m->cap)
+    ncap = m->cap;
+  grow_to (m, ncap);
 }
 
 static v_int
@@ -203,6 +211,50 @@ __v_map_set (void **mp, const void *key, const void *val, v_int key_size,
 				   key_is_string);
   if (val_size)
     __builtin_memcpy (p, val, (size_t) val_size);
+}
+
+/* m.reserve(n): room for N entries in all, so that adding them does not
+   grow the map.  */
+
+void
+__v_map_reserve (void **mp, v_int n, v_int key_size, v_int val_size,
+		 int key_is_string)
+{
+  v_map *m = (v_map *) *mp;
+  if (!m)
+    {
+      m = (v_map *) __v_map_new (key_size, val_size, key_is_string);
+      *mp = m;
+    }
+  if (n > m->cap)
+    grow_to (m, n);
+}
+
+/* m.try_put(key, value): set the entry of KEY, unless it is a new one
+   for which the map would have to grow, as it would in a map that has had
+   no room yet.  */
+
+bool
+__v_map_try_put (void **mp, const void *key, const void *val,
+		 v_int key_size, v_int val_size, int key_is_string)
+{
+  (void) key_size;
+  (void) key_is_string;
+  v_map *m = (v_map *) *mp;
+  if (!m || !m->cap)
+    return false;
+  uint64_t h = key_hash (m, key);
+  v_int e = find (m, key, h);
+  void *p;
+  if (e >= 0)
+    p = m->vals + e * m->val_size;
+  else if (m->used < m->cap)
+    p = insert_new (m, key, h);
+  else
+    return false;
+  if (val_size)
+    __builtin_memcpy (p, val, (size_t) val_size);
+  return true;
 }
 
 bool
