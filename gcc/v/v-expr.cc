@@ -25,6 +25,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "realmpfr.h"
 #include "builtins.h"
 #include "v-lower.h"
+#include "diagnostics/buffering.h"
 
 namespace vfe {
 
@@ -4914,6 +4915,31 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  {
 		    VType *ft = expr_static_type (fc, rhs->args[0]);
 		    if (ft && !is_error (ft) && assignable (ft, at->elem))
+		      many = true;
+		  }
+		/* So is an if or a match whose branches are arrays of the
+		   element type, which the element type must not be expected
+		   of.  */
+		if (!many && (rhs->kind == E_IF || rhs->kind == E_MATCH)
+		    && unalias (at->elem)->kind != TK_IFACE)
+		  {
+		    /* Its type, of a quiet lowering for it only.  */
+		    diagnostics::buffer quiet (*global_dc);
+		    diagnostics::buffer *saved_buf
+		      = global_dc->get_diagnostic_buffer ();
+		    global_dc->set_diagnostic_buffer (&quiet);
+		    fc.push_stmts ();
+		    bool saved_discard = fc.discard;
+		    fc.discard = true;
+		    Value tv = lower_expr (fc, rhs);
+		    fc.discard = saved_discard;
+		    fc.pop_stmts ();
+		    global_dc->clear_diagnostic_buffer (quiet);
+		    global_dc->set_diagnostic_buffer (saved_buf);
+		    VType *bt_ = tv.ok () ? tv.type : nullptr;
+		    VType *bu = bt_ && !is_error (bt_) ? unalias (bt_) : nullptr;
+		    if (bu && bu->kind == TK_ARRAY
+			&& unalias (bu->elem) == unalias (at->elem))
 		      many = true;
 		  }
 		Value v = lower_expr (fc, rhs, many ? arr.type : at->elem);
