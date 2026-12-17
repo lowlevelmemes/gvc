@@ -1926,7 +1926,13 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       fc.lvalue_for_read = saved_lfr;
       if (!recv.ok ())
 	return recv;
-      if (recv.type->kind == TK_INT_LIT || recv.type->kind == TK_FLOAT_LIT)
+      /* The official builtin module's int_literal has its own hex and
+	 hex_full, which show all 64 bits as i64's do, where int's show
+	 the low 32.  */
+      if (recv.type->kind == TK_INT_LIT
+	  && (mname == "hex" || mname == "hex_full"))
+	recv = Value (fold_convert (gcc_type (bt.i64), recv.t), bt.i64);
+      else if (recv.type->kind == TK_INT_LIT || recv.type->kind == TK_FLOAT_LIT)
 	recv = default_literal (recv);
       /* Builtin methods.  */
       {

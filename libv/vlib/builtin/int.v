@@ -42,9 +42,9 @@ fn u128_to_base(n u128, base int, min_digits int) string {
 }
 
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
-// bit pattern.
+// bit pattern: always two digits, as in the official builtin module.
 pub fn (n i8) hex() string {
-	return u64_to_base(u64(n) & u64(0xff), 16, 1)
+	return u64_to_base(u64(n) & u64(0xff), 16, 2)
 }
 
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
@@ -113,15 +113,16 @@ pub fn (n i32) str_base(base int) string {
 	return u64_to_base(u64(n), base, 1)
 }
 
-// hex returns `n` in hexadecimal, with lower case digits, as its unsigned
-// bit pattern.
+// hex returns the low 32 bits of `n` in hexadecimal, with lower case
+// digits, as the official builtin module does, whatever the width of int.
 pub fn (n int) hex() string {
-	return u64_to_base(u64(n) & (u64(~uint(0))), 16, 1)
+	return u64_to_base(u64(u32(n)), 16, 1)
 }
 
-// hex_full returns `n` in hexadecimal, padded with zeros to its width.
+// hex_full returns the low 32 bits of `n` in hexadecimal, padded with zeros
+// to eight digits, as the official builtin module does.
 pub fn (n int) hex_full() string {
-	return u64_to_base(u64(n) & (u64(~uint(0))), 16, int(sizeof(int)) * 2)
+	return u64_to_base(u64(u32(n)), 16, 8)
 }
 
 // bin returns `n` in binary, as its unsigned bit pattern.
@@ -162,9 +163,9 @@ pub fn (n i64) str_base(base int) string {
 }
 
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
-// bit pattern.
+// bit pattern: always two digits, as in the official builtin module.
 pub fn (n u8) hex() string {
-	return u64_to_base(u64(n) & u64(0xff), 16, 1)
+	return u64_to_base(u64(n) & u64(0xff), 16, 2)
 }
 
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
