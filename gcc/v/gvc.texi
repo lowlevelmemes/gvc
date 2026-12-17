@@ -591,14 +591,15 @@ it:
 @item
 A conversion to a pointer from an incompatible type, which V's
 documentation lists among the operations that need @code{unsafe}: to a
-pointer from a number, other than to a null @code{voidptr}; to a
-reference from a @code{voidptr}, a reference to another type (references
-to bytes, such as @code{&u8} and @code{&char}, are compatible), an array
-or a string; to a function from a pointer; and to a struct from the
-memory that a pointer points to.  Passing or assigning a @code{voidptr}
-where a reference is expected is such a conversion too, except for the
-arguments of C functions.  Files with the @file{.c.v} extension and
-translated files keep the rules of C.
+reference from a number, a @code{voidptr}, a reference to another type
+(references to bytes, such as @code{&u8} and @code{&char}, are
+compatible), an array or a string; to a function from a pointer; and to
+a struct from the memory that a pointer points to.  Passing or assigning
+a @code{voidptr} where a reference is expected is such a conversion too,
+except for the arguments of C functions.  Anything may become a
+@code{voidptr}, as with the official V compiler, since nothing is read or
+written through one without such a conversion.  Files with the
+@file{.c.v} extension and translated files keep the rules of C.
 @item
 Making an array whose elements would be null references, which the
 official V compiler warns about: an array of references or of

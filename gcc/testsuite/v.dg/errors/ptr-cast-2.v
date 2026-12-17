@@ -1,8 +1,9 @@
 // Outside unsafe code, as V's documentation has "conversion to pointer from
-// an incompatible type" need unsafe, a number does not become a pointer,
-// nor a voidptr or a reference to another type a reference; as with the
-// official V compiler, a voidptr is assigned to a reference to a struct
-// as the value of an unsafe expression.
+// an incompatible type" need unsafe, a number does not become a reference,
+// nor a voidptr or a reference to another type; as with the official V
+// compiler, a number becomes a voidptr, which nothing is read through, and
+// a voidptr is assigned to a reference to a struct as the value of an
+// unsafe expression.
 struct S {
 	x int
 }
@@ -18,7 +19,7 @@ fn f(vp voidptr) {
 	h := &S(u64(vp) + 8) // { dg-error "cannot cast 'u64' to a struct pointer outside 'unsafe'" }
 	i := &u64(c) // { dg-error "cannot cast '&u8' to '&u64' outside 'unsafe'" }
 	j := &char(c)
-	k := voidptr(n) // { dg-error "cannot cast a number to 'voidptr' outside 'unsafe'" }
+	k := voidptr(n)
 	l := voidptr(0)
 	mut r := &S(unsafe { nil })
 	r = unsafe { vp }

@@ -3535,10 +3535,12 @@ compatible_pointees (VType *a, VType *b)
 /* Check the conversion of the value V of ARG to TO, a pointer, function or
    struct type, outside unsafe code and the code that keeps the rules of C:
    as V's documentation has "conversion to pointer from an incompatible
-   type" need unsafe, a number does not become a pointer, other than a null
-   voidptr, nor a voidptr or a reference to another type, an array or a
-   string a reference, a pointer a function, and the memory that a pointer
-   points to a struct.  Returns false after reporting an error.  */
+   type" need unsafe, a number does not become a reference, nor a voidptr
+   or a reference to another type, an array or a string a reference, a
+   pointer a function, and the memory that a pointer points to a struct.
+   Anything becomes a voidptr, as with the official V compiler: nothing is
+   read or written through a voidptr without a conversion to a reference,
+   which unsafe code does.  Returns false after reporting an error.  */
 
 static bool
 conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
@@ -3555,10 +3557,6 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
   bool bad = false;
   switch (ut->kind)
     {
-    case TK_VOIDPTR:
-      bad = from_int && !(TREE_CODE (v.t) == INTEGER_CST
-			  && integer_zerop (v.t));
-      break;
     case TK_PTR:
       bad = from_int || uf->kind == TK_VOIDPTR || uf->kind == TK_ARRAY
 	    || uf->kind == TK_STRING || uf->kind == TK_FN
