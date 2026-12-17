@@ -1776,10 +1776,19 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       return error_value ();
     }
   VType *u = unalias (t);
+  /* The literal for the type that a reference or an option holds, rather
+     than for the type that it names.  */
+  auto inner = [&] (VType *it) {
+    TypeRef *saved = e->type;
+    e->type = nullptr;
+    Value v = lower_struct_init (fc, e, it);
+    e->type = saved;
+    return v;
+  };
   if (u->kind == TK_PTR)
     {
       /* Short init for a &T parameter: allocate.  */
-      Value v = lower_struct_init (fc, e, u->elem);
+      Value v = inner (u->elem);
       if (!v.ok ())
 	return v;
       return heap_box (fc, v);
@@ -1788,7 +1797,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     {
       if (e->args.empty () && !e->c)
 	return option_none (t);
-      Value v = lower_struct_init (fc, e, u->elem);
+      Value v = inner (u->elem);
       return wrap_option (fc, v, t, e->loc);
     }
   if (u->kind == TK_MAP)
