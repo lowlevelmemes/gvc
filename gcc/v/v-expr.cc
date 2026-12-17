@@ -2352,6 +2352,14 @@ lower_lvalue (FnCtx &fc, Expr *e)
       {
 	if (e->a->kind == E_IDENT && !fc.lookup_var (e->a->name))
 	  return lower_selector (fc, e, nullptr);
+	/* mod.Type.value  */
+	if (e->a->kind == E_SELECTOR && e->a->a && e->a->a->kind == E_IDENT
+	    && !fc.lookup_var (e->a->a->name))
+	  {
+	    VType *t = nullptr;
+	    if (is_type_expr (fc, e->a, &t) && t)
+	      return lower_selector (fc, e, nullptr);
+	  }
 	Value obj = lower_lvalue (fc, e->a);
 	if (!obj.ok ())
 	  return obj;

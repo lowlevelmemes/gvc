@@ -5,6 +5,10 @@ pub enum Color {
 	green
 }
 
+pub fn (c Color) twice() int {
+	return int(c) * 2
+}
+
 pub struct Point {
 	x int
 }
