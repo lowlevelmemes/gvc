@@ -384,6 +384,11 @@ tree eq_fn_decl (VType *t);
 tree enum_name_fn (VType *t);
 bool has_custom_str (VType *t, FnInfo **f);
 tree closure_tramp (FnCtx &fc, tree fnaddr, tree env, VType *fn_t);
+Value bound_method_closure (FnCtx &fc, Value obj, const std::string &name,
+			    const std::vector<VType *> &ps,
+			    const std::vector<bool> &pm, VType *ret,
+			    bool variadic, bool by_ref, bool mut_recv,
+			    location_t loc);
 tree iface_method_slot (VType *iface, const std::string &name, int *index);
 int iface_field_index (VType *iface, const std::string &name);
 tree itab_type (VType *iface);

@@ -2150,6 +2150,49 @@ union_read_ok (FnCtx &fc, const Value &m, location_t loc)
 			 "its address) requires %<unsafe%>");
 }
 
+/* The method NAME of OBJ as a value, obj.method, or null if OBJ has
+   none: as with the official V compiler, a closure over a copy of the
+   receiver, or with a reference receiver, over the reference, which may be
+   to the stack, so that it is only for unsafe code and @[heap] structs.  */
+
+static Value
+bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
+{
+  *found = true;
+  if (FnInfo *m = find_method (obj.type, e->name, nullptr))
+    {
+      resolve_fn (m);
+      bool by_ref = m->recv_ptr && !m->recv_mut;
+      VType *ur = m->recv ? unalias (m->recv) : nullptr;
+      if (by_ref && fc.unsafe_depth == 0
+	  && !(ur && ur->kind == TK_STRUCT && ur->st && ur->st->is_heap))
+	{
+	  error_at (e->loc, "method %<%s.%s%> cannot be used as a value "
+		    "outside %<unsafe%> blocks as its receiver might refer to "
+		    "an object stored on stack; consider declaring %qs as "
+		    "%<@[heap]%>", m->recv->name.c_str (), e->name.c_str (),
+		    m->recv->name.c_str ());
+	  return error_value ();
+	}
+      return bound_method_closure (fc, obj, e->name, m->params,
+				   m->param_mut, m->ret, m->variadic, by_ref,
+				   m->recv_mut, e->loc);
+    }
+  VType *u = unalias (obj.type);
+  while (u->kind == TK_PTR)
+    u = unalias (u->elem);
+  int idx = -1;
+  if (u->kind == TK_IFACE && iface_method_slot (u, e->name, &idx) && idx >= 0)
+    {
+      const IfaceMethod &im = u->iface->methods[idx];
+      return bound_method_closure (fc, obj, e->name, im.params,
+				   im.param_mut, im.ret, im.variadic, false,
+				   im.is_mut, e->loc);
+    }
+  *found = false;
+  return Value ();
+}
+
 Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -2292,14 +2335,10 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       return apply_smartcast (fc, e, f);
     }
   /* A method used as a value: bound method closure.  */
-  if (FnInfo *m = find_method (obj.type, e->name, nullptr))
-    {
-      (void) m;
-      error_at (e->loc, "bound method values (%<%s.%s%>) are not "
-			"supported; use a closure", a->kind == E_IDENT
-			? a->name.c_str () : "x", e->name.c_str ());
-      return error_value ();
-    }
+  bool found = false;
+  Value bm = bound_method_value (fc, obj, e, &found);
+  if (found)
+    return bm;
   return field_access (fc, obj, e->name, e->loc);
 }
 

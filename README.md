@@ -94,6 +94,9 @@ official compiler leaves some of those references dangling.
   as the program's loader reads it before the program runs.
 - A variable is never named `main` in the module `main`, also in a file
   without a `module` clause, as in any other module.
+- A method bound to a value, `obj.method`, has its own copy of a value
+  receiver, which a `mut` method changes, also where the official
+  compiler happens to keep the variable on the heap, and changes it.
 - An anonymous function may not redeclare what it captures, nor `select`
   receive into a new variable of the name of one around it, as V's
   documentation has no exception to its ban on shadowing for them.

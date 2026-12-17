@@ -2629,7 +2629,8 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   std::vector<VType *> ptypes, VType *ret,
 		   std::vector<CaptureInfo> caps, tree env_type,
 		   std::vector<std::string> pnames, Expr *lambda_body,
-		   int unsafe_depth, std::map<std::string, LocalVar *> outer)
+		   int unsafe_depth, std::map<std::string, LocalVar *> outer,
+		   std::vector<bool> pmut)
 {
   FnCtx fc;
   fc.mod = mod;
@@ -2661,7 +2662,8 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
       pp = &DECL_CHAIN (p);
       if (n.empty () || n == "_")
 	continue;
-      bool is_mut = fd && i < fd->sig.params.size () && fd->sig.params[i].is_mut;
+      bool is_mut = fd ? i < fd->sig.params.size () && fd->sig.params[i].is_mut
+		       : i < pmut.size () && pmut[i];
       location_t ploc = fd && i < fd->sig.params.size ()
 			? fd->sig.params[i].loc : UNKNOWN_LOCATION;
       LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut, ploc);
@@ -2796,7 +2798,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   std::map<std::string, LocalVar *> outer = visible_locals (fc);
   queue_job ([=] () {
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
-		       env_type, pnames, lambda_body, ud, outer);
+		       env_type, pnames, lambda_body, ud, outer, pmut);
   });
   tree fnaddr = build_fold_addr_expr (decl);
   if (!env_type)
@@ -2823,6 +2825,66 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 		      v.t));
     }
   return Value (closure_tramp (fc, fnaddr, env, ft), ft);
+}
+
+/* The method NAME of OBJ as a value, of parameters PS (PM: mut), result
+   RET and VARIADIC, as with the official V compiler: a closure over a
+   copy of the receiver, which a `mut` method (MUT_RECV) changes, or with
+   BY_REF, over a reference to it, as `|args| recv.name(args)`.  */
+
+Value
+bound_method_closure (FnCtx &fc, Value obj, const std::string &name,
+		      const std::vector<VType *> &ps,
+		      const std::vector<bool> &pm, VType *ret, bool variadic,
+		      bool by_ref, bool mut_recv, location_t loc)
+{
+  static int counter;
+  std::string recv = "$bound" + std::to_string (++counter);
+  Value v = obj;
+  if (by_ref && unalias (obj.type)->kind != TK_PTR)
+    v = Value (addr_of (fc, obj), ptr_to (obj.type));
+  tree var = fc.make_var (gcc_type (v.type), nullptr);
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (var), var, v.t));
+  fc.declare (recv, v.type, var, mut_recv, UNKNOWN_LOCATION)->implicit = true;
+  Expr *r = new Expr ();
+  r->kind = E_IDENT;
+  r->name = recv;
+  r->loc = loc;
+  Expr *sel = new Expr ();
+  sel->kind = E_SELECTOR;
+  sel->a = r;
+  sel->name = name;
+  sel->loc = loc;
+  Expr *call = new Expr ();
+  call->kind = E_CALL;
+  call->a = sel;
+  call->loc = loc;
+  std::vector<std::string> pnames;
+  for (size_t i = 0; i < ps.size (); i++)
+    {
+      std::string pn = "$p" + std::to_string (i);
+      pnames.push_back (pn);
+      Expr *arg = new Expr ();
+      arg->kind = E_IDENT;
+      arg->name = pn;
+      arg->loc = loc;
+      arg->is_mut = i < pm.size () && pm[i];
+      if (variadic && i + 1 == ps.size ())
+	{
+	  Expr *sp = new Expr ();
+	  sp->kind = E_SPREAD;
+	  sp->a = arg;
+	  sp->loc = loc;
+	  arg = sp;
+	}
+      call->args.push_back (arg);
+    }
+  Capture c;
+  c.name = recv;
+  c.is_mut = mut_recv;
+  c.loc = loc;
+  std::vector<Capture> caps (1, c);
+  return make_closure (fc, nullptr, ps, pm, ret, pnames, caps, call, loc);
 }
 
 Value
