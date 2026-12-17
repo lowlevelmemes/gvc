@@ -1824,19 +1824,21 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	return Value (str_field (obj.t, "is_lit"), bt.int_);
       break;
     case TK_ARRAY:
+      /* As V's documentation has it, the fields of an array are
+	 read-only: only unsafe code modifies them.  */
       if (name == "len" || name == "cap" || name == "element_size"
 	  || name == "offset" || name == "flags")
 	{
 	  Value r (arr_field (obj.t, name.c_str ()), bt.int_);
 	  r.lvalue = obj.lvalue;
-	  r.is_mut = obj.is_mut;
+	  r.array_field = obj.is_mut;
 	  return r;
 	}
       if (name == "data")
 	{
 	  Value r (arr_field (obj.t, "data"), bt.voidptr);
 	  r.lvalue = obj.lvalue;
-	  r.is_mut = obj.is_mut;
+	  r.array_field = obj.is_mut;
 	  return r;
 	}
       break;
@@ -2698,6 +2700,9 @@ writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc)
   if (lhs->kind == E_IDENT)
     error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
 		   "mutable", n.c_str ());
+  else if (lv.array_field)
+    error_at (loc, "%qs cannot be modified outside %<unsafe%>: the fields "
+		   "of an array are read-only", n.c_str ());
   else if (lv.imm_field)
     error_at (loc, "field %qs of struct %qs is immutable",
 	      lv.imm_field->name.c_str (),

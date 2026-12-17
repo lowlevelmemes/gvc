@@ -42,6 +42,8 @@ struct Value
      be.  */
   const FieldInfo *imm_field = nullptr;
   VType *imm_owner = nullptr;
+  /* A field of an array, which only unsafe code may modify.  */
+  bool array_field = false;
   /* A member of a union.  */
   bool union_member = false;
   /* The payload of a sum type that may be modified, or a part of it,
