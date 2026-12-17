@@ -2620,8 +2620,20 @@ struct CaptureInfo
   std::string name;
   VType *type;
   bool is_mut;
+  /* The field holds a reference to the variable's value: that of a
+     `mut` parameter, as V's documentation has it.  */
+  bool by_ref;
   tree field;
 };
+
+/* Whether a closure captures LV by reference: a `mut` parameter or
+   receiver, or such a capture of an enclosing closure.  */
+
+static bool
+captures_by_ref (LocalVar *lv)
+{
+  return lv->is_ref && ((lv->is_param && lv->is_mut) || lv->captured_ref);
+}
 
 static void
 emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
@@ -2690,14 +2702,25 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	{
 	  tree ref = build3 (COMPONENT_REF, TREE_TYPE (c.field), env, c.field,
 			     NULL_TREE);
-	  tree p = fc.make_var (build_pointer_type (TREE_TYPE (c.field)),
-				nullptr);
-	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p,
-			  build_fold_addr_expr (ref)));
+	  tree p;
+	  if (c.by_ref)
+	    {
+	      /* The reference itself.  */
+	      p = fc.make_var (TREE_TYPE (c.field), nullptr);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p, ref));
+	    }
+	  else
+	    {
+	      p = fc.make_var (build_pointer_type (TREE_TYPE (c.field)),
+			       nullptr);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p,
+			      build_fold_addr_expr (ref)));
+	    }
 	  LocalVar *lv = fc.declare (c.name, c.type, p, c.is_mut,
 				     UNKNOWN_LOCATION);
 	  lv->is_ref = true;
 	  lv->captured = true;
+	  lv->captured_ref = c.by_ref;
 	  auto o = outer.find (c.name);
 	  if (o != outer.end ())
 	    {
@@ -2779,9 +2802,11 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.name = c.name;
 	  ci.type = lv->type;
 	  ci.is_mut = c.is_mut;
+	  ci.by_ref = captures_by_ref (lv);
 	  tree f = build_decl (loc, FIELD_DECL,
 			       get_identifier (c.name.c_str ()),
-			       gcc_type (lv->type));
+			       ci.by_ref ? TREE_TYPE (lv->decl)
+			       : gcc_type (lv->type));
 	  DECL_CONTEXT (f) = env_type;
 	  *fp = f;
 	  fp = &DECL_CHAIN (f);
@@ -2812,7 +2837,9 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
     {
       LocalVar *lv = fc.lookup_var (c.name);
       Value v;
-      if (lv->is_ref)
+      if (c.by_ref)
+	v = Value (lv->decl, ptr_to (lv->type));
+      else if (lv->is_ref)
 	v = Value (build_simple_mem_ref (lv->decl), lv->type);
       else if (lv->is_shared)
 	v = Value (lv->decl, lv->type);

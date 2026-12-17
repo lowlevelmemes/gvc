@@ -98,6 +98,9 @@ struct LocalVar
      != compare by address.  */
   bool ref_param = false;
   bool captured = false;	/* An anonymous function's capture.  */
+  /* A capture of a `mut` parameter, which refers to the caller's value
+     as the parameter does.  */
+  bool captured_ref = false;
   /* Declared by the compiler (err, it, index), not by the program.  */
   bool implicit = false;
 };
