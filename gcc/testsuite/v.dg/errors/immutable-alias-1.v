@@ -29,7 +29,7 @@ fn main() {
 		'k': 1
 	}
 	n := m.clone()
-	mut o := n
+	mut o := n // { dg-error "cannot copy map: call 'move' or 'clone' method" }
 	o['k'] = 2 // { dg-error "'o' aliases mutable data from an immutable value" }
 	m['k'] = 3
 	change([1, 2], Bag{})

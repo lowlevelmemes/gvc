@@ -2349,6 +2349,59 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
 	      "to it", root->name.c_str ());
 }
 
+/* As the official V compiler has it, refuse outside unsafe to copy into
+   LHS a map from a variable, or an option or result of one that `?` or
+   `!` unwraps, to copy an array into a variable that is assigned it from
+   another, or into a mutable one that is declared from a field: the copy
+   would share the arrays or maps of the original.  RHS, of the type RT,
+   is the value of LHS, of the type LT, in the declaration or assignment
+   S.  */
+
+static void
+check_collection_copy (FnCtx &fc, Stmt *s, size_t i, VType *rt, VType *lt)
+{
+  if (fc.unsafe_depth > 0 || fc.discard || !rt || is_error (rt)
+      || i >= s->lhs.size () || i >= s->rhs.size ()
+      || s->lhs.size () != s->rhs.size ())
+    return;
+  Expr *lhs = s->lhs[i], *rhs = s->rhs[i];
+  if (lhs->kind == E_IDENT && lhs->name == "_")
+    return;
+  bool map = unalias (rt)->kind == TK_MAP;
+  const char *map_copy = "cannot copy map: call %<move%> or %<clone%> method "
+			 "(or use a reference)";
+  if (s->kind == S_DECL)
+    {
+      if (map && rhs->kind == E_IDENT)
+	error_at (rhs->loc, map_copy);
+      else if (map && rhs->kind == E_OR && rhs->or_kind != OR_BLOCK && rhs->a
+	       && rhs->a->kind != E_CALL
+	       && !(rhs->or_kind == OR_PROPAGATE_RES
+		    && rhs->a->kind == E_MAP_LIT))
+	error_at (rhs->loc, map_copy);
+      else if (i < s->lhs_mut.size () && s->lhs_mut[i]
+	       && rt->kind == TK_ARRAY && rhs->kind == E_SELECTOR)
+	{
+	  Expr *root = rhs;
+	  while (root->kind == E_SELECTOR || root->kind == E_PAREN)
+	    root = root->a;
+	  if (root->kind == E_IDENT && fc.lookup_var (root->name))
+	    error_at (s->loc, "use %<mut array2 := array1.clone()%> instead of "
+		      "%<mut array2 := array1%> (or use %<unsafe%>)");
+	}
+      return;
+    }
+  if (s->op != T_ASSIGN || rhs->kind != E_IDENT || lhs->kind != E_IDENT
+      || !lt || is_error (lt))
+    return;
+  if (rt->kind == TK_ARRAY && lt->kind == TK_ARRAY
+      && unalias (rt->elem) == unalias (lt->elem))
+    error_at (s->loc, "use %<array2 = array1.clone()%> instead of "
+	      "%<array2 = array1%> (or use %<unsafe%>)");
+  else if (map && unalias (lt)->kind == TK_MAP)
+    error_at (rhs->loc, map_copy);
+}
+
 static void
 lower_decl_stmt (FnCtx &fc, Stmt *s)
 {
@@ -2521,6 +2574,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  fc.declare (l->name, v.type, var, true, l->loc);
 	  continue;
 	}
+      check_collection_copy (fc, s, i, v.type, nullptr);
       LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
 				    s->lhs_mut[i], l->loc);
       if (dl && s->lhs_mut[i] && i < s->rhs.size ())
@@ -2586,8 +2640,14 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
     for (size_t i = 0; i < s->lhs.size (); i++)
       if (s->lhs[i]->kind == E_IDENT)
 	if (LocalVar *lv = fc.lookup_var (s->lhs[i]->name))
-	  if (lv->is_mut && aliases_immutable_p (fc, s->rhs[i], lv->type))
-	    lv->aliases_immutable = true;
+	  {
+	    if (s->rhs[i]->kind == E_IDENT)
+	      check_collection_copy (fc, s, i,
+				     expr_static_type (fc, s->rhs[i]),
+				     lv->type);
+	    if (lv->is_mut && aliases_immutable_p (fc, s->rhs[i], lv->type))
+	      lv->aliases_immutable = true;
+	  }
   if (s->op == T_ASSIGN)
     {
       if (s->lhs.size () > 1 && s->rhs.size () == 1)

@@ -1939,6 +1939,13 @@ resolve_struct (VType *t)
 	fi.name = fi.type->decl->name;
       if (fi.type && fi.type->kind == TK_ALIAS)
 	resolve_alias (fi.type);
+      /* As the official V compiler has it, a mutable field does not share
+	 a constant map.  */
+      if (fi.is_mut && fi.def && fi.def->kind == E_IDENT && fi.type
+	  && unalias (fi.type)->kind == TK_MAP && ctx.mod
+	  && find_const (ctx.mod, fi.def->name))
+	error_at (fi.def->loc, "cannot copy map: call %<clone%> method (or use "
+		  "a reference)");
       t->st->fields.push_back (fi);
     }
   t->st->resolved = true;

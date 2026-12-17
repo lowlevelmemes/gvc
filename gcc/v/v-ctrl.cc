@@ -1921,6 +1921,22 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	  else
 	    {
+	      /* As the official V compiler has it, a mutable field does not
+		 share a constant array or map.  */
+	      Expr *x = it->second;
+	      if (f.is_mut && fc.unsafe_depth == 0 && !fc.discard
+		  && x->kind == E_IDENT && !fc.lookup_var (x->name) && fc.mod
+		  && find_const (fc.mod, x->name))
+		{
+		  if (sh->kind == TK_ARRAY)
+		    error_at (x->loc, "cannot assign a const array to mut struct "
+			      "field, call %<clone%> method (or use "
+			      "%<unsafe%>)");
+		  else if (sh->kind == TK_MAP)
+		    error_at (x->loc, "cannot assign a const map to mut struct "
+			      "field, call %<clone%> method (or use a "
+			      "reference)");
+		}
 	      v = lower_expr (fc, it->second, f.type);
 	      v = convert_to (fc, v, f.type, it->second->loc, "field value");
 	    }
