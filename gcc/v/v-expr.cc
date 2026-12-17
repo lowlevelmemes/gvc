@@ -857,7 +857,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (f->kind == TK_VOIDPTR)
 	{
 	  /* As with the official V compiler: a voidptr is assigned to a
-	     reference to a struct only cast, or as the value of an unsafe
+	     reference to a struct only as the value of an unsafe
 	     expression, and passed for a reference to a reference only
 	     cast.  */
 	  VType *te = unalias (t->elem);
@@ -865,6 +865,13 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	      && !v.unsafe_value)
 	    break;
 	  if (ctx && strcmp (ctx, "argument") == 0 && te->kind == TK_PTR)
+	    break;
+	  /* Otherwise, it becomes a reference, which then points to
+	     anything, only in unsafe code, as the value of an unsafe
+	     expression, as the argument of a C function, or in code that
+	     keeps the rules of C.  */
+	  if (!v.unsafe_value && fc.unsafe_depth == 0 && !c_interop_code (fc)
+	      && !(ctx && strcmp (ctx, "C argument") == 0))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}
@@ -3177,12 +3184,81 @@ is_conversion (FnCtx &fc, Expr *e)
 	 && is_type_expr (fc, e->a, &t) && t;
 }
 
-/* Check, as the official V compiler does, the cast &T(ARG) of the value V
-   of ARG, outside unsafe code: a number does not become a reference, and
-   a voidptr becomes a reference to anything but a struct or an interface
-   only with a warning.  Returns false after reporting an error.  */
+/* Whether a pointer to A may become a pointer to B in safe code: they
+   point to the same type, or both to bytes, or to such pointers.  */
 
 static bool
+compatible_pointees (VType *a, VType *b)
+{
+  VType *ua = unalias (a), *ub = unalias (b);
+  if (ua == ub)
+    return true;
+  if (ua->kind == TK_INT && ub->kind == TK_INT && ua->bits == 8
+      && ub->bits == 8)
+    return true;
+  if (ua->kind == TK_PTR && ub->kind == TK_PTR)
+    return compatible_pointees (ua->elem, ub->elem);
+  return false;
+}
+
+/* Check the conversion of the value V of ARG to TO, a pointer, function or
+   struct type, outside unsafe code and the code that keeps the rules of C:
+   as V's documentation has "conversion to pointer from an incompatible
+   type" need unsafe, a number does not become a pointer, other than a null
+   voidptr, nor a voidptr or a reference to another type, an array or a
+   string a reference, a pointer a function, and the memory that a pointer
+   points to a struct.  Returns false after reporting an error.  */
+
+static bool
+conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
+	       location_t loc)
+{
+  if (fc.unsafe_depth > 0 || c_interop_code (fc) || v.unsafe_value)
+    return true;
+  Expr *op = strip_parens (arg);
+  if (op && op->kind == E_UNSAFE)
+    return true;
+  VType *ut = unalias (to), *uf = unalias (v.type);
+  bool from_int = is_integer (uf) || uf->kind == TK_INT_LIT
+		  || uf->kind == TK_ENUM;
+  bool bad = false;
+  switch (ut->kind)
+    {
+    case TK_VOIDPTR:
+      bad = from_int && !(TREE_CODE (v.t) == INTEGER_CST
+			  && integer_zerop (v.t));
+      break;
+    case TK_PTR:
+      bad = from_int || uf->kind == TK_VOIDPTR || uf->kind == TK_ARRAY
+	    || uf->kind == TK_STRING || uf->kind == TK_FN
+	    || (uf->kind == TK_PTR && !compatible_pointees (uf->elem,
+							    ut->elem));
+      break;
+    case TK_FN:
+      bad = uf->kind != TK_FN && uf->kind != TK_NIL;
+      break;
+    case TK_STRUCT:
+      bad = uf->kind == TK_VOIDPTR || uf->kind == TK_PTR;
+      break;
+    default:
+      break;
+    }
+  if (!bad)
+    return true;
+  if (from_int)
+    error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
+	      type_name (to).c_str ());
+  else
+    error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
+	      type_name (v.type).c_str (), type_name (to).c_str ());
+  return false;
+}
+
+/* Check the cast &T(ARG) of the value V of ARG outside unsafe code, as
+   conversion_ok does, with the messages of the official V compiler for
+   null and numbers.  Returns false after reporting an error.  */
+
+bool
 pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
 {
   if (fc.unsafe_depth > 0 || c_interop_code (fc))
@@ -3203,30 +3279,17 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
     {
       if (op->kind == E_INT && TREE_CODE (v.t) == INTEGER_CST
 	  && integer_zerop (v.t))
-	{
-	  error_at (loc, "cannot null cast %s, use %<%s(unsafe { nil })%>",
-		    is_struct ? "a struct pointer" : "a pointer", tn.c_str ());
-	  return false;
-	}
-      /* A computed address, such as &Entry(u64(buffer) + offset), may
-	 become a reference to a struct.  */
-      if (!is_struct || op->kind == E_INT || op->kind == E_IDENT)
-	{
-	  if (is_struct)
-	    error_at (loc, "cannot cast %qs to a struct pointer outside "
-		      "%<unsafe%>", type_name (v.type).c_str ());
-	  else
-	    error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
-		      tn.c_str ());
-	  return false;
-	}
-      return true;
+	error_at (loc, "cannot null cast %s, use %<%s(unsafe { nil })%>",
+		  is_struct ? "a struct pointer" : "a pointer", tn.c_str ());
+      else if (is_struct)
+	error_at (loc, "cannot cast %qs to a struct pointer outside "
+		  "%<unsafe%>", type_name (v.type).c_str ());
+      else
+	error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
+		  tn.c_str ());
+      return false;
     }
-  if (uv->kind == TK_VOIDPTR && ub->kind != TK_STRUCT && ub->kind != TK_IFACE
-      && (op->kind == E_IDENT || is_conversion (fc, op)))
-    warning_at (loc, 0, "casting voidptr to %qs is only allowed in "
-		"%<unsafe%> code", tn.c_str ());
-  return true;
+  return conversion_ok (fc, ptr_to (t), v, arg, loc);
 }
 
 Value
@@ -3344,6 +3407,8 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
     case TK_VOIDPTR:
     case TK_PTR:
     case TK_FN:
+      if (!conversion_ok (fc, to, v, arg, loc))
+	return error_value ();
       if (is_ptr_like (uf) || is_integer (uf) || uf->kind == TK_NIL)
 	return Value (fold_convert (gt, default_literal (v).t), to);
       if (uf->kind == TK_STRING && ut->kind == TK_PTR)
@@ -3356,6 +3421,8 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
     case TK_STRUCT:
       if (uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
 	{
+	  if (!conversion_ok (fc, to, v, arg, loc))
+	    return error_value ();
 	  /* Dereference a raw pointer as a struct value.  */
 	  return Value (build_simple_mem_ref (fold_convert
 					      (build_pointer_type (gt), v.t)),

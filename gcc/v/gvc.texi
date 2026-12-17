@@ -579,6 +579,28 @@ runs and @code{recover} works, as in the C backend of the official
 compiler.  Inline @code{asm} blocks are compiled as GNU extended
 @code{asm} statements, as V's C backend writes them.
 
+@section Safety
+@cindex safety
+@cindex @code{unsafe}
+
+Where the official V compiler lets safe code break memory safety,
+@command{gvc} requires @code{unsafe}, as long as V's documentation allows
+it:
+
+@itemize @bullet
+@item
+A conversion to a pointer from an incompatible type, which V's
+documentation lists among the operations that need @code{unsafe}: to a
+pointer from a number, other than to a null @code{voidptr}; to a
+reference from a @code{voidptr}, a reference to another type (references
+to bytes, such as @code{&u8} and @code{&char}, are compatible), an array
+or a string; to a function from a pointer; and to a struct from the
+memory that a pointer points to.  Passing or assigning a @code{voidptr}
+where a reference is expected is such a conversion too, except for the
+arguments of C functions.  Files with the @file{.c.v} extension and
+translated files keep the rules of C.
+@end itemize
+
 @section Library
 @cindex standard library
 
