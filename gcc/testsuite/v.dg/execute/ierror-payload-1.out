@@ -1,0 +1,6 @@
+call_error: error from error()
+implicit_err: error from error()
+local_ierror: ok local
+concrete_into_ierror: ok concrete
+concrete_into_concrete: ok concrete2
+concrete_into_int: error as error

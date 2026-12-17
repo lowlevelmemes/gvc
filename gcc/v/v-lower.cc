@@ -2492,6 +2492,7 @@ lower_loop_body (FnCtx &fc, Block *body, tree cont_label)
 }
 
 static void lower_for_in (FnCtx &fc, Stmt *s);
+static bool returns_failure (FnCtx &fc, Expr *e, VType *rt);
 
 /* Whether a value of type T holds arrays or maps, whose storage a copy of
    the value shares with it.  */
@@ -3367,7 +3368,10 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    fc.add (build_return (fc, NULL_TREE));
 	    break;
 	  }
-	v = convert_to (fc, v, rt_, s->loc, "return value");
+	if (returns_failure (fc, s->rhs[0], rt_))
+	  v = result_error (fc, v, rt_, s->loc);
+	else
+	  v = convert_to (fc, v, rt_, s->loc, "return value");
 	if (!v.ok ())
 	  break;
 	fc.add (build_return (fc, v.t));
@@ -3627,6 +3631,36 @@ body_deletes_from (Block *block, const std::string &map)
   };
   bl (block);
   return found;
+}
+
+/* Whether E, returned from a function of FC that returns RT, is its
+   failure where the value would be a successful payload: in a function
+   that returns !IError, as with the official V compiler, a call of the
+   builtin error() or error_with_code(), and the err of an or block are
+   failures, and other errors payloads.  */
+
+static bool
+returns_failure (FnCtx &fc, Expr *e, VType *rt)
+{
+  VType *ur = unalias (rt);
+  if (ur->kind != TK_RESULT || !bt.ierror
+      || unalias (ur->elem) != unalias (bt.ierror))
+    return false;
+  while (e && e->kind == E_PAREN)
+    e = e->a;
+  if (!e)
+    return false;
+  if (e->kind == E_IDENT && e->name == "err")
+    {
+      LocalVar *lv = fc.lookup_var (e->name);
+      return lv && lv->implicit;
+    }
+  if (e->kind == E_CALL && e->a && e->a->kind == E_IDENT
+      && (e->a->name == "error" || e->a->name == "error_with_code")
+      && !fc.lookup_var (e->a->name))
+    return !fc.mod || fc.mod == comp.builtin
+	   || !fc.mod->fns.count (e->a->name);
+  return false;
 }
 
 /* Check the variable of the for-in statement S, its key if KEY, of type
