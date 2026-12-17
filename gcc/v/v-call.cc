@@ -2429,11 +2429,28 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
   if (name == "set" || name == "clear" || name == "toggle"
       || name == "set_all" || name == "clear_all")
     {
+      /* As V's documentation has it, they need a mutable receiver, but
+	 in unsafe code, which may change any flag value that has storage;
+	 the flags of an array are read-only outside unsafe code.  */
       if (!recv.lvalue)
 	{
-	  error_at (call->loc, "%qs needs a mutable flag value",
-		    name.c_str ());
+	  error_at (call->loc, "flag enum method %qs requires a mutable "
+		    "receiver", name.c_str ());
 	  return error_value ();
+	}
+      if (!recv.is_mut && fc.unsafe_depth == 0 && !fc.discard)
+	{
+	  if (!recv.array_field)
+	    {
+	      error_at (call->loc, "flag enum method %qs requires a mutable "
+			"receiver", name.c_str ());
+	      return error_value ();
+	    }
+	  if (stricter_rule (call->loc, Upstream::none, "%qs cannot be "
+			     "modified outside %<unsafe%>: the fields of an "
+			     "array are read-only",
+			     expr_to_string (call->a->a).c_str ()))
+	    return error_value ();
 	}
       tree nv;
       if (name == "set")
