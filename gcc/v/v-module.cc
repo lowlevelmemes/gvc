@@ -1200,21 +1200,88 @@ find_c_fn (Module *m, const std::string &name)
   return it == comp.c_fns.end () ? nullptr : it->second;
 }
 
+/* The names of operators in the symbols of their overloads, which the
+   official V compiler gives them.  */
+
 static std::string
 operator_symbol_name (const std::string &op)
 {
   static const struct { const char *op; const char *name; } ops[] = {
-    { "+", "op_plus" }, { "-", "op_minus" }, { "*", "op_mul" },
-    { "/", "op_div" }, { "%", "op_mod" }, { "**", "op_pow" },
-    { "<", "op_lt" }, { ">", "op_gt" }, { "<=", "op_le" }, { ">=", "op_ge" },
-    { "==", "op_eq" }, { "!=", "op_ne" }, { "&", "op_and" },
-    { "|", "op_or" }, { "^", "op_xor" }, { "<<", "op_shl" },
-    { ">>", "op_shr" }, { "[]", "op_index" }, { "[]=", "op_index_set" },
+    { "+", "plus" }, { "-", "minus" }, { "*", "mul" }, { "/", "div" },
+    { "%", "mod" }, { "**", "pow" }, { "<", "lt" }, { ">", "gt" },
+    { "<=", "le" }, { ">=", "ge" }, { "==", "eq" }, { "!=", "ne" },
+    { "&", "and" }, { "|", "or" }, { "^", "xor" }, { "<<", "left_shift" },
+    { ">>", "right_shift" }, { "[]", "op_index" }, { "[]=", "op_index_set" },
   };
   for (auto &o : ops)
     if (op == o.op)
       return o.name;
   return "op";
+}
+
+/* In the names of generic instances, a type argument that C reserves, as a
+   bare int or bool is, takes a v_ prefix, as the official V compiler's
+   c_name gives it (vlib/v/gen/c/naming).  */
+
+static const char *const c_reserved_names[] = {
+  "auto", "break", "bool", "case", "char", "asm", "const", "continue",
+  "default", "do", "double", "else", "enum", "extern", "float", "for",
+  "goto", "if", "inline", "int", "long", "register", "restrict", "return",
+  "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+  "false", "typeof", "stdin", "stderr", "stdout", "true", "union",
+  "unsigned", "void", "volatile", "while", "complex", "near", "far",
+  "pascal", "cdecl", "small", "hyper", "min", "max", "h_addr", "s6_addr",
+  "s_addr", "s_host", "s_net", "s_imp", "s_impno", "s_lh", "unix", "linux", nullptr
+};
+
+std::string
+type_arg_symbol_name (const std::string &n)
+{
+  for (const char *const *k = c_reserved_names; *k; k++)
+    if (n == *k)
+      return "v_" + n;
+  return n;
+}
+
+/* The prefix of the symbols of the module M.  */
+
+static std::string
+symbol_prefix (Module *m)
+{
+  return !m || m->cprefix.empty () ? "" : m->cprefix + "__";
+}
+
+/* The name of the type T in the names of generic instances.  */
+
+std::string
+symbol_type_name (VType *t)
+{
+  switch (t->kind)
+    {
+    case TK_PTR:
+      return "ptr_" + symbol_type_name (t->elem);
+    case TK_ARRAY:
+      return "Array_" + symbol_type_name (t->elem);
+    case TK_FIXED:
+      return symbol_type_name (t->elem) + "_" + std::to_string (t->len);
+    case TK_MAP:
+      return "Map_" + symbol_type_name (t->elem) + "_"
+	     + symbol_type_name (t->elem2);
+    default:
+      break;
+    }
+  if (t->generic_of)
+    {
+      std::string s = symbol_type_name (t->generic_of);
+      for (auto *a : t->elems)
+	s += "_" + symbol_type_name (a);
+      return s;
+    }
+  if (t->decl && !t->is_c
+      && (t->kind == TK_STRUCT || t->kind == TK_ENUM || t->kind == TK_ALIAS
+	  || t->kind == TK_SUM || t->kind == TK_IFACE))
+    return symbol_prefix (t->mod) + t->decl->name;
+  return t->cname;
 }
 
 /* Name of a type as it appears in method symbols.  */
@@ -1242,7 +1309,7 @@ register_fn (Module *m, FnDecl *fd)
   f->generic_params = fd->generic_params;
   f->is_generic = !fd->generic_params.empty ();
   f->emit_body = m->is_current && fd->body != nullptr;
-  const std::string pre = m->cprefix.empty () ? "" : m->cprefix + "__";
+  const std::string pre = symbol_prefix (m);
   const Attr *exp = find_attr (fd->attrs, "export");
   if (fd->is_c)
     {
@@ -1295,6 +1362,7 @@ register_fn (Module *m, FnDecl *fd)
 	      if (!(a->kind == TR_NAME && a->args.empty ()))
 		f->structured_recv = true;
 	    }
+	  f->n_recv_generics = found.size ();
 	  for (size_t i = found.size (); i-- > 0;)
 	    {
 	      const std::string &n = found[i];
@@ -1329,15 +1397,20 @@ register_fn (Module *m, FnDecl *fd)
       if (recv->kind == TK_PTR)
 	recv = recv->elem;
       std::string tname = receiver_symbol_name (recv);
-      std::string mpre = recv->mod && !recv->mod->cprefix.empty ()
-			 ? recv->mod->cprefix + "__" : pre;
+      std::string mpre = recv->mod ? symbol_prefix (recv->mod) : pre;
       if (recv->kind != TK_STRUCT && recv->kind != TK_ENUM
 	  && recv->kind != TK_ALIAS && recv->kind != TK_SUM
 	  && recv->kind != TK_IFACE)
 	mpre = pre;
-      std::string mname = fd->is_operator ? operator_symbol_name (fd->name)
-					   : fd->name;
-      f->symbol = exp ? exp->arg : mpre + tname + "__" + mname;
+      /* As with the official compiler, the methods of enums take one
+	 underscore, and operator overloads an internal prefix.  */
+      f->sym_base = (fd->is_operator ? "__internal_symbol_op_" : "") + mpre
+		    + tname;
+      f->sym_sep = recv->kind == TK_ENUM && !fd->is_operator ? "_" : "__";
+      f->sym_method = fd->is_operator ? operator_symbol_name (fd->name)
+				      : fd->name;
+      f->v_symbol = f->sym_base + f->sym_sep + f->sym_method;
+      f->symbol = exp ? exp->arg : f->v_symbol;
       f->recv = recv;
       if (recv->methods.count (fd->name) && !recv->is_c)
 	{
@@ -1370,12 +1443,8 @@ register_fn (Module *m, FnDecl *fd)
       m->all_fns.push_back (f);
       return;
     }
-  if (exp)
-    f->symbol = exp->arg;
-  else if (m->path == "main" && fd->name == "main")
-    f->symbol = "main__main";
-  else
-    f->symbol = pre + fd->name;
+  f->v_symbol = pre + fd->name;
+  f->symbol = exp ? exp->arg : f->v_symbol;
   /* As with the official V compiler, a function does not have the name
      of a module that its file imports.  */
   if (m->is_current && fd->file && !fd->is_c
@@ -2073,9 +2142,14 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
 		(unsigned) targs.size ());
       return nullptr;
     }
+  /* Types are unique, unlike their names.  */
   std::string key;
   for (auto *a : targs)
-    key += "_" + a->cname;
+    {
+      char kb[32];
+      snprintf (kb, sizeof kb, "%p,", (void *) a);
+      key += kb;
+    }
   auto it = g->instances.find (key);
   if (it != g->instances.end ())
     return it->second;
@@ -2089,7 +2163,31 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
   f->subst = g->subst;
   for (size_t i = 0; i < targs.size (); i++)
     f->subst[g->generic_params[i]] = targs[i];
-  f->symbol = g->symbol + "_T" + key;
+  /* The symbols of the official compiler: Type_R1__R2__method for the
+     methods of generic types, Type_M__R__method where a method has type
+     parameters of its own, and fn_T_A1_A2 for functions.  */
+  if (!g->sym_base.empty () && !g->is_static_method)
+    {
+      size_t nr = std::min (g->n_recv_generics, targs.size ());
+      std::string rargs = g->sym_recv_args, margs;
+      for (size_t i = 0; i < targs.size (); i++)
+	{
+	  std::string &s = i < nr ? rargs : margs;
+	  if (!s.empty ())
+	    s += "__";
+	  s += symbol_type_name (targs[i]);
+	}
+      std::string mid = margs;
+      if (!rargs.empty ())
+	mid += (mid.empty () ? "" : "__") + rargs;
+      f->symbol = g->sym_base + "_" + mid + g->sym_sep + g->sym_method;
+    }
+  else
+    {
+      f->symbol = g->symbol + "_T";
+      for (auto *a : targs)
+	f->symbol += "_" + type_arg_symbol_name (symbol_type_name (a));
+    }
   f->is_static_method = g->is_static_method;
   bool concrete = true;
   for (auto *a : targs)
@@ -2161,6 +2259,11 @@ method_on (VType *t, const std::string &name)
 	  p->symbol = g->symbol;
 	  for (auto *a : t->elems)
 	    p->symbol += "_" + a->cname;
+	  p->n_recv_generics = 0;
+	  p->sym_recv_args.clear ();
+	  for (auto *a : t->elems)
+	    p->sym_recv_args += (p->sym_recv_args.empty () ? "" : "__")
+				+ symbol_type_name (a);
 	  t->methods[name] = p;
 	  return p;
 	}

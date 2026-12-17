@@ -948,6 +948,21 @@ emit_fn_body (FnInfo *f)
   fc.pop_scope ();
   heap_locals = saved_heap;
   finish_function (fndecl, body, fc.vars);
+  /* As with the official compiler, an exported function has its V symbol
+     too.  */
+  if (!f->v_symbol.empty () && f->v_symbol != f->symbol
+      && !f->generic_of && TREE_PUBLIC (fndecl))
+    {
+      tree name = get_identifier (f->v_symbol.c_str ());
+      tree alias = build_decl (DECL_SOURCE_LOCATION (fndecl), FUNCTION_DECL,
+			       name, TREE_TYPE (fndecl));
+      TREE_PUBLIC (alias) = 1;
+      TREE_STATIC (alias) = 1;
+      DECL_EXTERNAL (alias) = 0;
+      DECL_CONTEXT (alias) = DECL_CONTEXT (fndecl);
+      SET_DECL_ASSEMBLER_NAME (alias, name);
+      cgraph_node::create_same_body_alias (alias, fndecl);
+    }
 }
 
 tree

@@ -15,6 +15,6 @@ fn main() {
 	println(biggest([1.5, 0.5]))
 }
 
-// { dg-final { scan-assembler "main__biggest_T_int" } }
+// { dg-final { scan-assembler "main__biggest_T_v_int" } }
 // { dg-final { scan-assembler "main__biggest_T_string" } }
 // { dg-final { scan-assembler "main__biggest_T_f64" } }

@@ -281,6 +281,16 @@ struct FnInfo
   bool is_builtin_intrinsic = false;
   bool noreturn = false;
   bool is_static_method = false;
+  /* A method's symbol is SYM_BASE, SYM_SEP and SYM_METHOD, between which
+     a generic instance puts its type arguments; the first N_RECV_GENERICS
+     generic parameters are those of the receiver.  */
+  std::string sym_base, sym_sep, sym_method;
+  size_t n_recv_generics = 0;
+  /* The receiver's type arguments, where a method of a generic type has
+     type parameters of its own, which its instances lack yet.  */
+  std::string sym_recv_args;
+  /* The symbol of an exported function without @[export].  */
+  std::string v_symbol;
   /* Generic instantiation.  */
   FnInfo *generic_of = nullptr;
   std::map<std::string, VType *> subst;
@@ -419,6 +429,8 @@ tree build_alloc (tree size, bool noscan = false);
 tree build_heap_copy (tree value);
 tree zero_value (VType *t);
 std::string mangle_type (VType *t);
+std::string symbol_type_name (VType *t);
+std::string type_arg_symbol_name (const std::string &n);
 
 /* Deprecations.  */
 void report_deprecation (location_t loc, const char *kind,
