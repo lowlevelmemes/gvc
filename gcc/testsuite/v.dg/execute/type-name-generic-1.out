@@ -1,0 +1,9 @@
+string
+int
+Foo
+[]int
+map[string]int
+&Foo
+Col
+true
+name

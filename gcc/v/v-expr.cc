@@ -2193,6 +2193,38 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
   return Value ();
 }
 
+/* The property NAME of the type T, as in typeof(x).NAME or T.NAME: set
+   *R and return true if there is such a property.  */
+
+static bool
+type_property (VType *t, const std::string &name, Value *r)
+{
+  auto idx_of = [] (VType *x) {
+    /* A stable per-name hash serves as the type index.  */
+    unsigned h = 0;
+    for (char ch : x->name)
+      h = h * 31 + (unsigned char) ch;
+    return Value (isize_cst (h & 0x7fffffff), bt.int_);
+  };
+  if (name == "name")
+    *r = Value (build_v_string (t->name), bt.string);
+  else if (name == "idx" || name == "typ")
+    *r = idx_of (t);
+  else if (VType *mt = type_meta (t, name))
+    *r = idx_of (mt);
+  else if (name == "indirections")
+    {
+      int n = 0;
+      for (VType *x = unalias (t); x && x->kind == TK_PTR;
+	   x = unalias (x->elem))
+	n++;
+      *r = Value (isize_cst (n), bt.int_);
+    }
+  else
+    return false;
+  return true;
+}
+
 Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -2239,29 +2271,21 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 		}
 	    }
 	}
-      if (e->name == "name")
-	return Value (build_v_string (t->name), bt.string);
-      auto idx_of = [] (VType *x) {
-	/* A stable per-name hash serves as the type index.  */
-	unsigned h = 0;
-	for (char ch : x->name)
-	  h = h * 31 + (unsigned char) ch;
-	return Value (isize_cst (h & 0x7fffffff), bt.int_);
-      };
-      if (e->name == "idx" || e->name == "typ")
-	return idx_of (t);
-      if (VType *mt = type_meta (t, e->name))
-	return idx_of (mt);
-      if (e->name == "indirections")
-	{
-	  int n = 0;
-	  for (VType *x = unalias (t); x && x->kind == TK_PTR;
-	       x = unalias (x->elem))
-	    n++;
-	  return Value (isize_cst (n), bt.int_);
-	}
+      Value r;
+      if (type_property (t, e->name, &r))
+	return r;
       error_at (e->loc, "unknown type property %qs", e->name.c_str ());
       return error_value ();
+    }
+  /* T.name, T.idx... of a generic parameter T: its type argument's, also
+     when that is an enum with a value of that name.  */
+  if (a->kind == E_IDENT && !fc.lookup_var (a->name)
+      && fc.subst.count (a->name))
+    {
+      VType *t = fc.subst[a->name];
+      Value r;
+      if (t && !is_error (t) && type_property (t, e->name, &r))
+	return r;
     }
   if (a->kind == E_IDENT && !fc.lookup_var (a->name))
     {
