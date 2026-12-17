@@ -2712,6 +2712,14 @@ Parser::looks_like_generic_args () const
 		  && !is_builtin_type_name (toks_[i + 2].val))
 		all_types = false;
 	    }
+	  else if (t.kind == T_NOT)
+	    {
+	      /* A Result type, !T, rather than a negation.  */
+	      const Token &n = toks_[i + 1];
+	      if (!(n.kind == T_NAME
+		    && (is_upper_name (n.val) || is_builtin_type_name (n.val))))
+		all_types = false;
+	    }
 	  else if (!(t.kind == T_AMP || t.kind == T_LBRACKET
 		     || t.kind == T_QUESTION || t.kind == K_FN
 		     || t.kind == T_AND || t.kind == K_SHARED))

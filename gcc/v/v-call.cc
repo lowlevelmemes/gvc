@@ -1000,6 +1000,15 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       std::vector<VType *> targs;
       if (call && !call->targs.empty ())
 	{
+	  /* As with the official V compiler, an explicit type argument is
+	     no option or result type.  */
+	  for (auto *t : call->targs)
+	    if (t && (t->kind == TR_OPTION || t->kind == TR_RESULT))
+	      {
+		error_at (t->loc, "cannot use Option type name as concrete "
+				  "type");
+		return error_value ();
+	      }
 	  for (auto *t : call->targs)
 	    targs.push_back (fc.resolve (t));
 	  /* Receiver generic arguments come first for methods.  */
