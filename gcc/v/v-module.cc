@@ -1682,8 +1682,20 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
     }
   if (name == "thread")
     return thread_of (bt.void_);
-  if (name == "array" && bt.array_struct)
-    return bt.array_struct;
+  if (name == "array")
+    {
+      if (bt.array_struct)
+	return bt.array_struct;
+      /* The untyped array of the official compiler's builtin module, which
+	 any array converts to: an array of void here.  As in the official
+	 compiler, only a few library modules may use it.  */
+      const std::string &m = ctx.mod ? ctx.mod->path : std::string ();
+      if (m != "builtin" && m != "os" && m != "strconv" && m != "sync"
+	  && !quiet)
+	error_at (loc, "%<array%> is an internal type, it cannot be used "
+		       "directly.  Use %<[]int%>, %<[]Foo%> etc");
+      return array_of (bt.void_);
+    }
   if (!quiet)
     error_at (loc, "unknown type %qs", name.c_str ());
   return quiet ? nullptr : bt.err;

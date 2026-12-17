@@ -843,6 +843,15 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       && unalias (t->elem)->kind == TK_IFACE)
     return convert_to (fc, Value (addr_of (fc, v), ptr_to (v.type)), to,
 		       loc, ctx);
+  /* Any array passes where the untyped `array' is expected.  */
+  if (t->kind == TK_ARRAY && unalias (t->elem)->kind == TK_VOID
+      && f->kind == TK_ARRAY)
+    {
+      tree e = v.t;
+      if (TREE_TYPE (e) != gt)
+	e = fold_build1 (VIEW_CONVERT_EXPR, gt, e);
+      return Value (e, to);
+    }
   /* A reference passes where a value is expected, but for a return
      value, as with the official V compiler.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
@@ -4973,6 +4982,10 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_ARRAY_LIT:
     case E_ARRAY_INIT:
+      /* The untyped `array' gives an array literal no element type.  */
+      if (expected && unalias (expected)->kind == TK_ARRAY
+	  && unalias (unalias (expected)->elem)->kind == TK_VOID)
+	expected = nullptr;
       r = lower_array_lit (fc, e, expected);
       break;
     case E_MAP_LIT:
