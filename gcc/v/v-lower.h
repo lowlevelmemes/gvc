@@ -291,6 +291,9 @@ Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
 bool expr_path (Expr *e, std::string &out);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
+bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name);
+Value with_shared_locked (FnCtx &fc, tree blk, const std::string &name,
+			  bool read, const std::function<Value ()> &lower);
 Value smartcast_value (FnCtx &fc, Value v, const SmartCast &c);
 VType *common_type (VType *a, VType *b);
 Value build_compare (FnCtx &fc, TokKind op, Value a, Value b,

@@ -2770,9 +2770,138 @@ lower_for_cond (FnCtx &fc, Stmt *s)
   fc.add (label_stmt (brk));
 }
 
+/* The shared maps that nothing has locked in the expression E, not in
+   the blocks in it, which are statements of their own.  */
+
+static void
+shared_maps_in (FnCtx &fc, Expr *e,
+		std::vector<std::pair<std::string, location_t> > &out)
+{
+  if (!e)
+    return;
+  switch (e->kind)
+    {
+    case E_FN_LIT:
+    case E_LOCK:
+    case E_SELECT:
+    case E_UNSAFE:
+      return;
+    case E_IDENT:
+    case E_SELECTOR:
+      {
+	tree blk;
+	std::string name;
+	if (unlocked_shared_map (fc, e, &blk, &name))
+	  {
+	    for (auto &m : out)
+	      if (m.first == name)
+		return;
+	    out.push_back (std::make_pair (name, e->loc));
+	    return;
+	  }
+	break;
+      }
+    default:
+      break;
+    }
+  shared_maps_in (fc, e->a, out);
+  shared_maps_in (fc, e->b, out);
+  shared_maps_in (fc, e->c, out);
+  for (Expr *x : e->args)
+    shared_maps_in (fc, x, out);
+  for (auto &br : e->ifs)
+    shared_maps_in (fc, br.cond, out);
+}
+
+/* The shared map that nothing has locked that the statement S changes,
+   when S is one of the statements that lock it by themselves for their
+   whole run: an assignment to an element, `++`, `--` and `<<` on one,
+   and `delete` and `clear`.  */
+
+static bool
+self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
+{
+  auto element = [&] (Expr *x) {
+    while (x)
+      {
+	if (x->kind == E_INDEX && !(x->b && x->b->kind == E_RANGE)
+	    && unlocked_shared_map (fc, x->a, blk, name))
+	  return true;
+	if (x->kind != E_INDEX && x->kind != E_SELECTOR && x->kind != E_PAREN)
+	  return false;
+	x = x->a;
+      }
+    return false;
+  };
+  if (s->kind == S_ASSIGN)
+    {
+      for (Expr *l : s->lhs)
+	if (element (l))
+	  return true;
+      return false;
+    }
+  if (s->kind != S_EXPR || !s->expr)
+    return false;
+  Expr *e = s->expr;
+  if (e->kind == E_POSTFIX || (e->kind == E_INFIX && e->op == T_SHL))
+    return element (e->a);
+  return e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
+	 && (e->a->name == "delete" || e->a->name == "clear")
+	 && unlocked_shared_map (fc, e->a->a, blk, name);
+}
+
+/* Lower the statement S if it uses shared maps that nothing has locked
+   in a way that needs it: a statement uses one at most, and a statement
+   that changes one locks it for its whole run.  */
+
+static bool
+lower_shared_map_stmt (FnCtx &fc, Stmt *s)
+{
+  if (fc.discard)
+    return false;
+  std::vector<std::pair<std::string, location_t> > maps;
+  switch (s->kind)
+    {
+    case S_EXPR:
+    case S_DECL:
+    case S_ASSIGN:
+    case S_RETURN:
+      for (Expr *x : s->lhs)
+	shared_maps_in (fc, x, maps);
+      for (Expr *x : s->rhs)
+	shared_maps_in (fc, x, maps);
+      shared_maps_in (fc, s->expr, maps);
+      break;
+    default:
+      return false;
+    }
+  if (maps.size () > 1)
+    {
+      error_at (maps[1].second, "%qs is %<shared%> and cannot be locked "
+		"automatically while %qs is; use %<lock %s, %s {...}%> or a "
+		"separate statement", maps[1].first.c_str (),
+		maps[0].first.c_str (), maps[0].first.c_str (),
+		maps[1].first.c_str ());
+      /* A declaration only reads them, one by one: let it declare what it
+	 declares.  */
+      return s->kind != S_DECL;
+    }
+  tree blk;
+  std::string name;
+  if (maps.empty () || !self_locking_write (fc, s, &blk, &name))
+    return false;
+  with_shared_locked (fc, blk, name, false, [&] () {
+    lower_stmt (fc, s);
+    return Value (build_empty_stmt (s->loc), bt.void_);
+  });
+  return true;
+}
+
 void
 lower_stmt (FnCtx &fc, Stmt *s)
 {
+  if (lower_shared_map_stmt (fc, s))
+    return;
   location_t saved_loc = input_location;
   if (s->loc != UNKNOWN_LOCATION)
     input_location = s->loc;

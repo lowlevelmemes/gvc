@@ -1150,8 +1150,9 @@ locked_shared (FnCtx &fc, const std::string &name)
 
 /* As the official V compiler has it, a shared struct or array, named N, is
    used only in a lock or rlock block, which the code is in if N is locked;
-   shared maps and channels lock themselves for one operation.  Returns
-   false after reporting an error.  */
+   as V's documentation has it, so is a shared map, but for the single
+   operations on it that lock it by themselves.  Returns false after
+   reporting an error.  */
 
 static bool
 shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc)
@@ -1159,11 +1160,102 @@ shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc)
   if (fc.discard || locked_shared (fc, n))
     return true;
   VType *u = unalias (t);
-  if (u->kind == TK_MAP || u->kind == TK_CHAN)
+  if (u->kind == TK_CHAN)
     return true;
-  error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
-	    "%<rlock%> block", n.c_str ());
+  if (u->kind == TK_MAP)
+    error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
+		   "%<rlock%> block here: only single operations on a "
+		   "shared map lock it by themselves", n.c_str ());
+  else
+    error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
+		   "%<rlock%> block", n.c_str ());
   return false;
+}
+
+/* Whether a struct of the program has a shared field named NAME.  */
+
+static bool
+shared_field_name_p (const std::string &name)
+{
+  static std::set<std::string> names;
+  static size_t indexed_types = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->types.size ();
+  if (n != indexed_types)
+    {
+      names.clear ();
+      std::vector<VType *> structs;
+      for (Module *m : comp.module_order)
+	for (auto &kv : m->types)
+	  if (kv.second && kv.second->kind == TK_STRUCT && kv.second->st
+	      && !kv.second->is_generic_template)
+	    structs.push_back (kv.second);
+      for (VType *t : structs)
+	{
+	  resolve_struct (t);
+	  for (auto &f : t->st->fields)
+	    if (f.type && unalias (f.type)->kind == TK_SHARED)
+	      names.insert (f.name);
+	}
+      indexed_types = n;
+    }
+  return names.count (name) > 0;
+}
+
+/* Whether X is a shared map that nothing has locked: a variable, a
+   global, or a field of one.  Sets *BLK to its shared block pointer and
+   *NAME to how lock blocks name it.  */
+
+bool
+unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name)
+{
+  while (x && x->kind == E_PAREN)
+    x = x->a;
+  if (!x || (x->kind != E_IDENT && x->kind != E_SELECTOR)
+      || (x->kind == E_SELECTOR && !shared_field_name_p (x->name)))
+    return false;
+  std::string path;
+  if (!expr_path (x, path) || path[0] == '*' || locked_shared (fc, path))
+    return false;
+  Expr *root = x;
+  while (root->kind != E_IDENT)
+    {
+      if (root->kind != E_SELECTOR && root->kind != E_PAREN)
+	return false;
+      root = root->a;
+    }
+  LocalVar *rlv = fc.lookup_var (root->name);
+  GlobalInfo *rg = rlv || !fc.mod ? nullptr : find_global (fc.mod, root->name);
+  if (!rlv && !rg)
+    return false;
+  VType *t = nullptr;
+  if (x->kind == E_IDENT)
+    {
+      if (rlv ? !rlv->is_shared : !rg->is_shared)
+	return false;
+      t = rlv ? rlv->type : rg->type->elem;
+    }
+  else
+    {
+      VType *ot = expr_static_type (fc, x->a);
+      while (ot && unalias (ot)->kind == TK_PTR)
+	ot = unalias (ot)->elem;
+      VType *st = ot ? unalias (ot) : nullptr;
+      if (!st || st->kind != TK_STRUCT || !st->st)
+	return false;
+      resolve_struct (st);
+      for (auto &f : st->st->fields)
+	if (f.name == x->name && unalias (f.type)->kind == TK_SHARED)
+	  t = unalias (f.type)->elem;
+    }
+  if (!t || unalias (t)->kind != TK_MAP)
+    return false;
+  std::string n;
+  if (!shared_block (fc, x, blk, &n))
+    return false;
+  *name = path;
+  return true;
 }
 
 /* The field F that the selector E reads, when it is shared: its value,
@@ -1191,6 +1283,33 @@ shared_field_value (FnCtx &fc, Expr *e, Value f)
   r.lvalue = true;
   r.is_mut = true;
   return r;
+}
+
+/* The shared map that the operation E reads when it is one of those that
+   lock a shared map by themselves, or null.  */
+
+static Expr *
+self_locking_read (Expr *e)
+{
+  switch (e->kind)
+    {
+    case E_INDEX:
+      return e->b && e->b->kind == E_RANGE ? nullptr : e->a;
+    case E_INFIX:
+      return e->op == K_IN || e->op == T_NOT_IN ? e->b : nullptr;
+    case E_SELECTOR:
+      return e->name == "len" ? e->a : nullptr;
+    case E_CALL:
+      if (e->a && e->a->kind == E_SELECTOR
+	  && (e->a->name == "keys" || e->a->name == "values"
+	      || e->a->name == "clone"))
+	return e->a->a;
+      return nullptr;
+    case E_OR:
+      return e->a && e->a->kind == E_INDEX ? e->a->a : nullptr;
+    default:
+      return nullptr;
+    }
 }
 
 static Value
@@ -4216,6 +4335,16 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     if (ctfe_lower (fc, e, &cv))
       return cv;
   }
+  /* A single read of a shared map locks it by itself.  */
+  if (Expr *m = self_locking_read (e))
+    {
+      tree blk;
+      std::string name;
+      if (!fc.discard && unlocked_shared_map (fc, m, &blk, &name))
+	return with_shared_locked (fc, blk, name, true, [&] () {
+	  return lower_expr (fc, e, expected);
+	});
+    }
   location_t saved = input_location;
   if (e->loc != UNKNOWN_LOCATION)
     input_location = e->loc;

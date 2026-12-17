@@ -1160,6 +1160,44 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
   return false;
 }
 
+/* Lower with LOWER what runs with the shared BLK, which lock blocks name
+   NAME, locked for reading or writing, as an operation on a shared map
+   does that locks the map by itself.  */
+
+Value
+with_shared_locked (FnCtx &fc, tree blk, const std::string &name, bool read,
+		    const std::function<Value ()> &lower)
+{
+  blk = save_to_tmp (fc, blk);
+  tree mtx = component (build_simple_mem_ref (blk), "mtx");
+  fc.add (build_call_n (rt (read ? "__v_mutex_rlock" : "__v_mutex_lock"), 1,
+			mtx));
+  fc.push_stmts ();
+  fc.push_scope ();
+  tree val = component (build_simple_mem_ref (blk), "val");
+  fc.scopes.back ().locked[name] = save_to_tmp (fc,
+						build_fold_addr_expr (val));
+  Value v = lower ();
+  tree res = NULL_TREE;
+  if (v.ok () && v.t && v.type->kind != TK_VOID && !v.noreturn)
+    {
+      res = fc.tmp_for (v.type);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, v.t));
+    }
+  else if (v.ok () && v.t)
+    fc.add (v.t);
+  fc.pop_scope ();
+  tree body = fc.pop_stmts ();
+  tree unlock = build_call_n (rt (read ? "__v_mutex_runlock"
+				  : "__v_mutex_unlock"), 1, mtx);
+  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, body, unlock));
+  if (!v.ok ())
+    return v;
+  if (res)
+    return Value (res, v.type);
+  return Value (build_empty_stmt (UNKNOWN_LOCATION), bt.void_);
+}
+
 Value
 lower_lock (FnCtx &fc, Expr *e, VType *expected)
 {

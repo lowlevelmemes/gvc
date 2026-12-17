@@ -633,6 +633,14 @@ of the callees that a call may call, and takes the functions that a
 function value may be to keep what they take by reference.  A reference
 passes its value, so a local that is one stays where it is.
 
+Single operations on a @code{shared} map lock it by themselves, as V's
+documentation describes: a statement that changes the map, for the whole
+statement, and a read, for the read, for shared variables, parameters,
+globals and struct fields alike.  As the documentation has it, other uses
+need an explicit @code{lock} or @code{rlock} block, iterating over the
+map and @code{if} guards on its elements included, and so does a
+statement that uses two shared maps.
+
 @section Library
 @cindex standard library
 
