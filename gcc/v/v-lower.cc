@@ -803,6 +803,8 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
   return fc.declare (name, t, v, is_mut, loc);
 }
 
+static void begin_before_vinit (FnCtx &fc, FnInfo *f);
+
 /* Emit the body of the V function F.  */
 
 void
@@ -911,6 +913,7 @@ emit_fn_body (FnInfo *f)
   /* The body.  */
   fc.push_scope ();
   fc.fn_body_stmts = &f->decl->body->stmts;
+  begin_before_vinit (fc, f);
   begin_recover (fc, f->decl->body);
   lower_stmts (fc, f->decl->body->stmts, 0);
   fc.pop_scope ();
@@ -1189,6 +1192,8 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 	  size_t n0 = fc.fn_defers.size ();
 	  fc.push_stmts ();
 	  lower_stmt (fc, s);
+	  if (s == fc.before_vinit_end)
+	    fc.before_vinit = false;
 	  if (fc.fn_defers.size () == n0)
 	    {
 	      fc.add (fc.pop_stmts ());
@@ -1212,6 +1217,8 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 	  return;
 	}
       lower_stmt (fc, s);
+      if (s == fc.before_vinit_end)
+	fc.before_vinit = false;
     }
 }
 
@@ -1986,6 +1993,9 @@ lower_stmt (FnCtx &fc, Stmt *s)
       }
     case S_GOTO:
       {
+	if (fc.before_vinit && fc.before_vinit_end && !fc.discard)
+	  error_at (s->loc, "%<goto%> cannot be used before the call of "
+		    "%<C._vinit_caller()%>, which it could skip");
 	tree &l = fc.labels[s->label];
 	if (!l)
 	  {
@@ -2572,6 +2582,84 @@ global_value (GlobalInfo *g)
   return g->var;
 }
 
+/* Lower in FC, into *OUT, the value that initializes the global G: its
+   initializer, or without one, the defaults of its fields if it is a
+   struct, as T{} has them, or else its zero value.  Return false if G
+   starts out as all zero bits, which needs no initialization.  */
+
+static bool
+global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
+{
+  GlobalDecl *gd = g->decl;
+  VType *ugt = unalias (g->type);
+  if (gd->value
+      || (ugt && ugt->kind == TK_STRUCT && !ugt->is_c && ugt->st
+	  && !ugt->st->is_noinit))
+    {
+      Value v;
+      if (gd->value)
+	v = lower_expr (fc, gd->value, g->type);
+      else
+	{
+	  Expr fake;
+	  fake.kind = E_STRUCT_INIT;
+	  fake.loc = gd->loc;
+	  v = lower_struct_init (fc, &fake, g->type);
+	}
+      *out = convert_to (fc, v, g->type, gd->loc);
+      return true;
+    }
+  Value z = zero_val (g->type);
+  if (!z.ok ()
+      || (TREE_CODE (z.t) == CONSTRUCTOR && CONSTRUCTOR_NELTS (z.t) == 0)
+      || integer_zerop (z.t))
+    return false;
+  *out = z;
+  return true;
+}
+
+/* Whether the value V, which initializes the variable VAR, is constant
+   data that VAR can have statically.  */
+
+static bool
+static_initializer_p (const Value &v, tree var)
+{
+  return v.ok () && !TREE_SIDE_EFFECTS (v.t)
+	 && initializer_constant_valid_p (v.t, TREE_TYPE (var)) != NULL_TREE;
+}
+
+/* Whether the initialization of its module sets the initial value of the
+   global G at run time, rather than G having it statically.  */
+
+static bool
+global_run_time_init (GlobalInfo *g)
+{
+  resolve_global (g);
+  if (g->run_time_init >= 0)
+    return g->run_time_init;
+  bool rti;
+  if (g->is_c_extern || !g->var)
+    rti = false;
+  else if (g->is_shared)
+    rti = true;
+  else
+    {
+      FnCtx fc;
+      fc.mod = g->mod;
+      fc.file = g->decl->file;
+      fc.discard = true;
+      fc.push_scope ();
+      fc.push_stmts ();
+      Value v;
+      bool init = global_initial_value (fc, g, &v);
+      tree st = fc.pop_stmts ();
+      rti = init && !(tsi_end_p (tsi_start (st))
+		      && static_initializer_p (v, g->var));
+    }
+  g->run_time_init = rti;
+  return rti;
+}
+
 /* Names referenced by an expression (for constant initialization
    order).  */
 
@@ -2715,61 +2803,28 @@ emit_module_init (Module *m)
 			      build_call_n (rt ("__v_mutex_new"), 0)));
 	      continue;
 	    }
-	  VType *ugt = unalias (g->type);
-	  if (gd->value
-	      || (ugt && ugt->kind == TK_STRUCT && !ugt->is_c
-		  && ugt->st && !ugt->st->is_noinit))
+	  Value v;
+	  if (!global_initial_value (fc, g, &v) || !v.ok ())
+	    continue;
+	  /* Numeric, null and constant aggregate initializers are static,
+	     so that code that runs before the module is initialized, such
+	     as a kernel's early code (see @[before_vinit]), and the loader of
+	     the program, which reads requests stored in a linker section,
+	     can use them; the initialization of the module then keeps what
+	     that code changed.  */
+	  if (static_initializer_p (v, g->var))
 	    {
-	      /* Without an initializer, a struct starts out with the
-		 defaults of its fields, as T{} does.  */
-	      Value v;
-	      if (gd->value)
-		v = lower_expr (fc, gd->value, g->type);
-	      else
-		{
-		  Expr fake;
-		  fake.kind = E_STRUCT_INIT;
-		  fake.loc = gd->loc;
-		  v = lower_struct_init (fc, &fake, g->type);
-		}
-	      v = convert_to (fc, v, g->type, gd->loc);
-	      if (v.ok ())
-		{
-		  /* Numeric, null and constant aggregate initializers are
-		     static, so that code that runs before the module is
-		     initialized, such as a kernel's early code, and the
-		     loader of the program, which reads requests stored in
-		     a linker section, can use them; the initialization of
-		     the module then keeps what that code changed.  */
-		  if (!TREE_SIDE_EFFECTS (v.t)
-		      && initializer_constant_valid_p (v.t,
-						       TREE_TYPE (g->var)))
-		    DECL_INITIAL (g->var) = v.t;
-		  else
-		    {
-		      if (find_attr (gd->attrs, "cinit"))
-			error_at (gd->loc, "the initializer of %<@[cinit]%> "
-				  "global %qs is not constant",
-				  gd->name.c_str ());
-		      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var),
-				      g->var, v.t));
-		    }
-		}
+	      DECL_INITIAL (g->var) = v.t;
+	      continue;
 	    }
-	  else
-	    {
-	      Value z = zero_val (g->type);
-	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
-			       && CONSTRUCTOR_NELTS (z.t) == 0)
-		  && !integer_zerop (z.t))
-		{
-		  if (initializer_constant_valid_p (z.t, TREE_TYPE (g->var)))
-		    DECL_INITIAL (g->var) = z.t;
-		  else
-		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var,
-				    z.t));
-		}
-	    }
+	  if (find_attr (gd->attrs, "cinit"))
+	    error_at (gd->loc, "the initializer of %<@[cinit]%> global %qs "
+		      "is not constant", gd->name.c_str ());
+	  /* @[before_vinit] code was told that the global is static.  */
+	  if (g->run_time_init == 0)
+	    internal_error ("global %qs was taken to be initialized "
+			    "statically", gd->name.c_str ());
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var, v.t));
 	}
   fc.file = m->files.empty () ? nullptr : m->files[0];
   /* Compile-time evaluation does not run the init() functions.  */
@@ -2793,6 +2848,46 @@ void
 lower_module_init (Module *m)
 {
   emit_module_init (m);
+}
+
+/* The run-time initialization mode: the garbage collector, and in bit 8,
+   whether the program has debug information (for panic reports).  */
+
+static int
+rt_init_mode ()
+{
+  return flag_v_gc_mode | (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0);
+}
+
+/* _vinit_caller and _vcleanup_caller, which initialize and clean up the
+   run time and the modules of the program for programs that start
+   elsewhere than in a C main() (shared libraries, freestanding code).  */
+
+static void
+emit_init_callers (Module *m)
+{
+  tree vfn = build_function_type_list (void_type_node, NULL_TREE);
+  tree ic = new_function ("_vinit_caller", vfn, false);
+  DECL_WEAK (ic) = 1;
+  current_function_decl = ic;
+  allocate_struct_function (ic, false);
+  tree ib = alloc_stmt_list ();
+  append_to_statement_list_force
+    (build_call_n (rt ("__v_rt_init"), 3, integer_zero_node,
+		   null_pointer_node,
+		   build_int_cst (integer_type_node, rt_init_mode ())), &ib);
+  append_to_statement_list_force (build_module_init_call (m), &ib);
+  std::vector<tree> v2;
+  finish_function (ic, ib, v2);
+  tree cc = new_function ("_vcleanup_caller", vfn, false);
+  DECL_WEAK (cc) = 1;
+  current_function_decl = cc;
+  allocate_struct_function (cc, false);
+  tree cb = alloc_stmt_list ();
+  append_to_statement_list_force (build_call_n (rt ("__v_rt_cleanup"), 0),
+				  &cb);
+  std::vector<tree> v3;
+  finish_function (cc, cb, v3);
 }
 
 /* The C entry point.  */
@@ -2821,13 +2916,10 @@ emit_main (Module *m, FnInfo *vmain)
   allocate_struct_function (fndecl, false);
   std::vector<tree> vars;
   tree body = alloc_stmt_list ();
-  /* Bit 8: the program has debug information (for panic reports).  */
-  int gc_mode = flag_v_gc_mode
-		| (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0);
   append_to_statement_list_force
     (build_call_n (rt ("__v_rt_init"), 3, pargc,
 		   fold_convert (ptr_type_node, pargv),
-		   build_int_cst (integer_type_node, gc_mode)), &body);
+		   build_int_cst (integer_type_node, rt_init_mode ())), &body);
   append_to_statement_list_force (build_module_init_call (m), &body);
   if (vmain)
     append_to_statement_list_force (build_call_n (get_fn_decl (vmain), 0),
@@ -2840,31 +2932,7 @@ emit_main (Module *m, FnInfo *vmain)
 	     build2 (MODIFY_EXPR, integer_type_node, res,
 		     integer_zero_node)), &body);
   finish_function (fndecl, body, vars);
-
-  /* _vinit_caller / _vcleanup_caller for programs that start elsewhere
-     (shared libraries, freestanding code).  */
-  tree vfn = build_function_type_list (void_type_node, NULL_TREE);
-  tree ic = new_function ("_vinit_caller", vfn, false);
-  DECL_WEAK (ic) = 1;
-  current_function_decl = ic;
-  allocate_struct_function (ic, false);
-  tree ib = alloc_stmt_list ();
-  append_to_statement_list_force
-    (build_call_n (rt ("__v_rt_init"), 3, integer_zero_node,
-		   null_pointer_node,
-		   build_int_cst (integer_type_node, gc_mode)), &ib);
-  append_to_statement_list_force (build_module_init_call (m), &ib);
-  std::vector<tree> v2;
-  finish_function (ic, ib, v2);
-  tree cc = new_function ("_vcleanup_caller", vfn, false);
-  DECL_WEAK (cc) = 1;
-  current_function_decl = cc;
-  allocate_struct_function (cc, false);
-  tree cb = alloc_stmt_list ();
-  append_to_statement_list_force (build_call_n (rt ("__v_rt_cleanup"), 0),
-				  &cb);
-  std::vector<tree> v3;
-  finish_function (cc, cb, v3);
+  emit_init_callers (m);
 }
 
 /* Test mode: a main that runs every test_ function.  */
@@ -3089,6 +3157,9 @@ compile_files (unsigned n, const char **names)
 	/* A program without `fn main` and without top level statements
 	   does nothing (V's implicit main).  */
 	emit_main (m, nullptr);
+      else if (!vmain)
+	/* A program that starts elsewhere, such as a kernel.  */
+	emit_init_callers (m);
     }
   emit_pending ();
 }
@@ -3199,6 +3270,239 @@ check_deprecation_attrs (const Attrs &attrs)
     warning_at (da->loc, OPT_Wdeprecated_declarations,
 		"%<@[deprecated_after]%> is only valid, in the presence of a "
 		"%<@[deprecated]%> attribute");
+}
+
+/* ---------------------------------------------------------------------
+   @[before_vinit]: code that runs before the V run time is initialized, such
+   as that of a kernel's entry point, which sets up the memory allocator
+   before it calls C._vinit_caller(), and the functions that such code
+   calls.  It may call only @[before_vinit] functions and C functions, use
+   only the globals and constants that the initialization of the modules
+   does not set, and not what needs the run time, such as the allocation of
+   memory.  */
+
+FnCtx *current_fc;
+
+/* Whether F, or the generic function that F is an instance of, is
+   @[before_vinit].  */
+
+bool
+fn_is_before_vinit (FnInfo *f)
+{
+  FnDecl *d = f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  return d && find_attr (d->attrs, "before_vinit");
+}
+
+/* Whether FC lowers @[before_vinit] code, which is checked.  */
+
+static bool
+before_vinit_code_p (FnCtx &fc)
+{
+  return fc.before_vinit && !fc.discard;
+}
+
+/* Whether nothing was reported at LOC yet: a construct that needs the run
+   time several times is reported once.  */
+
+static bool
+before_vinit_first_report (location_t loc)
+{
+  static std::set<location_t> reported;
+  return reported.insert (loc).second;
+}
+
+static std::string
+before_vinit_fn_name (FnInfo *f)
+{
+  std::string n;
+  if (f->recv && !f->is_static_method)
+    n = (f->recv->decl ? f->recv->decl->name : f->recv->name) + "."
+	+ f->name;
+  else if (f->is_static_method && f->decl)
+    n = f->decl->static_type + "." + f->name;
+  else
+    n = f->name;
+  if (f->mod && f->mod != comp.builtin && f->mod->path != "main")
+    n = f->mod->name + "." + n;
+  return n;
+}
+
+/* Statement S is a call of C._vinit_caller(), which initializes the run
+   time.  */
+
+static bool
+vinit_call_p (Stmt *s)
+{
+  if (s->kind != S_EXPR || !s->expr || s->expr->kind != E_CALL)
+    return false;
+  Expr *c = s->expr->a;
+  return c && c->kind == E_SELECTOR && c->a && c->a->kind == E_IDENT
+	 && c->a->name == "C" && c->name == "_vinit_caller"
+	 && s->expr->args.empty ();
+}
+
+/* FC lowers the body of F: if F is @[before_vinit], its body is
+   @[before_vinit] code, up to the statement that calls C._vinit_caller(), if
+   any.  Check that the glue functions that panics call are
+   @[before_vinit].  */
+
+static void
+begin_before_vinit (FnCtx &fc, FnInfo *f)
+{
+  /* A freestanding program provides the glue of the run time, through
+     which panics print their message and end the program, also when they
+     happen before the run time is initialized.  */
+  if (const Attr *exp = find_attr (f->decl->attrs, "export"))
+    if ((exp->arg == "__v_glue_write" || exp->arg == "__v_glue_exit")
+	&& !fn_is_before_vinit (f))
+      error_at (f->decl->loc, "%qs, which is exported as %qs, must be "
+		"%<@[before_vinit]%>, as panics call it, also before the V "
+		"run time is initialized", before_vinit_fn_name (f).c_str (),
+		exp->arg.c_str ());
+  if (!fn_is_before_vinit (f))
+    return;
+  fc.before_vinit = true;
+  for (Stmt *s : f->decl->body->stmts)
+    if (vinit_call_p (s))
+      {
+	fc.before_vinit_end = s;
+	break;
+      }
+}
+
+/* A call of the V function F at LOC.  */
+
+void
+before_vinit_check_call (FnCtx &fc, FnInfo *f, location_t loc)
+{
+  if (!before_vinit_code_p (fc) || !f || f->is_c || f->is_builtin_intrinsic
+      || fn_is_before_vinit (f) || !before_vinit_first_report (loc))
+    return;
+  std::string n = before_vinit_fn_name (f);
+  error_at (loc, "%<@[before_vinit]%> code cannot call %qs, which is not "
+	    "%<@[before_vinit]%>", n.c_str ());
+  FnDecl *d = f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  if (d)
+    inform (d->loc, "%qs is declared here", n.c_str ());
+}
+
+/* A call through a function value or an interface (WHAT) at LOC, whose
+   callee is not known.  */
+
+void
+before_vinit_check_indirect (FnCtx &fc, location_t loc, const char *what)
+{
+  if (before_vinit_code_p (fc) && before_vinit_first_report (loc))
+    error_at (loc, "%<@[before_vinit]%> code cannot call %s, as it cannot be "
+	      "known to be %<@[before_vinit]%>", what);
+}
+
+/* A use of the constant C at LOC.  */
+
+void
+before_vinit_check_const (FnCtx &fc, ConstInfo *c, location_t loc)
+{
+  if (!before_vinit_code_p (fc) || c->folded || c->is_static
+      || is_error (c->type) || !before_vinit_first_report (loc))
+    return;
+  error_at (loc, "%<@[before_vinit]%> code cannot use the constant %qs, whose "
+	    "value is set at run time", c->decl->name.c_str ());
+}
+
+/* A use of the global G at LOC.  */
+
+void
+before_vinit_check_global (FnCtx &fc, GlobalInfo *g, location_t loc)
+{
+  if (!before_vinit_code_p (fc) || g->is_c_extern || is_error (g->type))
+    return;
+  if (g->mod && g->mod->has_init_fn)
+    {
+      if (before_vinit_first_report (loc))
+	error_at (loc, "%<@[before_vinit]%> code cannot use the global %qs, "
+		  "which the %<init()%> function of its module may set",
+		  g->decl->name.c_str ());
+      return;
+    }
+  if (global_run_time_init (g) && before_vinit_first_report (loc))
+    error_at (loc, "%<@[before_vinit]%> code cannot use the global %qs, whose "
+	      "initial value is set at run time", g->decl->name.c_str ());
+}
+
+/* What @[before_vinit] code that uses the run-time function NAME does, and
+   why it cannot, for an error message; empty if that is not known; null if
+   @[before_vinit] code can use NAME: comparisons, searches, copies and
+   slices of arrays, type tests, powers, and the panics, the failed
+   assertions and exit(), which end the program.  */
+
+static const char *
+rt_before_vinit_use (const char *name)
+{
+  static const char *const ok[] = {
+    "__v_panic", "__v_panic_at", "__v_panic_index", "__v_panic_slice",
+    "__v_panic_substr", "__v_panic_div0", "__v_panic_mod0", "__v_panic_as",
+    "__v_panic_none", "__v_panic_err", "__v_assert_failed", "__v_exit",
+    "__v_str_enter", "__v_str_leave", "__v_string_eq", "__v_string_cmp",
+    "__v_string_hash", "__v_array_slice", "__v_array_slice_gated",
+    "__v_array_eq_bytes", "__v_array_index_bytes", "__v_copy",
+    "__v_iface_is", "__v_ipow", "__v_upow", "__v_fpow", nullptr
+  };
+  for (const char *const *p = ok; *p; p++)
+    if (strcmp (*p, name) == 0)
+      return nullptr;
+  static const struct { const char *prefix, *use; } uses[] = {
+    { "__v_alloc", "allocate memory" },
+    { "__v_realloc", "allocate memory" },
+    { "__v_memdup", "allocate memory" },
+    { "__v_closure_alloc", "make a closure, as that allocates memory" },
+    { "__v_free", "free memory" },
+    { "__v_print", "print, as that needs the V run time" },
+    { "__v_string_slice", "slice a string, as that allocates memory" },
+    { "__v_fmt_", "format a value, as that allocates memory" },
+    { "__v_string_", "make a string, as that allocates memory" },
+    { "__v_runes_to_string", "make a string, as that allocates memory" },
+    { "__v_bytes_to_string", "make a string, as that allocates memory" },
+    { "__v_array_", "make or change a dynamic array, as that can allocate "
+		    "memory" },
+    { "__v_map_", "use a map, as that allocates memory" },
+    { "__v_iface_cast", "cast an interface, as that allocates memory" },
+    { "__v_thread_", "start or wait for a thread, as that needs the V run "
+		     "time" },
+    { "__v_mutex_", "lock shared data, as that needs the V run time" },
+    { "__v_chan_", "use a channel, as that needs the V run time" },
+    { "__v_recover", "recover from panics, as that needs the V run time" },
+    { "__v_panic_end", "recover from panics, as that needs the V run time" },
+    { "__v_panic_resume", "recover from panics, as that needs the V run "
+			  "time" },
+    { nullptr, nullptr }
+  };
+  for (auto *u = uses; u->prefix; u++)
+    if (strncmp (name, u->prefix, strlen (u->prefix)) == 0)
+      return u->use;
+  size_t n = strlen (name);
+  if (n > 4 && strcmp (name + n - 4, "_str") == 0)
+    return "format a value, as that allocates memory";
+  return "";
+}
+
+/* The code being lowered uses the run-time function NAME (see rt).  */
+
+void
+before_vinit_check_rt (const char *name)
+{
+  FnCtx *fc = current_fc;
+  if (!fc || !before_vinit_code_p (*fc))
+    return;
+  const char *use = rt_before_vinit_use (name);
+  if (!use || !before_vinit_first_report (input_location))
+    return;
+  if (*use)
+    error_at (input_location, "%<@[before_vinit]%> code cannot %s", use);
+  else
+    error_at (input_location, "%<@[before_vinit]%> code cannot use the V "
+	      "run-time function %qs", name);
 }
 
 } // namespace vfe

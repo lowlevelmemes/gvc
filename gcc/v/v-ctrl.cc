@@ -1129,6 +1129,7 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 	if (GlobalInfo *g = find_global (fc.mod, x->name))
 	  if (g->is_shared)
 	    {
+	      before_vinit_check_global (fc, g, x->loc);
 	      *blk = g->var;
 	      *name = x->name;
 	      return true;

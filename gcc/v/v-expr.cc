@@ -1287,6 +1287,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
       resolve_const (c);
       if (is_error (c->type))
 	return error_value ();
+      before_vinit_check_const (fc, c, e->loc);
       if (c->folded)
 	{
 	  /* Re-type untyped literals with the expected type.  */
@@ -1310,6 +1311,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
       {
 	if (is_error (g->type))
 	  return error_value ();
+	before_vinit_check_global (fc, g, e->loc);
 	if (!g->decl || !g->decl->is_const)
 	  if (tree t = ctfe_forbid (fc, e->loc, "use the global variable "
 						+ n))
@@ -1336,6 +1338,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	GlobalInfo *g = find_global (m, n);
 	if (g && !is_error (g->type))
 	  {
+	    before_vinit_check_global (fc, g, e->loc);
 	    if (!g->decl || !g->decl->is_const)
 	      if (tree t = ctfe_forbid (fc, e->loc, "use the global variable "
 						    + n))
@@ -1353,6 +1356,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  if (is_error (g->type))
 	    return error_value ();
+	  before_vinit_check_global (fc, g, e->loc);
 	  if (!g->decl || !g->decl->is_const)
 	    if (tree t = ctfe_forbid (fc, e->loc, "use the global variable "
 						  + n))
@@ -1391,6 +1395,7 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
       resolve_const (c);
       if (is_error (c->type))
 	return error_value ();
+      before_vinit_check_const (fc, c, e->loc);
       if (c->folded)
 	{
 	  if (c->decl && (c->decl->value->kind == E_INT
@@ -1423,6 +1428,7 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
 	}
       if (is_error (g->type))
 	return error_value ();
+      before_vinit_check_global (fc, g, e->loc);
       if (!g->decl || !g->decl->is_const)
 	if (tree t = ctfe_forbid (fc, e->loc, "use the global variable "
 					      + name))

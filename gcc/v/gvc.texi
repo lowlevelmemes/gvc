@@ -457,6 +457,49 @@ is compiled with @option{-fexceptions} and linked with an unwinder (for
 example with @option{-lgcc_eh}), in which case deferred code runs and
 @code{recover} works.
 
+@subheading Code that runs before the run time is initialized
+@cindex @code{@@[before_vinit]}
+@cindex @code{_vinit_caller}
+
+A program without @code{fn main}, such as a kernel whose entry point is
+an exported V function, initializes the run time and its modules itself,
+by calling @code{C._vinit_caller()}, which @command{gvc} defines in such
+a program, as the V documentation has it for shared libraries.  The
+initialization of a module sets the constants and globals whose values
+are not constant data, such as dynamic arrays and the results of calls,
+and runs its @code{init()} function.
+
+The code that runs before that, and the functions that it calls, are
+marked @code{@@[before_vinit]}, and @command{gvc} checks that they do
+not depend on the initialization.  In a @code{@@[before_vinit]}
+function, up to the statement of its body that calls
+@code{C._vinit_caller()}, if any, it reports as errors:
+
+@itemize @bullet
+@item
+calls of V functions and methods that are not @code{@@[before_vinit]},
+and calls of function values and of the methods of interfaces, which
+cannot be known to be;
+@item
+uses of the constants and globals whose values the initialization of
+their modules sets, and of the globals of modules that have an
+@code{init()} function;
+@item
+what needs the run time: allocating memory, as making dynamic arrays,
+maps, closures and strings, and formatting values do, printing, threads,
+channels, locks and @code{recover};
+@item
+@code{goto}, which could skip the call of @code{C._vinit_caller()}.
+@end itemize
+
+@noindent
+Calls of C functions, which @command{gvc} cannot check, constants and
+globals that have their values statically, fixed arrays, string
+literals, and what can panic, such as indexing, are allowed.  As panics
+can happen before the run time is initialized, a V function that the
+program exports as @code{__v_glue_write} or @code{__v_glue_exit}, which
+panics call, must be @code{@@[before_vinit]} too.
+
 @node Compile-time Evaluation
 @chapter Compile-time Evaluation
 @cindex $comptime

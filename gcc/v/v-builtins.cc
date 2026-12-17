@@ -225,6 +225,7 @@ rt_type (char c)
 tree
 rt (const char *name)
 {
+  before_vinit_check_rt (name);
   auto it = rt_cache.find (name);
   if (it != rt_cache.end ())
     return it->second;

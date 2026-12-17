@@ -254,6 +254,7 @@ Value
 call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 		   std::vector<Value> args, location_t loc)
 {
+  before_vinit_check_indirect (fc, loc, "a method of an interface");
   VType *it = unalias (obj.type);
   resolve_iface (it);
   int idx = -1;
@@ -1119,6 +1120,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       f = inst;
     }
   resolve_fn (f);
+  before_vinit_check_call (fc, f, loc);
   tree fndecl = get_fn_decl (f);
   vec<tree, va_gc> *av = NULL;
   if (f->recv && !f->is_static_method)
@@ -1199,6 +1201,7 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
 	return error_value ();
     }
   resolve_fn (f);
+  before_vinit_check_call (fc, f, loc);
   tree fndecl = get_fn_decl (f);
   vec<tree, va_gc> *av = NULL;
   std::vector<std::string> path;
@@ -1246,6 +1249,7 @@ call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
       error_at (loc, "cannot call a value of type %qs", fv.type->name.c_str ());
       return error_value ();
     }
+  before_vinit_check_indirect (fc, loc, "a function value");
   FnInfo tmp;
   tmp.name = "function value";
   tmp.params = ft->params;
@@ -2076,6 +2080,7 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
       resolve_enum (u);
       tree x = save_to_tmp (fc, default_literal (v).t);
       bool is_str = unalias (v.type)->kind == TK_STRING;
+      before_vinit_check_call (fc, comp.builtin->fns["error"], call->loc);
       Value fail = result_error (fc, Value (build_call_n
 					    (get_fn_decl (comp.builtin->fns
 							  ["error"]), 1,

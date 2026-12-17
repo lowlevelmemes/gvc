@@ -256,6 +256,9 @@ struct GlobalInfo
   bool resolving = false;
   bool is_c_extern = false;
   bool is_shared = false;
+  /* Whether the initial value is set at run time, by the initialization
+     of the module: -1 until it is known.  */
+  int run_time_init = -1;
 };
 
 struct FnInfo

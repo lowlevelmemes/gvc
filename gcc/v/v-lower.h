@@ -92,10 +92,19 @@ struct LoopInfo
   tree continue_label = NULL_TREE;
 };
 
+class FnCtx;
+/* The innermost lowering context that exists.  */
+extern FnCtx *current_fc;
+
 /* Lowering context of one function.  */
 class FnCtx
 {
 public:
+  FnCtx () : prev_fc (current_fc) { current_fc = this; }
+  ~FnCtx () { current_fc = prev_fc; }
+  FnCtx (const FnCtx &) = delete;
+  FnCtx &operator= (const FnCtx &) = delete;
+
   FnInfo *fn = nullptr;
   Module *mod = nullptr;
   FileUnit *file = nullptr;
@@ -133,6 +142,11 @@ public:
   std::map<std::string, tree> labels;
   /* For `$res()`.  */
   bool in_defer = false;
+  /* The code being lowered runs before the V run time is initialized: a
+     @[before_vinit] function, up to BEFORE_INIT_END, the statement of its
+     body that calls C._vinit_caller(), if any.  */
+  bool before_vinit = false;
+  Stmt *before_vinit_end = nullptr;
   /* The value of the return statement being lowered.  */
   Expr *return_value = nullptr;
   int anon_counter = 0;
@@ -178,6 +192,9 @@ public:
 
   VType *resolve (TypeRef *t) { return resolve_type (t, tctx ()); }
   VType *subst_type (VType *t) { return substitute (t, subst); }
+
+private:
+  FnCtx *prev_fc;
 };
 
 /* v-lower.cc */
@@ -330,6 +347,14 @@ long long parse_int_text (const std::string &s, bool *ok);
 time_t build_time ();
 void report_field_deprecation (FnCtx &fc, VType *t, const std::string &name,
 			       location_t loc);
+
+/* @[before_vinit] (v-lower.cc).  */
+bool fn_is_before_vinit (FnInfo *f);
+void before_vinit_check_call (FnCtx &fc, FnInfo *f, location_t loc);
+void before_vinit_check_indirect (FnCtx &fc, location_t loc, const char *what);
+void before_vinit_check_const (FnCtx &fc, ConstInfo *c, location_t loc);
+void before_vinit_check_global (FnCtx &fc, GlobalInfo *g, location_t loc);
+void before_vinit_check_rt (const char *name);
 
 
 } // namespace vfe
