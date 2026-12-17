@@ -903,8 +903,8 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   if (e->or_kind != OR_BLOCK)
     {
       /* As with the official V compiler, ? propagates an option and ! a
-	 result, out of a function that returns the same, or out of main,
-	 which panics.  */
+	 result, out of a function that returns the same, or out of main, or
+	 a test function of a test file, which panics.  */
       std::string src = expr_to_string (x);
       if (e->or_kind == OR_PROPAGATE_OPT && t->kind == TK_RESULT)
 	{
@@ -929,6 +929,11 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 			    "an Option", fname);
 	  return error_value ();
 	}
+      if (flag_v_test && fc.fn && !fc.fn->recv && fc.fn->mod == comp.current
+	  && (fc.fn->name.compare (0, 5, "test_") == 0
+	      || fc.fn->name == "testsuite_begin"
+	      || fc.fn->name == "testsuite_end"))
+	in_main = true;
       if (!in_main && t->kind == TK_RESULT && ret->kind != TK_RESULT)
 	{
 	  error_at (e->loc, "to propagate the Result call, %qs must return "
