@@ -1,0 +1,19 @@
+0 p
+0 5
+Shape(Point{
+    name: 'p'
+    x: 0
+})
+[0, 0]
+0
+0
+0
+[]
+Shape(Point{
+    name: 'p'
+    x: 0
+})
+Shape(Point{
+    name: 'p'
+    x: 0
+})

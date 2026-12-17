@@ -119,6 +119,9 @@ official compiler leaves some of those references dangling.
 - `time.load_location` reads the time zones of `ZONEINFO`, of the
   system's database and of the registered loaders, but has no
   `zoneinfo.zip` of a V installation to fall back on.
+- `T{}` of a generic `T` that is a reference to a number or a string
+  refers to a zero value, rather than being the null reference of the
+  official compiler, as safe code has no null references.
 - `strconv.atof_quick` takes the exponents that are out of its tables of
   powers of ten for infinities or zeros, where the official one reads past
   the tables.

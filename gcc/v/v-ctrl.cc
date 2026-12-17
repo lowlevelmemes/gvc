@@ -1882,6 +1882,21 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   };
   if (u->kind == TK_PTR)
     {
+      /* T{} of a generic T that is a reference to a number, a string or
+	 the like: the official compiler makes a null reference, which safe
+	 code has none of, so gvc one to a zero value, but for
+	 -fv-strictly-conforming.  References to aggregates, and to such
+	 references, are allocated.  */
+      VType *pe = unalias (u->elem);
+      if (e->args.empty () && !e->c && !e->positional
+	  && pe->kind != TK_STRUCT && pe->kind != TK_SUM
+	  && pe->kind != TK_ARRAY && pe->kind != TK_FIXED
+	  && pe->kind != TK_MAP && pe->kind != TK_PTR && pe->kind != TK_IFACE)
+	{
+	  if (flag_v_strictly_conforming)
+	    return Value (build_int_cst (gcc_type (t), 0), t);
+	  return heap_box (fc, zero_val (u->elem));
+	}
       /* Short init for a &T parameter: allocate.  */
       Value v = inner (u->elem);
       if (!v.ok ())
@@ -1934,6 +1949,26 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (TREE_TYPE (f), v.t));
 	}
       return Value (build_constructor (gt, ce), t);
+    }
+  /* Sum{}, as with the official compiler: the zero value of its first
+     variant, an allocated one for a reference.  */
+  if (u->kind == TK_SUM && e->args.empty () && !e->c && !e->positional
+      && !sum_variants (u).empty () && sum_variants (u)[0])
+    {
+      VType *v0 = sum_variants (u)[0];
+      const std::vector<std::string> &vn = sum_variant_names (u);
+      bool named = !vn.empty () && !vn[0].empty () && vn[0] != v0->name;
+      if (!named)
+	{
+	  VType *u0 = unalias (v0);
+	  Value z = u0->kind == TK_STRUCT || u0->kind == TK_PTR
+		    || u0->kind == TK_ARRAY || u0->kind == TK_FIXED
+		    || u0->kind == TK_MAP || u0->kind == TK_SUM
+		    ? inner (v0) : zero_val (v0);
+	  if (!z.ok ())
+	    return z;
+	  return convert_to (fc, z, t, e->loc);
+	}
     }
   if (u->kind == TK_SUM || u->kind == TK_IFACE)
     {
