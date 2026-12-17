@@ -588,9 +588,10 @@ load_module (const std::string &path, location_t loc)
    every module of a program, including the modules that do not import
    the module that declares it, as with the official V compiler, which
    compiles the whole program at once.  gvc compiles one module at a
-   time, so it looks for such a global in the directories of the
-   program's modules (those of the -I directories, then those under the
-   directory of the source files), not in the V library.  */
+   time, so it looks for such a global, but for the module main, which
+   imports all the others, in the directories of the program's modules
+   (those of the -I directories, then those under the directory of the
+   source files), not in the V library.  */
 
 static std::map<std::string, std::vector<std::string> > *program_globals;
 
@@ -704,6 +705,17 @@ scan_program_globals (const std::string &dir, const std::string &prefix,
 			  depth + 1);
 }
 
+/* Whether the module being compiled is the program's own, main or a
+   test file, which imports all of the program's other modules, directly
+   or not: they are all loaded, and a global of no loaded module is none
+   of the program's.  */
+
+static bool
+whole_program_loaded ()
+{
+  return comp.current && (comp.current->path == "main" || flag_v_test);
+}
+
 /* Find the globals of the program's modules that are not loaded.  */
 
 static void
@@ -736,6 +748,8 @@ program_declares_global (const std::string &name)
       return true;
   if (comp.current && comp.current->globals.count (name))
     return true;
+  if (whole_program_loaded ())
+    return false;
   scan_program ();
   return program_globals->count (name) != 0;
 }
@@ -746,6 +760,8 @@ program_declares_global (const std::string &name)
 Module *
 load_module_declaring_global (const std::string &name, location_t loc)
 {
+  if (whole_program_loaded ())
+    return nullptr;
   scan_program ();
   auto it = program_globals->find (name);
   if (it == program_globals->end ())
