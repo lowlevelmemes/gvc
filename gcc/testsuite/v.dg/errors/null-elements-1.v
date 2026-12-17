@@ -1,7 +1,7 @@
 // The elements of an array made without init: hold zero values, which for
-// references and interfaces, and structs with reference fields that have
-// no default, would be null references: as the official V compiler warns,
-// such arrays need init:, or unsafe.
+// references, functions and interfaces, and structs with such fields that
+// have no default, would be null: as the official V compiler warns about
+// references and interfaces, such arrays need init:, or unsafe.
 module main
 
 interface Shape {
@@ -41,5 +41,7 @@ fn main() {
 	h := unsafe { []&int{len: 3} }
 	i := []&int{cap: 3}
 	j := []Defaulted{len: 2}
-	println('${a.len} ${b.len} ${c.len} ${d.len} ${e.len} ${f.len} ${g.len} ${h.len} ${i.len} ${j.len}')
+	k := []fn () int{len: 2} // { dg-error "arrays of functions need to be initialized right away" }
+	l := [2]fn () int{} // { dg-error "fixed arrays of functions need to be initialized right away" }
+	println('${a.len} ${b.len} ${c.len} ${d.len} ${e.len} ${f.len} ${g.len} ${h.len} ${i.len} ${j.len} ${k.len} ${l.len}')
 }

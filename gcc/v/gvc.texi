@@ -606,6 +606,13 @@ interfaces, or of structs with reference fields that have no default
 value, with @code{len:} but without @code{init:}, or a fixed array of
 them.
 @item
+Null functions and interfaces, as the official V compiler has it for
+references: an array of functions made that way; an interface field left
+out of a struct literal; reading an interface map value without
+@code{or @{@}}; and a global without an initializer that would start out
+as a null reference, function or interface, or with such a field or
+element (@code{= unsafe @{ nil @}} makes a null one).
+@item
 An @code{asm} block, as inline assembly does what it will with memory.
 @item
 Taking the address of the payload of a sum type that may be modified, or

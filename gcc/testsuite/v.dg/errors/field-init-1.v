@@ -1,6 +1,6 @@
 // As with the official V compiler, a reference or function field without a
 // default value cannot be left out of a struct literal, where it would be
-// null.
+// null; nor can an interface field.
 module main
 
 struct Node {
@@ -10,6 +10,14 @@ struct Node {
 
 struct Handler {
 	cb fn () int
+}
+
+interface Shape {
+	area() int
+}
+
+struct Shaped {
+	s Shape
 }
 
 struct Fine {
@@ -27,10 +35,11 @@ fn main() {
 		v: 1
 	}
 	h := Handler{} // { dg-error "uninitialized 'fn' struct fields are not allowed" }
+	sh := Shaped{} // { dg-error "interface field 'Shaped.s' must be initialized" }
 	f := Fine{}
 	g := Handler{
 		cb: one
 	}
 	m := unsafe { Node{} }
-	println('${n.v} ${voidptr(h.cb)} ${f.o == none} ${g.cb()} ${m.v}')
+	println('${n.v} ${voidptr(h.cb)} ${f.o == none} ${g.cb()} ${m.v} ${voidptr(&sh)}')
 }

@@ -2226,18 +2226,23 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
   return error_value ();
 }
 
-/* As the official V compiler has it, refuse outside unsafe to read a value
-   of the map type MT that is a reference without or {}: the value of a
-   missing key would be null.  Returns false after reporting an error.  */
+/* As the official V compiler has it for references, refuse outside unsafe
+   to read a value of the map type MT that is a reference or an interface
+   without or {}: the value of a missing key would be null.  Returns false
+   after reporting an error.  */
 
 static bool
 pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
 {
-  if (unalias (mt)->kind != TK_MAP || unalias (mt->elem2)->kind != TK_PTR
-      || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+  if (unalias (mt)->kind != TK_MAP || fc.unsafe_depth > 0 || fc.discard
+      || c_interop_code (fc))
     return true;
-  error_at (loc, "accessing a pointer map value requires an %<or {}%> "
-	    "block outside %<unsafe%>");
+  VType *vt = unalias (mt->elem2);
+  if (vt->kind != TK_PTR && vt->kind != TK_IFACE)
+    return true;
+  error_at (loc, "accessing %s map value requires an %<or {}%> block "
+	    "outside %<unsafe%>",
+	    vt->kind == TK_PTR ? "a pointer" : "an interface");
   return false;
 }
 

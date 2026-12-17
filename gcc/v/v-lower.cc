@@ -2905,6 +2905,41 @@ emit_module_init (Module *m)
 	    continue;
 	  GlobalDecl *gd = g->decl;
 	  fc.file = gd->file;
+	  if (!gd->value && !c_interop_code (fc))
+	    {
+	      /* As reference fields must be set in struct literals, a global
+		 that would start out as a null reference, function or
+		 interface needs an initializer.  */
+	      VType *ug = unalias (g->type);
+	      bool array = ug->kind == TK_FIXED;
+	      while (ug->kind == TK_FIXED)
+		ug = unalias (ug->elem);
+	      std::string field, tn = type_name (g->type);
+	      const char *kind = null_zero_kind (ug);
+	      if (kind && !g->is_shared && !array)
+		{
+		  error_at (gd->loc, "the %s global %qs needs an initializer, "
+			    "%<unsafe { nil }%> for a null one", kind,
+			    gd->name.c_str ());
+		  continue;
+		}
+	      if (kind && !g->is_shared)
+		{
+		  error_at (gd->loc, "global %qs needs an initializer: its "
+			    "%s elements would be null; %<unsafe { %s{} }%> "
+			    "keeps them null", gd->name.c_str (), kind,
+			    tn.c_str ());
+		  continue;
+		}
+	      if (zero_struct_null_field (ug, &field, &kind))
+		{
+		  error_at (gd->loc, "global %qs needs an initializer: its %s "
+			    "field %qs would be null; %<unsafe { %s{} }%> "
+			    "keeps it null", gd->name.c_str (), kind,
+			    field.c_str (), tn.c_str ());
+		  continue;
+		}
+	    }
 	  if (g->is_shared)
 	    {
 	      /* Allocate the shared block.  */

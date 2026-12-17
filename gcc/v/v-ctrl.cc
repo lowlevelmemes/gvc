@@ -1896,9 +1896,10 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (!f.def && !u->is_c && fc.unsafe_depth == 0 && !fc.discard
 	      && !c_interop_code (fc))
 	    {
-	      if (ft->kind == TK_PTR)
-		error_at (e->loc, "reference field %<%s.%s%> must be "
-			  "initialized", t->name.c_str (), f.name.c_str ());
+	      if (ft->kind == TK_PTR || ft->kind == TK_IFACE)
+		error_at (e->loc, "%s field %<%s.%s%> must be initialized",
+			  ft->kind == TK_PTR ? "reference" : "interface",
+			  t->name.c_str (), f.name.c_str ());
 	      else if (ft->kind == TK_FN)
 		error_at (e->loc, "uninitialized %<fn%> struct fields are not "
 			  "allowed, since they can result in segfaults; use "
@@ -1978,12 +1979,25 @@ mentions_index (Expr *e)
   return false;
 }
 
-/* Whether the zero value of the struct type U has a null reference: a
-   field that is a reference without a default value, in U or in what it
-   holds by value, named in *FIELD as Struct.field.  */
+/* What a null zero value of type T is, for the error messages: a
+   reference, a function or an interface; null if the zero value of T is
+   not null.  */
 
-static bool
-zero_struct_has_null_ref (VType *u, std::string *field)
+const char *
+null_zero_kind (VType *t)
+{
+  VType *u = unalias (t);
+  return u->kind == TK_PTR ? "reference" : u->kind == TK_FN ? "function"
+	 : u->kind == TK_IFACE ? "interface" : nullptr;
+}
+
+/* Whether the zero value of the struct type U has a null field: a
+   reference, a function or an interface without a default value, in U or
+   in what it holds by value, named in *FIELD as Struct.field, of the kind
+   *KIND (see null_zero_kind).  */
+
+bool
+zero_struct_null_field (VType *u, std::string *field, const char **kind)
 {
   if (!u || u->kind != TK_STRUCT || u->is_c || !u->st)
     return false;
@@ -1995,12 +2009,13 @@ zero_struct_has_null_ref (VType *u, std::string *field)
       VType *ft = unalias (f.type);
       while (ft->kind == TK_FIXED)
 	ft = unalias (ft->elem);
-      if (ft->kind == TK_PTR)
+      if (const char *k = null_zero_kind (ft))
 	{
 	  *field = (u->decl ? u->decl->name : u->name) + "." + f.name;
+	  *kind = k;
 	  return true;
 	}
-      if (zero_struct_has_null_ref (ft, field))
+      if (zero_struct_null_field (ft, field, kind))
 	return true;
     }
   return false;
@@ -2020,7 +2035,8 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
   while (ue->kind == TK_FIXED)
     ue = unalias (ue->elem);
   const char *what = ue->kind == TK_PTR ? "references"
-		     : ue->kind == TK_IFACE ? "interfaces" : nullptr;
+		     : ue->kind == TK_IFACE ? "interfaces"
+		     : ue->kind == TK_FN ? "functions" : nullptr;
   if (what && fixed)
     error_at (loc, "fixed arrays of %s need to be initialized right away "
 	      "(unless inside %<unsafe%>)", what);
@@ -2031,10 +2047,11 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
   else
     {
       std::string field;
-      if (!zero_struct_has_null_ref (ue, &field))
+      const char *kind;
+      if (!zero_struct_null_field (ue, &field, &kind))
 	return true;
-      error_at (loc, "reference field %qs must be initialized (part of "
-		"struct %qs)", field.c_str (),
+      error_at (loc, "%s field %qs must be initialized (part of struct %qs)",
+		kind, field.c_str (),
 		(ue->decl ? ue->decl->name : ue->name).c_str ());
     }
   return false;
