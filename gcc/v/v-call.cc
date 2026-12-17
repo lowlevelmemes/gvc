@@ -974,6 +974,30 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
   return r;
 }
 
+/* As V's documentation has it, a function or a method that @[unsafe] marks
+   is called only in unsafe code.  */
+
+static void
+check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
+{
+  if (fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+    return;
+  FnDecl *d = f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  if (!d || !find_attr (d->attrs, "unsafe"))
+    return;
+  if (f->recv && !f->is_static_method)
+    {
+      VType *r = f->recv;
+      std::string n = (r->decl ? r->decl->name : r->name) + "." + f->name;
+      error_at (loc, "method %qs must be called from an %<unsafe%> block",
+		n.c_str ());
+    }
+  else
+    error_at (loc, "function %qs must be called from an %<unsafe%> block",
+	      f->is_c ? ("C." + f->name).c_str () : f->name.c_str ());
+}
+
 Value
 call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	 location_t loc, VType *expected, Expr *call)
@@ -1121,6 +1145,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
     }
   resolve_fn (f);
   before_vinit_check_call (fc, f, loc);
+  check_unsafe_call (fc, f, loc);
   tree fndecl = get_fn_decl (f);
   vec<tree, va_gc> *av = NULL;
   if (f->recv && !f->is_static_method)
@@ -1202,6 +1227,7 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
     }
   resolve_fn (f);
   before_vinit_check_call (fc, f, loc);
+  check_unsafe_call (fc, f, loc);
   tree fndecl = get_fn_decl (f);
   vec<tree, va_gc> *av = NULL;
   std::vector<std::string> path;
@@ -2749,7 +2775,11 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	}
       if (name == "free" && args.empty () && !is_fixed)
 	{
-	  /* As the official builtin module's array.free.  */
+	  /* As the official builtin module's array.free, which is
+	     @[unsafe].  */
+	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	    error_at (loc, "method %<array.free%> must be called from an "
+		      "%<unsafe%> block");
 	  fc.add (build_call_n (rt ("__v_array_free"), 1, addr_of (fc, r)));
 	  return Value (build_empty_stmt (loc), bt.void_);
 	}

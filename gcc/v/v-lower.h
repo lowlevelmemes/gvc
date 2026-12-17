@@ -359,6 +359,9 @@ void before_vinit_check_const (FnCtx &fc, ConstInfo *c, location_t loc);
 void before_vinit_check_global (FnCtx &fc, GlobalInfo *g, location_t loc);
 void before_vinit_check_rt (const char *name);
 
+/* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
+bool c_interop_code (FnCtx &fc);
+
 /* Aliases of immutable data (v-lower.cc).  */
 void check_alias_write (FnCtx &fc, Expr *lhs);
 

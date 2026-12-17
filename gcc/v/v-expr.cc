@@ -369,7 +369,7 @@ same (VType *a, VType *b)
 /* Whether the code being lowered keeps C's rules for null pointers: that
    of a translated file or of a .c.v file.  */
 
-static bool
+bool
 c_interop_code (FnCtx &fc)
 {
   if (!fc.file)
