@@ -1750,7 +1750,14 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	  {
 	    error_at (t->loc, "fixed array size must be a compile-time "
 			      "integer constant");
-	    n = 0;
+	    n = 1;
+	  }
+	else if (n <= 0)
+	  {
+	    /* The official compiler's wording, field name included.  */
+	    error_at (t->loc, "fixed size cannot be zero or negative "
+			      "(%s: %lld)", "fixed_size", n);
+	    n = 1;
 	  }
 	return fixed_of (e, n);
       }
@@ -2639,6 +2646,33 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 	if (e->args.size () == 1 && e->a && e->a->kind == E_IDENT
 	    && primitive_type (e->a->name))
 	  return const_int_value (e->args[0], ctx, ok);
+	*ok = false;
+	return 0;
+      }
+    case E_COMPTIME_CALL:
+      {
+	/* $d('name', default): the -D value, or the default.  */
+	if (e->name == "d" && e->args.size () == 2
+	    && e->args[0]->kind == E_STRING
+	    && (e->args[1]->kind == E_INT || e->args[1]->kind == E_CHAR
+		|| e->args[1]->kind == E_BOOL))
+	  {
+	    auto it = opts.defines.find (e->args[0]->name);
+	    if (it == opts.defines.end ())
+	      return const_int_value (e->args[1], ctx, ok);
+	    const std::string &val = it->second;
+	    if (e->args[1]->kind == E_BOOL)
+	      return val == "true" || val == "1";
+	    if (e->args[1]->kind == E_CHAR)
+	      {
+		int len;
+		return utf8_decode ((const unsigned char *) val.data (),
+				    val.size (), &len);
+	      }
+	    if (!val.empty () && val[0] == '-')
+	      return -parse_int_literal (val.substr (1), ok);
+	    return parse_int_literal (val, ok);
+	  }
 	*ok = false;
 	return 0;
       }

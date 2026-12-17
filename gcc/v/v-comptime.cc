@@ -1101,18 +1101,36 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  return Value (build_bool (val == "true" || val == "1"), bt.bool_);
 	case E_INT:
 	  {
-	    Expr tmp;
+	    Expr tmp, neg;
 	    tmp.kind = E_INT;
 	    tmp.name = val;
 	    tmp.loc = e->loc;
-	    return lower_expr (fc, &tmp, expected ? expected : bt.i64);
+	    if (!val.empty () && val[0] == '-')
+	      {
+		tmp.name = val.substr (1);
+		neg.kind = E_PREFIX;
+		neg.op = T_MINUS;
+		neg.a = &tmp;
+		neg.loc = e->loc;
+		return lower_expr (fc, &neg, expected ? expected : bt.int_);
+	      }
+	    return lower_expr (fc, &tmp, expected ? expected : bt.int_);
 	  }
 	case E_FLOAT:
 	  {
-	    Expr tmp;
+	    Expr tmp, neg;
 	    tmp.kind = E_FLOAT;
 	    tmp.name = val;
 	    tmp.loc = e->loc;
+	    if (!val.empty () && val[0] == '-')
+	      {
+		tmp.name = val.substr (1);
+		neg.kind = E_PREFIX;
+		neg.op = T_MINUS;
+		neg.a = &tmp;
+		neg.loc = e->loc;
+		return lower_expr (fc, &neg, expected ? expected : bt.f64);
+	      }
 	    return lower_expr (fc, &tmp, expected ? expected : bt.f64);
 	  }
 	case E_CHAR:
