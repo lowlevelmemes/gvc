@@ -29,6 +29,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <sys/syscall.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <limits.h>
@@ -360,6 +361,24 @@ __v_os_listdir (v_string path, int *err)
     }
   closedir (d);
   return a;
+}
+
+uint64_t
+__v_getpid (void)
+{
+  return (uint64_t) getpid ();
+}
+
+uint64_t
+__v_gettid (void)
+{
+  return (uint64_t) syscall (SYS_gettid);
+}
+
+const char *
+__v_strerror (int errnum)
+{
+  return strerror (errnum);
 }
 
 int

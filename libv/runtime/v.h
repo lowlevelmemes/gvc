@@ -115,6 +115,20 @@ void *__v_closure_alloc (v_int size);
 void __v_rt_init (int argc, void *argv, int gc_mode);
 void __v_rt_cleanup (void);
 v_array __v_arguments (void);
+
+/* What the builtin module asks of the process and of the garbage
+   collector: in hosted.c and glue-memory.c for hosted programs, which
+   have them, and in core.c for freestanding ones, which do not.  */
+uint64_t __v_getpid (void);
+uint64_t __v_gettid (void);
+const char *__v_strerror (int errnum);
+v_int __v_input_char (void);
+int __v_gc_is_enabled (void);
+void __v_gc_collect (void);
+void __v_gc_set_enabled (int on);
+void __v_gc_heap_usage (uint64_t out[5]);
+uint64_t __v_gc_memory_use (void);
+void *__v_alloc_uncollectable (v_int size);
 void __v_register_cleanup (void (*fn) (void));
 extern int __v_argc;
 extern char **__v_argv;

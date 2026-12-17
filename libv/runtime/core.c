@@ -623,6 +623,80 @@ __v_glue_utc_offset (int64_t unix_seconds)
   return 0;
 }
 
+/* input_character() of the builtin module: a byte of the standard input,
+   or -1 at its end or without the input glue.  */
+
+v_int
+__v_input_char (void)
+{
+  unsigned char c;
+#ifdef LIBV_CORE
+  if (!__v_glue_read)
+    return -1;
+#endif
+  return __v_glue_read (0, &c, 1) == 1 ? c : -1;
+}
+
+#ifdef LIBV_CORE
+/* A freestanding program has no process, error strings or garbage
+   collector of the run time's.  */
+
+uint64_t
+__v_getpid (void)
+{
+  return 0;
+}
+
+uint64_t
+__v_gettid (void)
+{
+  return 0;
+}
+
+const char *
+__v_strerror (int errnum)
+{
+  (void) errnum;
+  return 0;
+}
+
+int
+__v_gc_is_enabled (void)
+{
+  return 0;
+}
+
+void
+__v_gc_collect (void)
+{
+}
+
+void
+__v_gc_set_enabled (int on)
+{
+  (void) on;
+}
+
+void
+__v_gc_heap_usage (uint64_t out[5])
+{
+  for (int i = 0; i < 5; i++)
+    out[i] = 0;
+}
+
+uint64_t
+__v_gc_memory_use (void)
+{
+  return 0;
+}
+
+void *
+__v_alloc_uncollectable (v_int size)
+{
+  return __v_alloc (size);
+}
+#endif
+
 /* arguments(): the command line arguments, the program name first.  */
 
 v_array
