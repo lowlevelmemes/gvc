@@ -134,6 +134,9 @@ public:
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
   bool discard = false;		/* Throw-away lowering (for typing).  */
+  /* Lowering the zero value of an array element or a global, made without
+     a struct literal, whose null fields are reported as such.  */
+  bool implicit_zero = false;
   /* Closures.  */
   tree static_chain = NULL_TREE;
   /* defer(fn) support.  */

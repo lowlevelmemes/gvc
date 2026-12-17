@@ -1,6 +1,6 @@
-// As with the official V compiler, a reference or function field without a
-// default value cannot be left out of a struct literal, where it would be
-// null; nor can an interface field.
+// As with the official V compiler, a reference field without a default value
+// cannot be left out of a struct literal, where it would be null, also in
+// unsafe code; nor, outside unsafe code, can a function or interface field.
 module main
 
 struct Node {
@@ -40,6 +40,6 @@ fn main() {
 	g := Handler{
 		cb: one
 	}
-	m := unsafe { Node{} }
+	m := unsafe { Node{} } // { dg-error "reference field 'Node.next' must be initialized" }
 	println('${n.v} ${voidptr(h.cb)} ${f.o == none} ${g.cb()} ${m.v} ${voidptr(&sh)}')
 }

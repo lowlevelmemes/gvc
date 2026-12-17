@@ -3888,7 +3888,10 @@ global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
 	  Expr fake;
 	  fake.kind = E_STRUCT_INIT;
 	  fake.loc = gd->loc;
+	  bool saved = fc.implicit_zero;
+	  fc.implicit_zero = true;
 	  v = lower_struct_init (fc, &fake, g->type);
+	  fc.implicit_zero = saved;
 	}
       *out = convert_to (fc, v, g->type, gd->loc);
       return true;
@@ -4106,9 +4109,9 @@ emit_module_init (Module *m)
 			      tn.c_str ());
 		  else
 		    error_at (gd->loc, "global %qs needs an initializer: its "
-			      "%s field %qs would be null; %<unsafe { %s{} }%> "
-			      "keeps it null", gd->name.c_str (), kind,
-			      field.c_str (), tn.c_str ());
+			      "%s field %qs would be null; initialize the "
+			      "field, with %<unsafe { nil }%> for a null one",
+			      gd->name.c_str (), kind, field.c_str ());
 		  continue;
 		}
 	    }

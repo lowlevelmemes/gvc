@@ -39,9 +39,11 @@ fn main() {
 	f := []&int{len: 3, init: &x}
 	g := []Shape{len: 2, init: Square{2}}
 	h := unsafe { []&int{len: 3} }
+	m := unsafe { []Node{len: 2} }
+	n := unsafe { [2]Holder{} }
 	i := []&int{cap: 3}
 	j := []Defaulted{len: 2}
 	k := []fn () int{len: 2} // { dg-error "arrays of functions need to be initialized right away" }
 	l := [2]fn () int{} // { dg-error "fixed arrays of functions need to be initialized right away" }
-	println('${a.len} ${b.len} ${c.len} ${d.len} ${e.len} ${f.len} ${g.len} ${h.len} ${i.len} ${j.len} ${k.len} ${l.len}')
+	println('${a.len} ${b.len} ${c.len} ${d.len} ${e.len} ${f.len} ${g.len} ${h.len} ${i.len} ${j.len} ${k.len} ${l.len} ${m.len} ${n.len}')
 }

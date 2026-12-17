@@ -2007,16 +2007,19 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (u->st->is_union)
 	    continue;
 	  VType *ft = unalias (f.type);
-	  /* As the official V compiler has it, a reference or function
-	     field without a default value cannot be left null.  */
-	  if (!f.def && !u->is_c && fc.unsafe_depth == 0 && !fc.discard
+	  /* As the official V compiler has it, a reference field without a
+	     default value cannot be left null, also in unsafe code; nor,
+	     outside unsafe code, can a function or interface field.  */
+	  if (!f.def && !u->is_c && !fc.discard && !fc.implicit_zero
 	      && !c_interop_code (fc))
 	    {
-	      if (ft->kind == TK_PTR || ft->kind == TK_IFACE)
-		error_at (e->loc, "%s field %<%s.%s%> must be initialized",
-			  ft->kind == TK_PTR ? "reference" : "interface",
-			  t->name.c_str (), f.name.c_str ());
-	      else if (ft->kind == TK_FN)
+	      if (ft->kind == TK_PTR)
+		error_at (e->loc, "reference field %<%s.%s%> must be "
+			  "initialized", t->name.c_str (), f.name.c_str ());
+	      else if (ft->kind == TK_IFACE && fc.unsafe_depth == 0)
+		error_at (e->loc, "interface field %<%s.%s%> must be "
+			  "initialized", t->name.c_str (), f.name.c_str ());
+	      else if (ft->kind == TK_FN && fc.unsafe_depth == 0)
 		error_at (e->loc, "uninitialized %<fn%> struct fields are not "
 			  "allowed, since they can result in segfaults; use "
 			  "%<?fn%> or %<@[required]%> or initialize the field "
@@ -2245,7 +2248,10 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 	      Expr fake;
 	      fake.kind = E_STRUCT_INIT;
 	      fake.loc = e->loc;
+	      bool saved = fc.implicit_zero;
+	      fc.implicit_zero = true;
 	      v = lower_struct_init (fc, &fake, et);
+	      fc.implicit_zero = saved;
 	    }
 	  else
 	    v = zero_val (et);
@@ -2341,7 +2347,10 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       Expr fake;
       fake.kind = E_STRUCT_INIT;
       fake.loc = e->loc;
+      bool saved = fc.implicit_zero;
+      fc.implicit_zero = true;
       init = lower_struct_init (fc, &fake, et);
+      fc.implicit_zero = saved;
     }
   if (init.t)
     {
