@@ -119,6 +119,7 @@ void __v_register_cleanup (void (*fn) (void));
 extern int __v_argc;
 extern char **__v_argv;
 extern int __v_gc_mode;
+extern int __v_free_on_growth;
 
 /* Panics and output.  */
 void __v_panic (v_string msg) V_NORETURN;

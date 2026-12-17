@@ -9,8 +9,8 @@ struct S {
 }
 
 fn f(vp voidptr) {
-	a := &u8(vp) // { dg-error "cannot cast 'voidptr' to '&u8' outside 'unsafe'" }
-	b := &S(vp) // { dg-error "cannot cast 'voidptr' to '&S' outside 'unsafe'" }
+	a := &u8(vp) // { dg-error "casting 'voidptr' to '&u8' is only allowed in 'unsafe' code" }
+	b := &S(vp) // { dg-error "casting 'voidptr' to '&S' is only allowed in 'unsafe' code" }
 	c := unsafe { &u8(vp) }
 	n := u64(16)
 	d := &u64(n) // { dg-error "cannot cast a number to '&u64' outside 'unsafe'" }

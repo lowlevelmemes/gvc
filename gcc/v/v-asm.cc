@@ -746,9 +746,11 @@ asm_operand (FnCtx &fc, const AsmIO &io, bool output, location_t loc)
 void
 lower_asm (FnCtx &fc, Stmt *s)
 {
-  /* Inline assembly does what it will with memory.  */
+  /* Inline assembly does what it will with memory.  The official V
+     compiler allows it in safe code.  */
   if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
-    error_at (s->loc, "%<asm%> blocks are only allowed in %<unsafe%> code");
+    stricter_rule (s->loc, Upstream::none,
+		   "%<asm%> blocks are only allowed in %<unsafe%> code");
   bool is_volatile = false, is_goto = false, is_raw = false, is_intel = false;
   for (auto &w : s->asm_lines)
     {

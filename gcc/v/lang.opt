@@ -98,6 +98,10 @@ fv-import-cycles
 V Var(flag_v_import_cycles) Init(0)
 Allow modules to import each other in a cycle.
 
+fv-strictly-conforming
+V Var(flag_v_strictly_conforming) Init(0)
+Accept and reject V programs as the official V compiler does, as closely as possible.
+
 fv-unscoped-globals
 V Var(flag_v_unscoped_globals) Init(0)
 Make the globals of every module visible in all modules, without the module's name, as the official V compiler does.

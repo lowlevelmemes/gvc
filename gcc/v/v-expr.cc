@@ -856,22 +856,23 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return Value (fold_convert (gt, v.t), to);
       if (f->kind == TK_VOIDPTR)
 	{
-	  /* As with the official V compiler: a voidptr is assigned to a
-	     reference to a struct only as the value of an unsafe
-	     expression, and passed for a reference to a reference only
-	     cast.  */
+	  /* As with the official V compiler, a voidptr is passed for a
+	     reference to a reference only cast.  */
 	  VType *te = unalias (t->elem);
-	  if (ctx && strcmp (ctx, "assignment") == 0 && te->kind == TK_STRUCT
-	      && !v.unsafe_value)
-	    break;
 	  if (ctx && strcmp (ctx, "argument") == 0 && te->kind == TK_PTR)
 	    break;
-	  /* Otherwise, it becomes a reference, which then points to
-	     anything, only in unsafe code, as the value of an unsafe
-	     expression, as the argument of a C function, or in code that
-	     keeps the rules of C.  */
-	  if (!v.unsafe_value && fc.unsafe_depth == 0 && !c_interop_code (fc)
-	      && !(ctx && strcmp (ctx, "C argument") == 0))
+	  /* It is assigned to a reference to a struct only as the value of
+	     an unsafe expression, and otherwise becomes a reference, which
+	     then points to anything, only in unsafe code, as the value of an
+	     unsafe expression, as the argument of a C function, or in code
+	     that keeps the rules of C.  The official compiler converts it
+	     anywhere.  */
+	  if (!flag_v_strictly_conforming
+	      && ((ctx && strcmp (ctx, "assignment") == 0
+		   && te->kind == TK_STRUCT && !v.unsafe_value)
+		  || (!v.unsafe_value && fc.unsafe_depth == 0
+		      && !c_interop_code (fc)
+		      && !(ctx && strcmp (ctx, "C argument") == 0))))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}
@@ -1185,7 +1186,7 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
 /* The pointer to the value of the shared NAME, if a lock block, or an
    operation on a shared map that locks it by itself, has locked it.  */
 
-static tree
+tree
 locked_shared (FnCtx &fc, const std::string &name)
 {
   for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
@@ -1197,28 +1198,31 @@ locked_shared (FnCtx &fc, const std::string &name)
   return NULL_TREE;
 }
 
-/* As the official V compiler has it, a shared struct or array, named N, is
-   used only in a lock or rlock block, which the code is in if N is locked;
-   as V's documentation has it, so is a shared map, but for the single
-   operations on it that lock it by themselves.  Returns false after
-   reporting an error.  */
+/* As V's documentation has it, a shared struct, array or map, named N, is
+   used only in a lock or rlock block, which the code is in if N is locked,
+   but for the single operations on a map that lock it by themselves.  The
+   official V compiler checks it only where a struct's field is written to
+   (WRITE says that N may be), and where the value is passed to a function
+   (see lower_args).  Returns false after reporting an error.  */
 
 static bool
-shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc)
+shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
+	       bool write)
 {
   if (fc.discard || locked_shared (fc, n))
     return true;
   VType *u = unalias (t);
   if (u->kind == TK_CHAN)
     return true;
+  Upstream up = u->kind == TK_STRUCT && write ? Upstream::error
+		: Upstream::none;
   if (u->kind == TK_MAP)
-    error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
-		   "%<rlock%> block here: only single operations on a "
-		   "shared map lock it by themselves", n.c_str ());
-  else
-    error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
-		   "%<rlock%> block", n.c_str ());
-  return false;
+    return !stricter_rule (loc, up, "%qs is %<shared%> and needs an "
+			   "explicit %<lock%> or %<rlock%> block here: only "
+			   "single operations on a shared map lock it by "
+			   "themselves", n.c_str ());
+  return !stricter_rule (loc, up, "%qs is %<shared%> and needs an explicit "
+			 "%<lock%> or %<rlock%> block", n.c_str ());
 }
 
 /* Whether a struct of the program has a shared field named NAME.  */
@@ -1326,7 +1330,7 @@ shared_field_value (FnCtx &fc, Expr *e, Value f)
       r.is_mut = true;
       return r;
     }
-  if (!shared_use_ok (fc, path, et, e->loc))
+  if (!shared_use_ok (fc, path, et, e->loc, true))
     return error_value ();
   Value r (component (build_simple_mem_ref (f.t), "val"), et);
   r.lvalue = true;
@@ -1495,7 +1499,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
   const std::string &n = e->name;
   if (LocalVar *lv = fc.lookup_var (n))
     {
-      if (lv->is_shared && !shared_use_ok (fc, n, lv->type, e->loc))
+      if (lv->is_shared && !shared_use_ok (fc, n, lv->type, e->loc, false))
 	return error_value ();
       return apply_smartcast (fc, e, local_value (fc, lv));
     }
@@ -1558,7 +1562,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	    fc.add (t);
 	if (g->is_shared)
 	  {
-	    if (!shared_use_ok (fc, n, g->type->elem, e->loc))
+	    if (!shared_use_ok (fc, n, g->type->elem, e->loc, false))
 	      return error_value ();
 	    LocalVar tmp;
 	    tmp.name = n;
@@ -2104,9 +2108,9 @@ union_read_ok (FnCtx &fc, const Value &m, location_t loc)
   if (!m.union_member || fc.unsafe_depth > 0 || fc.discard
       || c_interop_code (fc))
     return true;
-  error_at (loc, "reading a union field (or its address) requires "
-	    "%<unsafe%>");
-  return false;
+  /* As V's documentation has it; the official V compiler only warns.  */
+  return !stricter_rule (loc, Upstream::warning, "reading a union field (or "
+			 "its address) requires %<unsafe%>");
 }
 
 Value
@@ -2438,10 +2442,10 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
   return error_value ();
 }
 
-/* As the official V compiler has it for references, refuse outside unsafe
-   to read a value of the map type MT that is a reference or an interface
-   without or {}: the value of a missing key would be null.  Returns false
-   after reporting an error.  */
+/* Refuse outside unsafe to read a value of the map type MT that is a
+   reference or an interface without or {}: the value of a missing key
+   would be null.  The official V compiler only warns about references.
+   Returns false after reporting an error.  */
 
 static bool
 pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
@@ -2452,10 +2456,10 @@ pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
   VType *vt = unalias (mt->elem2);
   if (vt->kind != TK_PTR && vt->kind != TK_IFACE)
     return true;
-  error_at (loc, "accessing %s map value requires an %<or {}%> block "
-	    "outside %<unsafe%>",
-	    vt->kind == TK_PTR ? "a pointer" : "an interface");
-  return false;
+  return !stricter_rule (loc, vt->kind == TK_PTR ? Upstream::warning
+			 : Upstream::none, "accessing %s map value requires "
+			 "an %<or {}%> block outside %<unsafe%>",
+			 vt->kind == TK_PTR ? "a pointer" : "an interface");
 }
 
 static Value
@@ -2688,7 +2692,7 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	if (lv)
 	  {
 	    if (lv->is_shared
-		&& !shared_use_ok (fc, e->name, lv->type, e->loc))
+		&& !shared_use_ok (fc, e->name, lv->type, e->loc, true))
 	      return error_value ();
 	    Value v = apply_smartcast (fc, e, local_value (fc, lv));
 	    return v;
@@ -2737,11 +2741,12 @@ lower_lvalue (FnCtx &fc, Expr *e)
     }
 }
 
-/* Whether the place LV, which LHS designates, may be modified: if not,
-   reports an error at LOC.  */
+/* Whether the place LV, which LHS designates, may be modified by the
+   assignment or the increment OP: if not, reports an error at LOC.  */
 
 bool
-writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc)
+writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
+	     TokKind op)
 {
   if (lv.is_mut || fc.unsafe_depth > 0)
     return true;
@@ -2750,8 +2755,13 @@ writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc)
     error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
 		   "mutable", n.c_str ());
   else if (lv.array_field)
-    error_at (loc, "%qs cannot be modified outside %<unsafe%>: the fields "
-		   "of an array are read-only", n.c_str ());
+    /* V's documentation has the fields of an array read-only, which the
+       official V compiler checks only for a.len = n and a.len += n.  */
+    return !stricter_rule (loc, lhs->kind == E_SELECTOR && lhs->name == "len"
+			   && (op == T_ASSIGN || op == T_PLUS_ASSIGN)
+			   ? Upstream::error : Upstream::none,
+			   "%qs cannot be modified outside %<unsafe%>: the "
+			   "fields of an array are read-only", n.c_str ());
   else if (lv.imm_field)
     error_at (loc, "field %qs of struct %qs is immutable",
 	      lv.imm_field->name.c_str (),
@@ -2820,7 +2830,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
       error_at (loc, "cannot assign to %qs", expr_to_string (lhs).c_str ());
       return error_value ();
     }
-  if (!writable_ok (fc, lv, lhs, loc))
+  if (!writable_ok (fc, lv, lhs, loc, T_ASSIGN))
     return error_value ();
   Value v = convert_to (fc, rhs, lv.type, loc, "assignment");
   if (!v.ok ())
@@ -3411,8 +3421,8 @@ index_base (FnCtx &fc, Expr *ix)
 
 /* As the official V compiler does, refuse outside unsafe to take the
    address X of a map value or of what one holds, and that of an element
-   of a mutable dynamic array or of a field of one: the map or the array
-   moves them when it grows.  */
+   of a mutable dynamic array, or of a field of one, which the official
+   compiler allows: the map or the array moves them when it grows.  */
 
 static bool
 element_address_ok (FnCtx &fc, Expr *x)
@@ -3461,12 +3471,11 @@ element_address_ok (FnCtx &fc, Expr *x)
 	base = base->a;
       if (u->kind == TK_ARRAY
 	  && (field || (raw == unalias (raw) && base->kind == E_IDENT))
-	  && unalias (u->elem)->kind != TK_PTR && (depth > 0 || b.is_mut))
-	{
-	  error_at (p->loc, "cannot take the address of mutable array elements "
-		    "outside unsafe blocks");
-	  return false;
-	}
+	  && unalias (u->elem)->kind != TK_PTR && (depth > 0 || b.is_mut)
+	  && stricter_rule (p->loc, field ? Upstream::none : Upstream::error,
+			    "cannot take the address of mutable array "
+			    "elements outside unsafe blocks"))
+	return false;
     }
   return true;
 }
@@ -3537,10 +3546,13 @@ compatible_pointees (VType *a, VType *b)
    documentation has "conversion to pointer from an incompatible type" need
    unsafe, a number does not become a reference, nor a voidptr or a
    reference to another type, an array or a string a reference, and a
-   pointer does not become a function.
-   Anything becomes a voidptr, as with the official V compiler: nothing is
-   read or written through a voidptr without a conversion to a reference,
-   which unsafe code does.  Returns false after reporting an error.  */
+   pointer or a number does not become a function.  Anything becomes a
+   voidptr, as with the official V compiler: nothing is read or written
+   through a voidptr without a conversion to a reference, which unsafe code
+   does.  The official compiler refuses only numbers and strings becoming
+   references, and warns about numbers becoming functions and about voidptr
+   variables becoming references to other types than structs and
+   interfaces.  Returns false after reporting an error.  */
 
 static bool
 conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
@@ -3554,30 +3566,58 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
   VType *ut = unalias (to), *uf = unalias (v.type);
   bool from_int = is_integer (uf) || uf->kind == TK_INT_LIT
 		  || uf->kind == TK_ENUM;
-  bool bad = false;
+  std::string tn = type_name (to), fn = type_name (v.type);
   switch (ut->kind)
     {
     case TK_PTR:
-      bad = from_int || uf->kind == TK_VOIDPTR || uf->kind == TK_ARRAY
-	    || uf->kind == TK_STRING || uf->kind == TK_FN
-	    || (uf->kind == TK_PTR && !compatible_pointees (uf->elem,
-							    ut->elem));
-      break;
+      if (from_int)
+	{
+	  error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
+		    tn.c_str ());
+	  return false;
+	}
+      if (uf->kind == TK_STRING)
+	{
+	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
+		    fn.c_str (), tn.c_str ());
+	  return false;
+	}
+      if (uf->kind == TK_VOIDPTR)
+	{
+	  VType *pt = unalias (ut->elem);
+	  bool named = op && (op->kind == E_IDENT || is_conversion (fc, op));
+	  return !stricter_rule (loc,
+				 pt->kind != TK_STRUCT && pt->kind != TK_IFACE
+				 && named ? Upstream::warning : Upstream::none,
+				 "casting %qs to %qs is only allowed in "
+				 "%<unsafe%> code", fn.c_str (), tn.c_str ());
+	}
+      if (uf->kind == TK_ARRAY || uf->kind == TK_FN
+	  || (uf->kind == TK_PTR && !compatible_pointees (uf->elem,
+							  ut->elem)))
+	return !stricter_rule (loc, Upstream::none,
+			       "cannot cast %qs to %qs outside %<unsafe%>",
+			       fn.c_str (), tn.c_str ());
+      return true;
     case TK_FN:
-      bad = uf->kind != TK_FN && uf->kind != TK_NIL;
-      break;
+      if (from_int)
+	return !stricter_rule (loc, Upstream::warning,
+			       "casting a number to the function type %qs is "
+			       "only allowed in %<unsafe%> code", tn.c_str ());
+      if (uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
+	return !stricter_rule (loc, Upstream::none,
+			       "cannot cast %qs to %qs outside %<unsafe%>",
+			       fn.c_str (), tn.c_str ());
+      if (uf->kind != TK_FN && uf->kind != TK_NIL)
+	{
+	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
+		    fn.c_str (), tn.c_str ());
+	  return false;
+	}
+      return true;
     default:
-      break;
+      return true;
     }
-  if (!bad)
-    return true;
-  if (from_int)
-    error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
-	      type_name (to).c_str ());
-  else
-    error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
-	      type_name (v.type).c_str (), type_name (to).c_str ());
-  return false;
 }
 
 /* Check the cast &T(ARG) of the value V of ARG outside unsafe code, as
@@ -3608,8 +3648,13 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
 	error_at (loc, "cannot null cast %s, use %<%s(unsafe { nil })%>",
 		  is_struct ? "a struct pointer" : "a pointer", tn.c_str ());
       else if (is_struct)
-	error_at (loc, "cannot cast %qs to a struct pointer outside "
-		  "%<unsafe%>", type_name (v.type).c_str ());
+	/* The official V compiler lets a computed address, such as
+	   &Entry(u64(buffer) + offset), become a reference to a struct.  */
+	return !stricter_rule (loc,
+			       op->kind == E_INT || op->kind == E_IDENT
+			       ? Upstream::error : Upstream::none,
+			       "cannot cast %qs to a struct pointer outside "
+			       "%<unsafe%>", type_name (v.type).c_str ());
       else
 	error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
 		  tn.c_str ());
@@ -3952,15 +3997,15 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (!union_read_ok (fc, v, x->loc))
 	  return error_value ();
 	/* What a reference to the payload of a sum type points to would
-	   change type with a variant assigned to the sum.  */
+	   change type with a variant assigned to the sum, which the official
+	   V compiler leaves to the programmer.  */
 	if (v.sum_payload && fc.unsafe_depth == 0 && !fc.discard
-	    && !c_interop_code (fc))
-	  {
-	    error_at (e->loc, "cannot take the address of the payload of a "
-		      "mutable sum type outside %<unsafe%>, as a variant "
-		      "assigned to the sum would replace it");
-	    return error_value ();
-	  }
+	    && !c_interop_code (fc)
+	    && stricter_rule (e->loc, Upstream::none,
+			      "cannot take the address of the payload of a "
+			      "mutable sum type outside %<unsafe%>, as a "
+			      "variant assigned to the sum would replace it"))
+	  return error_value ();
 	if (x->kind == E_IDENT)
 	  {
 	    LocalVar *lv = fc.lookup_var (x->name);
@@ -4015,13 +4060,13 @@ lower_postfix (FnCtx &fc, Expr *e)
   Value v = lower_lvalue (fc, e->a);
   if (!v.ok ())
     return v;
-  check_alias_write (fc, e->a);
+  check_alias_write (fc, e->a, true);
   if (!v.lvalue)
     {
       error_at (e->loc, "%qs needs a variable", tok_kind_name (e->op));
       return error_value ();
     }
-  if (!writable_ok (fc, v, e->a, e->loc))
+  if (!writable_ok (fc, v, e->a, e->loc, e->op))
     return error_value ();
   VType *t = unalias (v.type);
   tree gt = TREE_TYPE (v.t);

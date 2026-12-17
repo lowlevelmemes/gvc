@@ -932,6 +932,11 @@ warn_unknown_attrs (Module *m, FileUnit *fu, const Attrs &attrs)
       for (const char *const *k = known_attribute_names; *k; k++)
 	if (a.name == *k)
 	  known = true;
+      /* Those that only gvc consumes are unknown to the official V
+	 compiler.  */
+      if (flag_v_strictly_conforming
+	  && (a.name == "before_vinit" || a.name == "cold"))
+	known = false;
       if (known || attribute_schema (m, fu, a.name))
 	continue;
       warning_at (a.loc, OPT_Wattributes, "unknown attribute %qs; "

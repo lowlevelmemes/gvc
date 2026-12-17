@@ -40,6 +40,38 @@ error_value ()
   return v;
 }
 
+/* Report at LOC what breaks a rule that gvc has and the official V
+   compiler does not, or only warns or notes about: an error, but with
+   -fv-strictly-conforming what the official compiler reports, UPSTREAM,
+   if anything.  Returns whether it reported an error, after which the
+   caller gives up the construct.  */
+
+bool
+stricter_rule (location_t loc, Upstream upstream, const char *gmsgid, ...)
+{
+  diagnostics::kind kind = diagnostics::kind::error;
+  if (flag_v_strictly_conforming)
+    switch (upstream)
+      {
+      case Upstream::error:
+	break;
+      case Upstream::warning:
+	kind = diagnostics::kind::warning;
+	break;
+      case Upstream::note:
+	kind = diagnostics::kind::note;
+	break;
+      case Upstream::none:
+	return false;
+      }
+  auto_diagnostic_group d;
+  va_list ap;
+  va_start (ap, gmsgid);
+  emit_diagnostic_valist (kind, loc, 0, gmsgid, &ap);
+  va_end (ap);
+  return kind == diagnostics::kind::error;
+}
+
 /* ---------------------------------------------------------------------
    FnCtx.  */
 
@@ -126,7 +158,9 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
 
 /* As with the official V compiler, a parameter, a receiver or a variable
    that `:=` declares in FILE does not have the name of a module that FILE
-   imports, or that of its own module, which is not nested.  */
+   imports, or that of its own module, which is not nested, but for the
+   module main that a file without a module clause is part of with the
+   official compiler.  */
 
 static void
 check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
@@ -145,7 +179,10 @@ check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
 	   && fc.mod->path.find ('.') == std::string::npos)
     {
       if (reported.insert (loc).second)
-	error_at (loc, "duplicate of a module name %qs", name.c_str ());
+	stricter_rule (loc, name == "main" && file
+			    && file->module_loc == UNKNOWN_LOCATION
+			    ? Upstream::none : Upstream::error,
+		       "duplicate of a module name %qs", name.c_str ());
     }
 }
 
@@ -2298,12 +2335,13 @@ aliases_immutable_p (FnCtx &fc, Expr *rhs, VType *t)
   return fc.mod && find_const (fc.mod, rhs->name);
 }
 
-/* LHS is assigned to or incremented.  As the official V compiler does,
-   refuse outside unsafe to write through a variable that shares the arrays
-   or maps of an immutable value into them.  */
+/* LHS is assigned to, or incremented or decremented if INCREMENT.  As the
+   official V compiler does, but for increments, refuse outside unsafe to
+   write through a variable that shares the arrays or maps of an immutable
+   value into them.  */
 
 void
-check_alias_write (FnCtx &fc, Expr *lhs)
+check_alias_write (FnCtx &fc, Expr *lhs, bool increment)
 {
   if (fc.unsafe_depth > 0 || fc.discard)
     return;
@@ -2320,14 +2358,15 @@ check_alias_write (FnCtx &fc, Expr *lhs)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && lv->aliases_immutable)
-    error_at (x->a->loc, "%qs aliases mutable data from an immutable value, "
-	      "clone it first (or use %<unsafe%>)",
-	      expr_to_string (x->a).c_str ());
+    stricter_rule (x->a->loc, increment ? Upstream::none : Upstream::error,
+		   "%qs aliases mutable data from an immutable value, clone "
+		   "it first (or use %<unsafe%>)",
+		   expr_to_string (x->a).c_str ());
 }
 
 /* As for writes through it, refuse outside unsafe to modify in place the
    elements of RECV, which a variable that shares the arrays or maps of an
-   immutable value holds.  */
+   immutable value holds, which the official V compiler allows.  */
 
 void
 check_alias_elements (FnCtx &fc, Expr *recv)
@@ -2342,9 +2381,9 @@ check_alias_elements (FnCtx &fc, Expr *recv)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && lv->aliases_immutable)
-    error_at (recv->loc, "%qs aliases mutable data from an immutable value, "
-	      "clone it first (or use %<unsafe%>)",
-	      expr_to_string (recv).c_str ());
+    stricter_rule (recv->loc, Upstream::none, "%qs aliases mutable data "
+		   "from an immutable value, clone it first (or use "
+		   "%<unsafe%>)", expr_to_string (recv).c_str ());
 }
 
 /* As V's documentation has it, a mutable variable cannot be a reference
@@ -2647,9 +2686,11 @@ static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
   lower_assign_stmt_1 (fc, s);
-  /* What the targets held is replaced.  */
-  for (Expr *l : s->lhs)
-    invalidate_casts (fc, l, false);
+  /* What the targets held is replaced, which the official V compiler does
+     not take into account.  */
+  if (!flag_v_strictly_conforming)
+    for (Expr *l : s->lhs)
+      invalidate_casts (fc, l, false);
 }
 
 static void
@@ -2657,7 +2698,7 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 {
   for (Expr *l : s->lhs)
     {
-      check_alias_write (fc, l);
+      check_alias_write (fc, l, false);
       Expr *x = l;
       while (x->kind == E_PAREN && x->a)
 	x = x->a;
@@ -2774,7 +2815,7 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   Value lv = lower_lvalue (fc, le);
   if (!lv.ok ())
     return;
-  if (!writable_ok (fc, lv, le, s->loc))
+  if (!writable_ok (fc, lv, le, s->loc, s->op))
     return;
   tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
   Value cur (build_simple_mem_ref (addr), lv.type);
@@ -2966,19 +3007,24 @@ lower_shared_map_stmt (FnCtx &fc, Stmt *s)
     default:
       return false;
     }
+  tree blk;
+  std::string name;
   if (maps.size () > 1)
     {
-      error_at (maps[1].second, "%qs is %<shared%> and cannot be locked "
-		"automatically while %qs is; use %<lock %s, %s {...}%> or a "
-		"separate statement", maps[1].first.c_str (),
-		maps[0].first.c_str (), maps[0].first.c_str (),
-		maps[1].first.c_str ());
+      /* The official V compiler only refuses a statement that changes
+	 one of them: the others lock themselves one by one.  */
+      bool changes = self_locking_write (fc, s, &blk, &name);
+      if (!stricter_rule (maps[1].second, changes ? Upstream::error
+			  : Upstream::none, "%qs is %<shared%> and cannot be "
+			  "locked automatically while %qs is; use %<lock %s, "
+			  "%s {...}%> or a separate statement",
+			  maps[1].first.c_str (), maps[0].first.c_str (),
+			  maps[0].first.c_str (), maps[1].first.c_str ()))
+	return false;
       /* A declaration only reads them, one by one: let it declare what it
 	 declares.  */
       return s->kind != S_DECL;
     }
-  tree blk;
-  std::string name;
   if (maps.empty () || !self_locking_write (fc, s, &blk, &name))
     return false;
   with_shared_locked (fc, blk, name, false, [&] () {
@@ -4078,7 +4124,8 @@ emit_module_init (Module *m)
 	    {
 	      /* As reference fields must be set in struct literals, a global
 		 that would start out as a null reference, function or
-		 interface needs an initializer.  */
+		 interface needs an initializer, which the official V
+		 compiler does not require.  */
 	      VType *ug = unalias (g->type);
 	      bool array = ug->kind == TK_FIXED;
 	      while (ug->kind == TK_FIXED)
@@ -4087,32 +4134,38 @@ emit_module_init (Module *m)
 	      const char *kind = null_zero_kind (ug);
 	      if (kind && !g->is_shared && !array)
 		{
-		  error_at (gd->loc, "the %s global %qs needs an initializer, "
-			    "%<unsafe { nil }%> for a null one", kind,
-			    gd->name.c_str ());
-		  continue;
+		  if (stricter_rule (gd->loc, Upstream::none,
+				     "the %s global %qs needs an initializer, "
+				     "%<unsafe { nil }%> for a null one", kind,
+				     gd->name.c_str ()))
+		    continue;
 		}
-	      if (kind && !g->is_shared)
+	      else if (kind && !g->is_shared)
 		{
-		  error_at (gd->loc, "global %qs needs an initializer: its "
-			    "%s elements would be null; %<unsafe { %s{} }%> "
-			    "keeps them null", gd->name.c_str (), kind,
-			    tn.c_str ());
-		  continue;
+		  if (stricter_rule (gd->loc, Upstream::none,
+				     "global %qs needs an initializer: its %s "
+				     "elements would be null; %<unsafe { "
+				     "%s{} }%> keeps them null",
+				     gd->name.c_str (), kind, tn.c_str ()))
+		    continue;
 		}
-	      if (zero_struct_null_field (ug, &field, &kind))
+	      else if (zero_struct_null_field (ug, &field, &kind))
 		{
 		  if (!strcmp (kind, "shared"))
-		    error_at (gd->loc, "global %qs needs an initializer: its "
-			      "shared field %qs would have no lock; %<%s{}%> "
-			      "gives it one", gd->name.c_str (), field.c_str (),
-			      tn.c_str ());
-		  else
-		    error_at (gd->loc, "global %qs needs an initializer: its "
-			      "%s field %qs would be null; initialize the "
-			      "field, with %<unsafe { nil }%> for a null one",
-			      gd->name.c_str (), kind, field.c_str ());
-		  continue;
+		    {
+		      error_at (gd->loc, "global %qs needs an initializer: "
+				"its shared field %qs would have no lock; "
+				"%<%s{}%> gives it one", gd->name.c_str (),
+				field.c_str (), tn.c_str ());
+		      continue;
+		    }
+		  if (stricter_rule (gd->loc, Upstream::none,
+				     "global %qs needs an initializer: its %s "
+				     "field %qs would be null; initialize the "
+				     "field, with %<unsafe { nil }%> for a null "
+				     "one", gd->name.c_str (), kind,
+				     field.c_str ()))
+		    continue;
 		}
 	    }
 	  if (g->is_shared)
@@ -4149,11 +4202,13 @@ emit_module_init (Module *m)
 	    error_at (gd->loc, "the initializer of %<@[cinit]%> global %qs "
 		      "is not constant", gd->name.c_str ());
 	  /* What a linker section holds is read from the image of the
-	     program, by the loader for example, before it runs.  */
+	     program, by the loader for example, before it runs.  The
+	     official V compiler initializes it as any other global.  */
 	  else if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
-	    error_at (gd->loc, "the initializer of global %qs, which "
-		      "%<@[_linker_section]%> puts in %qs, is not constant",
-		      gd->name.c_str (), sec->arg.c_str ());
+	    stricter_rule (gd->loc, Upstream::none, "the initializer of global "
+			   "%qs, which %<@[_linker_section]%> puts in %qs, is "
+			   "not constant", gd->name.c_str (),
+			   sec->arg.c_str ());
 	  /* @[before_vinit] code was told that the global is static.  */
 	  if (g->run_time_init == 0)
 	    internal_error ("global %qs was taken to be initialized "
@@ -4184,13 +4239,16 @@ lower_module_init (Module *m)
   emit_module_init (m);
 }
 
-/* The run-time initialization mode: the garbage collector, and in bit 8,
-   whether the program has debug information (for panic reports).  */
+/* The run-time initialization mode: the garbage collector, in bit 8,
+   whether the program has debug information (for panic reports), and in
+   bit 9, whether a growing array frees the storage that it leaves without
+   a garbage collector, as with the official V compiler.  */
 
 static int
 rt_init_mode ()
 {
-  return flag_v_gc_mode | (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0);
+  return flag_v_gc_mode | (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0)
+	 | (flag_v_strictly_conforming ? 0x200 : 0);
 }
 
 /* _vinit_caller and _vcleanup_caller, which initialize and clean up the
@@ -4679,11 +4737,13 @@ vinit_call_p (Stmt *s)
 /* FC lowers the body of F: if F is @[before_vinit], its body is
    @[before_vinit] code, up to the statement that calls C._vinit_caller(), if
    any.  Check that the glue functions that panics call are
-   @[before_vinit].  */
+   @[before_vinit].  The official V compiler has no such attribute.  */
 
 static void
 begin_before_vinit (FnCtx &fc, FnInfo *f)
 {
+  if (flag_v_strictly_conforming)
+    return;
   /* A freestanding program provides the glue of the run time, through
      which panics print their message and end the program, also when they
      happen before the run time is initialized.  */

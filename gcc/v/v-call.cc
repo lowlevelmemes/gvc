@@ -607,10 +607,19 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       Expr *a = args[i];
       if (f->param_mut[i])
 	{
-	  /* What is passed may be replaced, and what is in it.  */
+	  /* What is passed may be replaced, and what is in it.  The
+	     official V compiler drops only the casts of what is in it,
+	     unless a reference to it is passed.  */
 	  VType *upt = unalias (pt);
-	  invalidate_casts (fc, a, upt->kind == TK_SUM || upt->kind == TK_IFACE
-				   || upt->kind == TK_OPTION);
+	  Expr *ax = a;
+	  while (ax->kind == E_PAREN && ax->a)
+	    ax = ax->a;
+	  if (!flag_v_strictly_conforming
+	      || !(ax->kind == E_PREFIX && ax->op == T_AMP))
+	    invalidate_casts (fc, a, !flag_v_strictly_conforming
+				     && (upt->kind == TK_SUM
+					 || upt->kind == TK_IFACE
+					 || upt->kind == TK_OPTION));
 	  /* Also in unsafe code, as with the official V compiler.  */
 	  if (!a->is_mut && !a->is_shared && !f->is_c)
 	    error_at (a->loc, "function %qs takes a %<mut%> argument here; "
@@ -718,6 +727,26 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    }
 	  vec_safe_push (av, addr_of (fc, v));
 	  continue;
+	}
+      /* A shared value that nothing has locked, which the official V
+	 compiler lets be used otherwise with -fv-strictly-conforming, is not
+	 passed to a V function.  */
+      if (flag_v_strictly_conforming && !f->is_c && !fc.discard)
+	{
+	  Expr *x = a;
+	  while (x->kind == E_PAREN && x->a)
+	    x = x->a;
+	  tree blk;
+	  std::string sn;
+	  if (x->kind == E_IDENT && shared_block (fc, x, &blk, &sn)
+	      && !locked_shared (fc, sn))
+	    {
+	      error_at (a->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
+			"%<lock%>ed to be passed as non-mut argument",
+			sn.c_str ());
+	      ok = false;
+	      continue;
+	    }
 	}
       /* C functions keep C's rules for null pointers.  */
       if (f->is_c)
@@ -831,15 +860,16 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	return fold_convert (build_pointer_type (gcc_type (rt_)), r.t);
       while (unalias (r.type)->kind == TK_PTR)
 	r = deref (r);
+      /* As the official V compiler has it, a mut method needs a mutable
+	 receiver, which it does not require of an immutable field of a
+	 mutable struct.  */
       if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
-	  && !fc.discard)
-	{
-	  /* As the official V compiler has it, a mut method needs a mutable
-	     receiver.  */
-	  error_at (loc, "the receiver of %qs is immutable, but the method "
-			 "needs a mutable one", f->name.c_str ());
-	  return error_mark_node;
-	}
+	  && !fc.discard
+	  && stricter_rule (loc, r.imm_field ? Upstream::none
+			    : Upstream::error, "the receiver of %qs is "
+			    "immutable, but the method needs a mutable one",
+			    f->name.c_str ()))
+	return error_mark_node;
       tree a = addr_of (fc, r);
       return fold_convert (build_pointer_type (gcc_type (rt_)), a);
     }
@@ -979,7 +1009,8 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
 }
 
 /* As V's documentation has it, a function or a method that @[unsafe] marks
-   is called only in unsafe code.  */
+   is called only in unsafe code, which the official V compiler only warns
+   about.  */
 
 static void
 check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
@@ -994,12 +1025,14 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
     {
       VType *r = f->recv;
       std::string n = (r->decl ? r->decl->name : r->name) + "." + f->name;
-      error_at (loc, "method %qs must be called from an %<unsafe%> block",
-		n.c_str ());
+      stricter_rule (loc, Upstream::warning,
+		     "method %qs must be called from an %<unsafe%> block",
+		     n.c_str ());
     }
   else
-    error_at (loc, "function %qs must be called from an %<unsafe%> block",
-	      f->is_c ? ("C." + f->name).c_str () : f->name.c_str ());
+    stricter_rule (loc, Upstream::warning,
+		   "function %qs must be called from an %<unsafe%> block",
+		   f->is_c ? ("C." + f->name).c_str () : f->name.c_str ());
 }
 
 Value
@@ -1753,14 +1786,15 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    {
 	      std::vector<Value> args;
 	      const IfaceMethod &im = u->iface->methods[idx];
+	      /* As the official V compiler has it, but for an immutable
+		 field of a mutable struct.  */
 	      if (im.is_mut && obj.lvalue && !obj.is_mut
-		  && fc.unsafe_depth == 0 && !fc.discard)
-		{
-		  /* As the official V compiler has it.  */
-		  error_at (loc, "the receiver of %qs is immutable, but the "
-				 "method needs a mutable one", mname.c_str ());
-		  return error_value ();
-		}
+		  && fc.unsafe_depth == 0 && !fc.discard
+		  && stricter_rule (loc, obj.imm_field ? Upstream::none
+				    : Upstream::error, "the receiver of %qs is "
+				    "immutable, but the method needs a mutable "
+				    "one", mname.c_str ()))
+		return error_value ();
 	      for (size_t i = 0; i < e->args.size (); i++)
 		{
 		  VType *pt = i < im.params.size () ? im.params[i] : nullptr;
@@ -2845,8 +2879,8 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  /* As the official builtin module's array.free, which is
 	     @[unsafe].  */
 	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
-	    error_at (loc, "method %<array.free%> must be called from an "
-		      "%<unsafe%> block");
+	    stricter_rule (loc, Upstream::warning, "method %<array.free%> "
+			   "must be called from an %<unsafe%> block");
 	  fc.add (build_call_n (rt ("__v_array_free"), 1, addr_of (fc, r)));
 	  return Value (build_empty_stmt (loc), bt.void_);
 	}

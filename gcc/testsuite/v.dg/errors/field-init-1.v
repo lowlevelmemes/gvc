@@ -1,6 +1,7 @@
 // As with the official V compiler, a reference field without a default value
 // cannot be left out of a struct literal, where it would be null, also in
-// unsafe code; nor, outside unsafe code, can a function or interface field.
+// unsafe code; nor, outside unsafe code, can a function or interface field,
+// which the official compiler only notes.
 module main
 
 struct Node {

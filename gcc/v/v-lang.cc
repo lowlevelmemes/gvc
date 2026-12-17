@@ -421,6 +421,10 @@ v_langhook_post_options (const char **pfilename ATTRIBUTE_UNUSED)
      -fexceptions, panics do not run the pending defers.  */
   if (vfe::opts.freestanding && !global_options_set.x_flag_exceptions)
     flag_exceptions = 0;
+  /* Globals are visible in every module with the official V compiler.  */
+  if (flag_v_strictly_conforming
+      && !global_options_set.x_flag_v_unscoped_globals)
+    flag_v_unscoped_globals = 1;
   /* Tail calls interfere with nothing in V.  */
   return false;
 }

@@ -59,6 +59,13 @@ struct Value
 
 Value error_value ();
 
+/* How the official V compiler reports what a rule of gvc's own refuses,
+   which -fv-strictly-conforming follows.  */
+enum class Upstream { error, warning, note, none };
+
+bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,
+		    ...) ATTRIBUTE_GCC_DIAG (3, 4);
+
 struct LocalVar
 {
   std::string name;
@@ -293,10 +300,12 @@ bool fixed_array_ref_ok (FnCtx &fc, Expr *x);
 Value lower_ident (FnCtx &fc, Expr *e, VType *expected);
 Value lower_selector (FnCtx &fc, Expr *e, VType *expected);
 Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
-bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc);
+bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
+		  TokKind op);
 bool expr_path (Expr *e, std::string &out);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
+tree locked_shared (FnCtx &fc, const std::string &name);
 bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name);
 Value with_shared_locked (FnCtx &fc, tree blk, const std::string &name,
 			  bool read, const std::function<Value ()> &lower);
@@ -386,7 +395,7 @@ bool zero_struct_null_field (VType *u, std::string *field, const char **kind);
 bool c_interop_code (FnCtx &fc);
 
 /* Aliases of immutable data (v-lower.cc).  */
-void check_alias_write (FnCtx &fc, Expr *lhs);
+void check_alias_write (FnCtx &fc, Expr *lhs, bool increment);
 void invalidate_casts (FnCtx &fc, Expr *x, bool self);
 void check_alias_elements (FnCtx &fc, Expr *recv);
 

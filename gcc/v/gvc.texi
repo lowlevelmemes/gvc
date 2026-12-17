@@ -167,8 +167,8 @@ default, memory is managed by the Boehm-Demers-Weiser garbage collector
 and never collected, like @option{-gc none} of the official V compiler,
 except that a growing array leaves its old storage, which copies of the
 array share, instead of freeing it: only code that frees memory itself,
-in @code{unsafe}, does.  This only matters for the module that contains
-@code{fn main}.
+in @code{unsafe}, does, unless @option{-fv-strictly-conforming} is given.
+This only matters for the module that contains @code{fn main}.
 
 @opindex fbounds-check
 @opindex fno-bounds-check
@@ -262,6 +262,25 @@ functions of the modules in a cycle run once each, in import order:
 a module whose initialization is still running when another module of
 the cycle starts using it may have constants that are not computed yet.
 
+@opindex fv-strictly-conforming
+@opindex fno-v-strictly-conforming
+@item -fv-strictly-conforming
+Accept and refuse programs as the official V compiler does, as closely as
+possible, for code written for it.  The rules that @command{gvc} has
+besides the official compiler's (@pxref{V Implementation}) are not checked, but
+for a warning or a note where the official compiler gives one; globals
+are visible in every module, as with @option{-fv-unscoped-globals},
+unless @option{-fno-v-unscoped-globals} is given; with
+@option{-fv-gc=none}, a growing array frees the storage that it leaves
+(which only matters for the module that contains @code{fn main}); the
+initializer of a global that @code{@@[_linker_section]} puts in a
+section need not be constant; a variable of a file without a
+@code{module} clause may be named @code{main}; and
+@code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}
+are unknown attributes.  The checks that @command{gvc} makes at run time,
+and the locals that it keeps on the heap, stay: they only change what
+programs whose behavior V leaves undefined do.
+
 @opindex fv-unscoped-globals
 @opindex fno-v-unscoped-globals
 @item -fv-unscoped-globals
@@ -272,7 +291,8 @@ forbid the variables of the program to have the name of any global.  By
 default, a global is visible by its name alone in its own module, and
 in other modules, which import its module, by a name qualified with the
 module's, @code{mod.name}, where it is public, @code{pub __global}, as
-any other symbol of a module is.
+any other symbol of a module is.  @option{-fv-strictly-conforming}
+implies @option{-fv-unscoped-globals}.
 
 @opindex fv-test
 @item -fv-test
@@ -504,8 +524,9 @@ program exports as @code{__v_glue_write} or @code{__v_glue_exit}, which
 panics call, must be @code{@@[before_vinit]} too.
 
 A global that @code{@@[_linker_section]} puts in a section must have its
-value statically: the loader of the program, for example, reads it from
-the image of the program before the program runs.
+value statically, but with @option{-fv-strictly-conforming}: the loader of
+the program, for example, reads it from the image of the program before
+the program runs.
 
 @node Compile-time Evaluation
 @chapter Compile-time Evaluation
@@ -584,40 +605,74 @@ compiler.  Inline @code{asm} blocks are compiled as GNU extended
 @cindex @code{unsafe}
 
 Where the official V compiler lets safe code break memory safety,
-@command{gvc} requires @code{unsafe}, as long as V's documentation allows
-it:
+@command{gvc} refuses it, as long as V's documentation allows it.  With
+@option{-fv-strictly-conforming}, it accepts it as the official compiler
+does, with the warning or the note that the official compiler gives, if
+any:
 
 @itemize @bullet
 @item
 A conversion to a pointer from an incompatible type, which V's
 documentation lists among the operations that need @code{unsafe}: to a
-reference from a number, a @code{voidptr}, a reference to another type
-(references to bytes, such as @code{&u8} and @code{&char}, are
-compatible), an array or a string; and to a function from a pointer.
-Passing or assigning
-a @code{voidptr} where a reference is expected is such a conversion too,
-except for the arguments of C functions.  Anything may become a
-@code{voidptr}, as with the official V compiler, since nothing is read or
-written through one without such a conversion.  Files with the
-@file{.c.v} extension and translated files keep the rules of C.
+reference from a @code{voidptr}, a reference to another type (references
+to bytes, such as @code{&u8} and @code{&char}, are compatible), an array
+or a function; to a reference to a struct from a computed address; and
+to a function from a pointer or a number.  Passing or assigning a
+@code{voidptr} where a reference is expected is such a conversion too,
+except for the arguments of C functions.  The official compiler warns
+about @code{voidptr} variables that become references to other types
+than structs and interfaces, and about numbers that become functions.
+Anything may become a @code{voidptr}, as with the official V compiler,
+since nothing is read or written through one without such a conversion.
+Files with the @file{.c.v} extension and translated files keep the
+rules of C.
 @item
-Making an array whose elements would be null references, which the
-official V compiler warns about: an array of references or of
-interfaces, or of structs with reference fields that have no default
-value, with @code{len:} but without @code{init:}, or a fixed array of
-them.
+Making an array whose elements would be null references, functions or
+interfaces: an array of references, functions or interfaces, or of
+structs with such fields that have no default value, with @code{len:}
+but without @code{init:}, or a fixed array of them.  The official
+compiler warns about references and interfaces, and notes structs.
 @item
-Null functions and interfaces, as the official V compiler has it for
-references: an array of functions made that way; an interface field left
-out of a struct literal; reading an interface map value without
-@code{or @{@}}; and a global without an initializer that would start out
-as a null reference, function or interface, or with such a field or
-element (@code{= unsafe @{ nil @}} makes a null one).
+Leaving a function or interface field that has no default value out of a
+struct literal, which the official compiler notes; reading a value of a
+map of interfaces without @code{or @{@}}, and of a map of references,
+which it warns about; and a global without an initializer that would
+start out as a null reference, function or interface, or with such a
+field or element (@code{= unsafe @{ nil @}} makes a null one).
 @item
 An @code{asm} block, as inline assembly does what it will with memory.
 @item
 Taking the address of the payload of a sum type that may be modified, or
-of a part of it, which a variant assigned to the sum would replace.
+of a part of it, which a variant assigned to the sum would replace, and
+that of a field of an element of a mutable array, which moves when the
+array grows.
+@item
+Reading a member of a union, and calling a function that
+@code{@@[unsafe]} marks, which V's documentation only allows in
+@code{unsafe} code and the official compiler warns about.
+@item
+Writing to the fields of an array, which V's documentation has
+read-only: the official compiler checks only @code{a.len = n} and
+@code{a.len += n}.
+@item
+Incrementing the elements of an array or a map through a variable that
+shares them with an immutable value, or changing them in place with a
+method or @code{for mut}: the official compiler refuses only assignments
+to them.
+@item
+Calling a @code{mut} method on an immutable field of a mutable struct.
+@item
+Using a shared value outside a @code{lock} or @code{rlock} block, as V's
+documentation has it, but for the single operations on a shared map,
+which lock it by themselves: the official compiler checks it only where
+the field of a shared struct is written to and where a shared value is
+passed to a function, and refuses a statement that uses two shared maps
+only if it changes one of them.
+@item
+Reading a value through a smart cast, or through an option narrowed by
+@code{!= none}, after the value itself is passed as a @code{mut}
+argument, after a reference to what holds it is, or after what holds it
+is assigned to: the official compiler keeps the cast there.
 @end itemize
 
 A local that safe code passes by reference without @code{&}, to a

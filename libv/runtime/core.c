@@ -169,6 +169,10 @@ void __v_gc_init (int gc_mode) __attribute__ ((weak));
 /* The program was compiled with debug information.  */
 int __v_debug_build;
 
+/* Without a garbage collector, a growing array frees the storage that it
+   leaves, as with the official V compiler's -gc none.  */
+int __v_free_on_growth;
+
 void
 __v_rt_init (int argc, void *argv, int gc_mode)
 {
@@ -178,8 +182,11 @@ __v_rt_init (int argc, void *argv, int gc_mode)
   done = 1;
   __v_argc = argc;
   __v_argv = (char **) argv;
-  /* Bit 8 of GC_MODE says that the program has debug information.  */
+  /* Bit 8 of GC_MODE says that the program has debug information, and bit
+     9 that growing arrays free their old storage without a garbage
+     collector.  */
   __v_debug_build = (gc_mode >> 8) & 1;
+  __v_free_on_growth = (gc_mode >> 9) & 1;
   gc_mode &= 0xff;
   __v_gc_mode = gc_mode;
   if (__v_gc_init)

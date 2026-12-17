@@ -2009,7 +2009,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  VType *ft = unalias (f.type);
 	  /* As the official V compiler has it, a reference field without a
 	     default value cannot be left null, also in unsafe code; nor,
-	     outside unsafe code, can a function or interface field.  */
+	     outside unsafe code, can a function or interface field, which
+	     the official compiler only notes.  */
 	  if (!f.def && !u->is_c && !fc.discard && !fc.implicit_zero
 	      && !c_interop_code (fc))
 	    {
@@ -2017,15 +2018,18 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		error_at (e->loc, "reference field %<%s.%s%> must be "
 			  "initialized", t->name.c_str (), f.name.c_str ());
 	      else if (ft->kind == TK_IFACE && fc.unsafe_depth == 0)
-		error_at (e->loc, "interface field %<%s.%s%> must be "
-			  "initialized", t->name.c_str (), f.name.c_str ());
+		stricter_rule (e->loc, Upstream::note,
+			       "interface field %<%s.%s%> must be initialized",
+			       t->name.c_str (), f.name.c_str ());
 	      else if (ft->kind == TK_FN && fc.unsafe_depth == 0)
-		error_at (e->loc, "uninitialized %<fn%> struct fields are not "
-			  "allowed, since they can result in segfaults; use "
-			  "%<?fn%> or %<@[required]%> or initialize the field "
-			  "%<%s.%s%> with %<=%> (if you absolutely want to "
-			  "have unsafe function pointers, use %<= unsafe "
-			  "{ nil }%>)", t->name.c_str (), f.name.c_str ());
+		stricter_rule (e->loc, Upstream::note,
+			       "uninitialized %<fn%> struct fields are not "
+			       "allowed, since they can result in segfaults; "
+			       "use %<?fn%> or %<@[required]%> or initialize "
+			       "the field %<%s.%s%> with %<=%> (if you "
+			       "absolutely want to have unsafe function "
+			       "pointers, use %<= unsafe { nil }%>)",
+			       t->name.c_str (), f.name.c_str ());
 	    }
 	  if (ft->kind == TK_SHARED)
 	    {
@@ -2152,10 +2156,10 @@ zero_struct_null_field (VType *u, std::string *field, const char **kind)
   return false;
 }
 
-/* As the official V compiler warns about, refuse outside unsafe an array
-   made without init:, whose elements of type ET would hold null references
-   or interfaces.  FIXED says that it is a fixed array.  Returns false after
-   reporting an error.  */
+/* Refuse outside unsafe an array made without init:, whose elements of
+   type ET would hold null references, functions or interfaces, which the
+   official V compiler warns or notes about, but for functions.  FIXED says
+   that it is a fixed array.  Returns false after reporting an error.  */
 
 static bool
 check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
@@ -2168,24 +2172,24 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
   const char *what = ue->kind == TK_PTR ? "references"
 		     : ue->kind == TK_IFACE ? "interfaces"
 		     : ue->kind == TK_FN ? "functions" : nullptr;
+  Upstream up = ue->kind == TK_FN ? Upstream::none : Upstream::warning;
   if (what && fixed)
-    error_at (loc, "fixed arrays of %s need to be initialized right away "
-	      "(unless inside %<unsafe%>)", what);
-  else if (what)
-    error_at (loc, "arrays of %s need to be initialized right away, "
-	      "therefore %<len:%> cannot be used (unless inside %<unsafe%>, "
-	      "or if you also use %<init:%>)", what);
-  else
-    {
-      std::string field;
-      const char *kind;
-      if (!zero_struct_null_field (ue, &field, &kind))
-	return true;
-      error_at (loc, "%s field %qs must be initialized (part of struct %qs)",
-		kind, field.c_str (),
-		(ue->decl ? ue->decl->name : ue->name).c_str ());
-    }
-  return false;
+    return !stricter_rule (loc, up, "fixed arrays of %s need to be "
+			   "initialized right away (unless inside "
+			   "%<unsafe%>)", what);
+  if (what)
+    return !stricter_rule (loc, up, "arrays of %s need to be initialized "
+			   "right away, therefore %<len:%> cannot be used "
+			   "(unless inside %<unsafe%>, or if you also use "
+			   "%<init:%>)", what);
+  std::string field;
+  const char *kind;
+  if (!zero_struct_null_field (ue, &field, &kind))
+    return true;
+  return !stricter_rule (loc, Upstream::note, "%s field %qs must be "
+			 "initialized (part of struct %qs)", kind,
+			 field.c_str (),
+			 (ue->decl ? ue->decl->name : ue->name).c_str ());
 }
 
 static Value
