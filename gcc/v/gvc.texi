@@ -500,6 +500,10 @@ can happen before the run time is initialized, a V function that the
 program exports as @code{__v_glue_write} or @code{__v_glue_exit}, which
 panics call, must be @code{@@[before_vinit]} too.
 
+A global that @code{@@[_linker_section]} puts in a section must have its
+value statically: the loader of the program, for example, reads it from
+the image of the program before the program runs.
+
 @node Compile-time Evaluation
 @chapter Compile-time Evaluation
 @cindex $comptime

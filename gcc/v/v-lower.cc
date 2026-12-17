@@ -2820,6 +2820,12 @@ emit_module_init (Module *m)
 	  if (find_attr (gd->attrs, "cinit"))
 	    error_at (gd->loc, "the initializer of %<@[cinit]%> global %qs "
 		      "is not constant", gd->name.c_str ());
+	  /* What a linker section holds is read from the image of the
+	     program, by the loader for example, before it runs.  */
+	  else if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
+	    error_at (gd->loc, "the initializer of global %qs, which "
+		      "%<@[_linker_section]%> puts in %qs, is not constant",
+		      gd->name.c_str (), sec->arg.c_str ());
 	  /* @[before_vinit] code was told that the global is static.  */
 	  if (g->run_time_init == 0)
 	    internal_error ("global %qs was taken to be initialized "
