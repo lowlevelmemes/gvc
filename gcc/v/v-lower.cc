@@ -809,6 +809,12 @@ fn_gcc_type (FnInfo *f)
   for (size_t i = ps.size (); i-- > 0;)
     args = tree_cons (NULL_TREE, ps[i], args);
   tree ret = gcc_type (f->ret);
+  /* A C function that a V declaration says returns int returns a C int,
+     as the C headers the declaration is written from say, which the call
+     widens to V's int; libv's run time (__v_...) returns V's int.  */
+  if (f->is_c && !f->emit_body && f->ret == bt.int_
+      && f->symbol.compare (0, 4, "__v_") != 0)
+    ret = integer_type_node;
   if (f->c_variadic)
     return build_function_type (ret, args);
   return build_function_type (ret, chainon (args, void_list_node));

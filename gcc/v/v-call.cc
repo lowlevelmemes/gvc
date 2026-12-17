@@ -1131,7 +1131,8 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
   tree call = build_call_vec_v (fndecl, av);
   SET_EXPR_LOCATION (call, loc);
   /* A C function that maps to a GCC builtin returns the builtin's type,
-     such as C int where the V declaration says int.  */
+     such as C int where the V declaration says int, as does a C function
+     that the declaration says returns int (see fn_gcc_type).  */
   if (f->is_c && f->ret && unalias (f->ret)->kind != TK_VOID
       && TREE_TYPE (call) != gcc_type (f->ret)
       && TREE_CODE (TREE_TYPE (call)) != VOID_TYPE)

@@ -622,7 +622,13 @@ translates V to C.
 errors.  C functions, types and globals are used as V describes, by
 declaring them in V (@code{fn C.name(@dots{})}, @code{struct C.Name}
 @{@dots{}@}, @code{@@[c_extern] __global}) and linking the libraries
-that define them with the usual linker options.  @code{C.} functions
+that define them with the usual linker options.  As there are no C
+headers to say what a C function returns, a declaration that says
+@code{int} is taken to mean C's @code{int}, which C headers declare it
+from, and the value is widened to V's @code{int}: @code{fn C.open(path
+&char, flags int) int} returns -1 on failure, as with the official
+compiler.  Declare a C function that returns a wider integer, such as
+@code{ssize_t}, with @code{i64}.  @code{C.} functions
 that GCC knows as builtins (@code{C.sqrt}, the atomic functions of V's
 @file{atomic.h}@dots{}) are compiled inline.  V functions are callable
 from C by their symbol names, @code{@var{module}__@var{name}}, or by
