@@ -2124,9 +2124,66 @@ type_meta (VType *t, const std::string &name)
   if (name == "payload_type" && (u->kind == TK_OPTION
 				 || u->kind == TK_RESULT))
     return u->elem;
+  /* As with the official compiler, also of an option or a result of a
+     pointer.  */
+  if (name == "pointee_type"
+      && (u->kind == TK_OPTION || u->kind == TK_RESULT) && u->elem
+      && unalias (u->elem)->kind == TK_PTR)
+    u = unalias (u->elem);
   if (name == "pointee_type" && u->kind == TK_PTR)
     return u->elem;
   return nullptr;
+}
+
+/* Whether NAME is a property of types that is a type: key_type, ...  */
+
+static bool
+type_meta_name_p (const std::string &name)
+{
+  return name == "key_type" || name == "value_type"
+	 || name == "element_type" || name == "payload_type"
+	 || name == "pointee_type" || name == "unaliased_typ";
+}
+
+/* The type that the compile-time type expression E stands for, or null:
+   typeof(x), a generic parameter T, field.typ of a reflection loop, and
+   their related types, as typeof(x).payload_type.pointee_type.  */
+
+VType *
+comptime_type_expr (FnCtx &fc, Expr *e)
+{
+  if (!e)
+    return nullptr;
+  VType *t = nullptr;
+  if (e->kind == E_TYPEOF)
+    {
+      if (e->type)
+	t = fc.resolve (e->type);
+      else if (VType *rt_ = reflected_type (fc, e->a))
+	t = rt_;
+      else if (e->a)
+	{
+	  fc.push_stmts ();
+	  Value v = lower_expr (fc, e->a);
+	  fc.pop_stmts ();
+	  t = v.ok () ? default_literal (v).type : nullptr;
+	}
+    }
+  else if (e->kind == E_IDENT && !fc.lookup_var (e->name)
+	   && fc.subst.count (e->name))
+    t = fc.subst[e->name];
+  else if (e->kind == E_SELECTOR && e->a)
+    {
+      if ((t = reflected_type (fc, e)))
+	;
+      else if (type_meta_name_p (e->name))
+	{
+	  VType *b = comptime_type_expr (fc, e->a);
+	  if (b && !is_error (b))
+	    t = type_meta (b, e->name);
+	}
+    }
+  return t && !is_error (t) ? t : nullptr;
 }
 
 /* The type a typeof(x).payload_type-like expression stands for.  */
@@ -2134,22 +2191,9 @@ type_meta (VType *t, const std::string &name)
 VType *
 typeof_meta_type (FnCtx &fc, Expr *e)
 {
-  if (!e || e->kind != E_SELECTOR || !e->a || e->a->kind != E_TYPEOF)
+  if (!e || e->kind != E_SELECTOR || !e->a)
     return nullptr;
-  Expr *a = e->a;
-  VType *t = nullptr;
-  if (a->type)
-    t = fc.resolve (a->type);
-  else if (VType *rt_ = reflected_type (fc, a->a))
-    t = rt_;
-  else
-    {
-      fc.push_stmts ();
-      Value v = lower_expr (fc, a->a);
-      fc.pop_stmts ();
-      t = v.ok () ? default_literal (v).type : nullptr;
-    }
-  return t && !is_error (t) ? type_meta (t, e->name) : nullptr;
+  return comptime_type_expr (fc, e);
 }
 
 /* As V's documentation has it, refuse outside unsafe to read the member M
@@ -2246,6 +2290,32 @@ Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *a = e->a;
+  /* typeof(x).payload_type.idx, T.pointee_type.name, ... and the
+     variant_types of a sum type, as the indices of its variants.  */
+  if ((a->kind == E_SELECTOR && type_meta_name_p (a->name))
+      || e->name == "variant_types")
+    if (VType *t = comptime_type_expr (fc, a))
+      {
+	if (e->name == "variant_types")
+	  {
+	    if (unalias (t)->kind != TK_SUM)
+	      {
+		error_at (e->loc, "%qs is not a sum type", t->name.c_str ());
+		return error_value ();
+	      }
+	    std::vector<tree> idxs;
+	    for (VType *vt : sum_variants (unalias (t)))
+	      {
+		Value r;
+		if (vt && type_property (vt, "idx", &r))
+		  idxs.push_back (r.t);
+	      }
+	    return make_array_from (fc, array_of (bt.int_), idxs);
+	  }
+	Value r;
+	if (type_property (t, e->name, &r))
+	  return r;
+      }
   /* typeof(x).name / .idx */
   if (a->kind == E_TYPEOF)
     {

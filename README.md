@@ -142,3 +142,6 @@ stay, as they only change what programs with undefined behaviour do.
   refused.
 - A `mut ?T` parameter takes options only, not a plain `T` value, which
   the official compiler passes as an option that refers to it.
+- Compile-time type expressions, such as `typeof(x).payload_type`, are
+  types in `$zero` and `$new`, but not in types written around them, as
+  in `[]typeof(x).payload_type{}`.

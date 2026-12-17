@@ -3652,7 +3652,13 @@ Parser::parse_comptime_expr ()
       next ();
       while (!at (T_RPAREN) && !at (T_EOF))
 	{
-	  if (type_start () && (e->name == "zero" || e->name == "new"))
+	  /* A type, or a compile-time type expression such as
+	     T.pointee_type or field.typ.  */
+	  bool type_expr = at (T_NAME) && peek_kind () == T_DOT
+			   && peek_kind (2) == T_NAME
+			   && !is_upper_name (peek (2).val);
+	  if (type_start () && !type_expr
+	      && (e->name == "zero" || e->name == "new"))
 	    {
 	      Expr *t = new_expr (E_TYPE, loc ());
 	      t->type = parse_type ();
