@@ -1089,6 +1089,8 @@ complete_struct (VType *t)
 	  DECL_PACKED (f) = 1;
 	if (fi.is_volatile)
 	  mark_volatile_decl (f, fi.type);
+	if (fi.is_atomic)
+	  mark_atomic_decl (f, false);
 	fi.field = f;
 	fields.push_back (f);
       }

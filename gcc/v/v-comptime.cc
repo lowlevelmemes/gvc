@@ -1013,7 +1013,7 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	return Value (build_bool (unalias (b.type)->kind == TK_SHARED),
 		      bt.bool_);
       if (n == "is_atomic")
-	return Value (build_bool (false), bt.bool_);
+	return Value (build_bool (b.field && b.field->is_atomic), bt.bool_);
       if (n == "is_alias")
 	return Value (build_bool (b.type->kind == TK_ALIAS), bt.bool_);
       if (n == "unaliased_typ")

@@ -2152,6 +2152,19 @@ Parser::parse_simple_stmt ()
 	    continue;
 	  break;
 	}
+      else if (at (K_ATOMIC) && peek_kind () == T_NAME)
+	{
+	  /* `atomic x := ...`: a mutable variable of atomic accesses.  */
+	  next ();
+	  m = true;
+	  Expr *e = parse_expr ();
+	  e->is_atomic = true;
+	  lhs.push_back (e);
+	  muts.push_back (m);
+	  if (accept (T_COMMA))
+	    continue;
+	  break;
+	}
       stmt_shl_ = lhs.empty () && !m;
       Expr *e = parse_expr ();
       stmt_shl_ = false;
@@ -3577,6 +3590,10 @@ Parser::parse_fn_lit ()
 	  c.loc = loc ();
 	  if (accept (K_MUT))
 	    c.is_mut = true;
+	  else if (accept (K_SHARED))
+	    c.is_shared = true;
+	  else if (accept (K_ATOMIC))
+	    c.is_atomic = true;
 	  c.name = take_name ();
 	  fd->captures.push_back (c);
 	  if (!accept (T_COMMA))

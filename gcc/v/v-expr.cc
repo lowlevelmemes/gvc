@@ -2974,6 +2974,9 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
   Value v = convert_to (fc, rhs, lv.type, loc, "assignment");
   if (!v.ok ())
     return error_value ();
+  if (atomic_ref_p (lv.t))
+    return Value (atomic_store (build_fold_addr_expr (lv.t),
+				TREE_TYPE (lv.t), v.t), bt.void_);
   return Value (build2 (MODIFY_EXPR, TREE_TYPE (lv.t), lv.t, v.t),
 		bt.void_);
 }
@@ -4235,10 +4238,19 @@ lower_postfix (FnCtx &fc, Expr *e)
     return error_value ();
   VType *t = unalias (v.type);
   tree gt = TREE_TYPE (v.t);
+  bool atomic = atomic_ref_p (v.t);
   tree addr = save_to_tmp (fc, addr_of (fc, v));
   tree ref = build_simple_mem_ref (addr);
   tree one;
   tree_code code = e->op == T_INC ? PLUS_EXPR : MINUS_EXPR;
+  if (atomic && (is_numeric (t) || t->kind == TK_PTR
+		 || t->kind == TK_VOIDPTR))
+    {
+      Value step = is_numeric (t) ? Value (build_one_cst (gt), v.type)
+		   : Value (build_one_cst (gcc_type (bt.int_)), bt.int_);
+      return atomic_update (fc, addr, v.type,
+			    e->op == T_INC ? T_PLUS : T_MINUS, step, e->loc);
+    }
   if (t->kind == TK_PTR || t->kind == TK_VOIDPTR)
     {
       tree esz = t->kind == TK_PTR && gcc_type (t->elem) != void_type_node

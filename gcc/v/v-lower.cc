@@ -16,6 +16,7 @@ along with GCC; see the file COPYING3.  If not see
 <http://www.gnu.org/licenses/>.  */
 
 #include "v-system.h"
+#include "memmodel.h"
 #include "stringpool.h"
 #include "stor-layout.h"
 #include "fold-const.h"
@@ -674,6 +675,171 @@ mark_volatile_decl (tree decl, VType *t)
       if (TREE_CODE (decl) != FIELD_DECL)
 	TREE_SIDE_EFFECTS (decl) = 1;
     }
+}
+
+/* Atomic variables and fields: V's `atomic` storage, whose accesses
+   are volatile, as with C's _Atomic, and whose stores and changes in
+   place are atomic, with GCC's __atomic builtins.  DECL_LANG_FLAG_1
+   marks atomic variables and fields, and DECL_LANG_FLAG_2 the pointers
+   to the heap storage of atomic variables.  */
+
+/* Whether a value of type T may be atomic: a number, a bool, an enum, a
+   pointer or a function, of 1, 2, 4 or 8 bytes.  */
+
+bool
+atomic_type_ok (VType *t)
+{
+  VType *u = unalias (t);
+  if (!u)
+    return false;
+  switch (u->kind)
+    {
+    case TK_INT: case TK_FLOAT: case TK_BOOL: case TK_ENUM: case TK_PTR:
+    case TK_VOIDPTR: case TK_FN:
+      break;
+    default:
+      return false;
+    }
+  tree gt = gcc_type (u);
+  if (!TYPE_SIZE_UNIT (gt) || !tree_fits_uhwi_p (TYPE_SIZE_UNIT (gt)))
+    return false;
+  unsigned HOST_WIDE_INT n = tree_to_uhwi (TYPE_SIZE_UNIT (gt));
+  return n == 1 || n == 2 || n == 4 || n == 8;
+}
+
+/* Mark DECL, a variable or a field, as atomic storage; with HEAP, DECL
+   is a pointer to the heap storage of the variable.  */
+
+void
+mark_atomic_decl (tree decl, bool heap)
+{
+  if (heap)
+    {
+      DECL_LANG_FLAG_0 (decl) = 1;
+      DECL_LANG_FLAG_2 (decl) = 1;
+      return;
+    }
+  TREE_THIS_VOLATILE (decl) = 1;
+  if (TREE_CODE (decl) != FIELD_DECL)
+    TREE_SIDE_EFFECTS (decl) = 1;
+  DECL_LANG_FLAG_1 (decl) = 1;
+}
+
+/* Whether the reference T designates atomic storage.  */
+
+bool
+atomic_ref_p (tree t)
+{
+  if (VAR_P (t) || TREE_CODE (t) == PARM_DECL)
+    return DECL_LANG_FLAG_1 (t);
+  if (TREE_CODE (t) == COMPONENT_REF)
+    return DECL_LANG_FLAG_1 (TREE_OPERAND (t, 1));
+  if (TREE_CODE (t) == MEM_REF || TREE_CODE (t) == INDIRECT_REF)
+    {
+      tree p = TREE_OPERAND (t, 0);
+      STRIP_NOPS (p);
+      return (VAR_P (p) || TREE_CODE (p) == PARM_DECL)
+	     && DECL_LANG_FLAG_2 (p);
+    }
+  return false;
+}
+
+/* The __atomic builtin BASE for values of type TYPE.  */
+
+static tree
+atomic_fn (built_in_function base, tree type)
+{
+  int idx = exact_log2 (tree_to_uhwi (TYPE_SIZE_UNIT (type)));
+  return builtin_decl_explicit ((built_in_function) (base + idx));
+}
+
+/* The unsigned integer type of the bits of TYPE.  */
+
+static tree
+atomic_bits_type (tree type)
+{
+  return build_nonstandard_integer_type (tree_to_uhwi (TYPE_SIZE (type)), 1);
+}
+
+static tree
+seq_cst ()
+{
+  return build_int_cst (integer_type_node, MEMMODEL_SEQ_CST);
+}
+
+/* Store V in the atomic storage at ADDR, of values of type TYPE.  */
+
+tree
+atomic_store (tree addr, tree type, tree v)
+{
+  tree it = atomic_bits_type (type);
+  return build_call_expr (atomic_fn (BUILT_IN_ATOMIC_STORE_1, type), 3,
+			  fold_convert (ptr_type_node, addr),
+			  fold_build1 (VIEW_CONVERT_EXPR, it, v), seq_cst ());
+}
+
+/* Change the atomic storage at ADDR, of V type VT, to it OP RHS, and
+   give its value before: with the builtins of +, -, &, | and ^ on
+   integers, and otherwise with a loop of compare and exchange.  */
+
+Value
+atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,
+	       location_t loc)
+{
+  tree gt = gcc_type (vt);
+  tree it = atomic_bits_type (gt);
+  VType *u = unalias (vt);
+  addr = save_to_tmp (fc, fold_convert (ptr_type_node, addr));
+  built_in_function fetch = END_BUILTINS;
+  if (u->kind == TK_INT)
+    switch (op)
+      {
+      case T_PLUS: fetch = BUILT_IN_ATOMIC_FETCH_ADD_1; break;
+      case T_MINUS: fetch = BUILT_IN_ATOMIC_FETCH_SUB_1; break;
+      case T_AMP: fetch = BUILT_IN_ATOMIC_FETCH_AND_1; break;
+      case T_PIPE: fetch = BUILT_IN_ATOMIC_FETCH_OR_1; break;
+      case T_CARET: fetch = BUILT_IN_ATOMIC_FETCH_XOR_1; break;
+      default: break;
+      }
+  if (fetch != END_BUILTINS)
+    {
+      Value r = convert_to (fc, rhs, vt, loc);
+      if (!r.ok ())
+	return r;
+      tree call = build_call_expr (atomic_fn (fetch, gt), 3, addr,
+				   fold_convert (it, r.t), seq_cst ());
+      return Value (save_to_tmp (fc, fold_convert (gt, call)), vt);
+    }
+  if (rhs.t && TREE_SIDE_EFFECTS (rhs.t))
+    {
+      rhs.t = save_to_tmp (fc, rhs.t);
+      rhs.lvalue = false;
+    }
+  tree old = fc.tmp (it);
+  v_mark_addressable (old);
+  fc.add (build2 (MODIFY_EXPR, it, old,
+		  fold_convert (it, build_call_expr
+				      (atomic_fn (BUILT_IN_ATOMIC_LOAD_1, gt),
+				       2, addr, seq_cst ()))));
+  tree top = local_label (fc);
+  fc.add (build1 (LABEL_EXPR, void_type_node, top));
+  Value cur (fold_build1 (VIEW_CONVERT_EXPR, gt, old), vt);
+  Value nv = build_binop (fc, op, cur, rhs, loc);
+  if (nv.ok ())
+    nv = convert_to (fc, nv, vt, loc);
+  if (!nv.ok ())
+    return nv;
+  tree nb = save_to_tmp (fc, fold_build1 (VIEW_CONVERT_EXPR, it, nv.t));
+  tree ok = build_call_expr (atomic_fn (BUILT_IN_ATOMIC_COMPARE_EXCHANGE_1,
+					gt), 6, addr,
+			     build_fold_addr_expr (old), nb,
+			     boolean_false_node, seq_cst (), seq_cst ());
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  fold_convert (boolean_type_node, ok),
+		  build_empty_stmt (loc),
+		  build1 (GOTO_EXPR, void_type_node, top)));
+  return Value (save_to_tmp (fc, fold_build1 (VIEW_CONVERT_EXPR, gt, old)),
+		vt);
 }
 
 /* Whether the pointer P points to volatile memory.  */
@@ -2867,6 +3033,19 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  else
 	    mark_volatile_decl (dl->decl, v.type);
 	}
+      if (l->is_atomic && dl)
+	{
+	  if (atomic_type_ok (v.type))
+	    {
+	      dl->is_atomic = true;
+	      mark_atomic_decl (dl->decl, dl->is_ref);
+	    }
+	  else
+	    stricter_rule (l->loc, Upstream::none,
+			   "an atomic value is a number, a %<bool%>, an "
+			   "%<enum%>, a pointer or a function of at most 8 "
+			   "bytes");
+	}
       if (!s->lhs_mut[i] && s->lhs.size () == 1)
 	if (LocalVar *lv = fc.lookup_var (l->name))
 	  lv->init_expr = s->rhs[i];
@@ -3033,12 +3212,18 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
     return;
   if (!writable_ok (fc, lv, le, s->loc, s->op))
     return;
+  bool atomic = atomic_ref_p (lv.t);
   tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
   Value cur (build_simple_mem_ref (addr), lv.type);
   cur.lvalue = true;
   Value rhs = lower_expr (fc, s->rhs[0], lv.type);
   if (!rhs.ok ())
     return;
+  if (atomic)
+    {
+      atomic_update (fc, addr, lv.type, op, rhs, s->loc);
+      return;
+    }
   Value res = build_binop (fc, op, cur, rhs, s->loc);
   if (!res.ok ())
     return;
@@ -4164,6 +4349,16 @@ resolve_global (GlobalInfo *g)
     DECL_WEAK (g->var) = 1;
   if (gd->is_volatile)
     mark_volatile_decl (g->var, g->type);
+  /* `name atomic T`.  */
+  if (gd->type && gd->type->kind == TR_ATOMIC)
+    {
+      if (atomic_type_ok (g->type))
+	mark_atomic_decl (g->var, false);
+      else
+	stricter_rule (gd->loc, Upstream::none,
+		       "an atomic value is a number, a %<bool%>, an %<enum%>, "
+		       "a pointer or a function of at most 8 bytes");
+    }
   if (!external)
     if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
       set_decl_section_name (g->var, sec->arg.c_str ());

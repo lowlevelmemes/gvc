@@ -2713,6 +2713,14 @@ struct CaptureInfo
   /* The field holds a reference to the variable's value: that of a
      `mut` parameter, as V's documentation has it.  */
   bool by_ref;
+  /* The field holds the shared object of a shared variable.  */
+  bool is_shared = false;
+  /* With is_shared, the closure refers to the value of the shared object
+     without locking it, as the official compiler does for a plain
+     capture of a shared variable.  */
+  bool shared_view = false;
+  /* The closure has an atomic copy of the field per call.  */
+  bool is_atomic = false;
   tree field;
 };
 
@@ -2795,6 +2803,40 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	  tree ref = build3 (COMPONENT_REF, TREE_TYPE (c.field), env, c.field,
 			     NULL_TREE);
 	  tree p;
+	  if (c.shared_view)
+	    {
+	      /* The value of the shared object.  */
+	      tree blk = build_simple_mem_ref (ref);
+	      p = fc.make_var (build_pointer_type
+			       (TREE_TYPE (component (blk, "val"))), nullptr);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p,
+			      build_fold_addr_expr (component (blk, "val"))));
+	      LocalVar *lv = fc.declare (c.name, c.type, p, false,
+					 UNKNOWN_LOCATION);
+	      lv->is_ref = true;
+	      lv->captured = true;
+	      continue;
+	    }
+	  if (c.is_shared || c.is_atomic)
+	    {
+	      /* The shared object, or the atomic copy of this call.  */
+	      p = fc.make_var (TREE_TYPE (c.field), nullptr);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p, ref));
+	      LocalVar *lv = fc.declare (c.name, c.type, p, true,
+					 UNKNOWN_LOCATION);
+	      lv->captured = true;
+	      if (c.is_shared)
+		lv->is_shared = true;
+	      else
+		{
+		  lv->is_atomic = true;
+		  mark_atomic_decl (p, false);
+		}
+	      auto o = outer.find (c.name);
+	      if (o != outer.end ())
+		lv->loc = o->second->loc;
+	      continue;
+	    }
 	  if (c.by_ref)
 	    {
 	      /* The reference itself.  */
@@ -2895,10 +2937,47 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.type = lv->type;
 	  ci.is_mut = c.is_mut;
 	  ci.by_ref = captures_by_ref (lv);
+	  /* `shared x` of a shared variable: the closure shares its object,
+	     which it locks as the function does.  The official compiler
+	     also takes a plain `x` of one, which refers to its value without
+	     locking it.  `atomic x`: as with the official compiler, a copy
+	     of x that is atomic, and that each call starts from.  */
+	  if (lv->is_shared)
+	    {
+	      if (c.is_mut || c.is_atomic)
+		{
+		  error_at (c.loc, "shared variable %qs is captured with "
+			    "%<shared%>", c.name.c_str ());
+		  continue;
+		}
+	      if (!c.is_shared
+		  && stricter_rule (c.loc, Upstream::none,
+				    "shared variable %qs is captured with "
+				    "%<shared%>", c.name.c_str ()))
+		continue;
+	      ci.is_shared = true;
+	      ci.shared_view = !c.is_shared;
+	      ci.by_ref = false;
+	    }
+	  else if (c.is_shared
+		   && stricter_rule (c.loc, Upstream::none,
+				     "%qs is not a shared variable",
+				     c.name.c_str ()))
+	    continue;
+	  if (c.is_atomic)
+	    {
+	      if (atomic_type_ok (lv->type))
+		ci.is_atomic = true;
+	      else
+		stricter_rule (c.loc, Upstream::none,
+			       "an atomic value is a number, a %<bool%>, an "
+			       "%<enum%>, a pointer or a function of at most "
+			       "8 bytes");
+	    }
 	  tree f = build_decl (loc, FIELD_DECL,
 			       get_identifier (c.name.c_str ()),
-			       ci.by_ref ? TREE_TYPE (lv->decl)
-			       : gcc_type (lv->type));
+			       ci.by_ref || ci.is_shared
+			       ? TREE_TYPE (lv->decl) : gcc_type (lv->type));
 	  DECL_CONTEXT (f) = env_type;
 	  *fp = f;
 	  fp = &DECL_CHAIN (f);
@@ -2932,10 +3011,10 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
       Value v;
       if (c.by_ref)
 	v = Value (lv->decl, ptr_to (lv->type));
+      else if (c.is_shared)
+	v = Value (lv->decl, lv->type);
       else if (lv->is_ref)
 	v = Value (build_simple_mem_ref (lv->decl), lv->type);
-      else if (lv->is_shared)
-	v = Value (lv->decl, lv->type);
       else
 	v = Value (lv->decl, lv->type);
       lv->used = true;

@@ -727,7 +727,23 @@ Reading a value through a smart cast, or through an option narrowed by
 @code{!= none}, after the value itself is passed as a @code{mut}
 argument, after a reference to what holds it is, or after what holds it
 is assigned to: the official compiler keeps the cast there.
+@item
+An @code{atomic} variable, field or global of anything but a number, a
+@code{bool}, an enum, a pointer or a function of at most 8 bytes, which
+cannot be atomic; and capturing a shared variable in a closure without
+@code{shared}, which the official compiler takes for a reference to its
+object that the closure reads and writes without locking it.
 @end itemize
+
+The accesses of @code{atomic} variables, fields and globals are
+volatile, and their stores, increments, decrements and compound
+assignments are atomic operations, sequentially consistent: those of
+@code{+}, @code{-}, @code{&}, @code{|} and @code{^} on integers with
+GCC's @code{__atomic} builtins, and the others with a loop of compare and
+exchange.  The official compiler makes only the increments and
+decrements of fields atomic.  A closure that captures @code{atomic x}
+has an atomic copy of @var{x}, which each call starts from, as with the
+official compiler.
 
 A local that safe code passes by reference without @code{&}, to a
 @code{mut} or reference parameter or to the @code{mut} or reference

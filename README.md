@@ -78,7 +78,14 @@ them:
 - shared values used outside `lock` and `rlock` blocks, but for the
   single operations on a shared map, which lock it by themselves;
 - smart casts read after the value may have been replaced: they end where
-  the compiler sees it, and are checked at run time elsewhere.
+  the compiler sees it, and are checked at run time elsewhere;
+- `atomic` values of what cannot be atomic, and shared variables captured
+  in closures without `shared`, which the closure then reads and writes
+  without locking them.
+
+The stores, increments and compound assignments of `atomic` variables,
+fields and globals are atomic operations, where the official compiler
+makes only the increments and decrements of fields atomic.
 
 Locals that a callee may keep a reference to live on the heap, where the
 official compiler leaves some of those references dangling.

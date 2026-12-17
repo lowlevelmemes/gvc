@@ -20,6 +20,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "stor-layout.h"
 #include "cppdefault.h"
 #include "v-frontend.h"
+#include "v-lower.h"
 #include <dirent.h>
 #include <sys/stat.h>
 #include "diagnostics/buffering.h"
@@ -2043,6 +2044,18 @@ resolve_struct (VType *t)
       fi.is_global = fd.is_global;
       fi.is_embed = fd.is_embed;
       fi.is_volatile = fd.is_volatile;
+      /* `name atomic T`.  */
+      if (fd.type && fd.type->kind == TR_ATOMIC && fi.type
+	  && !is_error (fi.type))
+	{
+	  if (atomic_type_ok (fi.type))
+	    fi.is_atomic = true;
+	  else
+	    stricter_rule (fd.loc, Upstream::none,
+			   "an atomic value is a number, a %<bool%>, an "
+			   "%<enum%>, a pointer or a function of at most 8 "
+			   "bytes");
+	}
       fi.attrs = &fd.attrs;
       fi.loc = fd.loc;
       if (fd.is_embed && fi.type && fi.type->decl)

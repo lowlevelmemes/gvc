@@ -200,6 +200,7 @@ struct Expr
 				   range, fixed array literal, is_go, ...  */
   bool is_mut = false;		/* `mut` argument / `if mut x is`.  */
   bool is_shared = false;	/* `shared` argument.  */
+  bool is_atomic = false;	/* `atomic x := ...`.  */
   Expr *a = nullptr;
   Expr *b = nullptr;
   Expr *c = nullptr;
@@ -291,6 +292,8 @@ struct Capture
 {
   std::string name;
   bool is_mut = false;
+  bool is_shared = false;	/* `shared x`: the shared object itself.  */
+  bool is_atomic = false;	/* `atomic x`: an atomic copy per call.  */
   location_t loc = UNKNOWN_LOCATION;
 };
 

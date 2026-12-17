@@ -72,6 +72,10 @@ enum class Upstream { error, warning, note, none };
 bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,
 		    ...) ATTRIBUTE_GCC_DIAG (3, 4);
 
+/* Atomic storage (see mark_atomic_decl).  */
+bool atomic_ref_p (tree t);
+tree atomic_store (tree addr, tree type, tree v);
+
 struct LocalVar
 {
   std::string name;
@@ -80,6 +84,7 @@ struct LocalVar
   bool is_mut = false;
   bool is_ref = false;
   bool is_shared = false;	/* decl is a shared block pointer.  */
+  bool is_atomic = false;	/* `atomic x := ...`.  */
   /* A mut parameter, receiver or loop variable, which refers to a value
      elsewhere.  */
   bool is_mut_param = false;
@@ -307,6 +312,8 @@ tree save_to_tmp (FnCtx &fc, tree t);
 tree addr_of (FnCtx &fc, Value v);
 Value deref (Value v);
 Value build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc);
+Value atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,
+		     location_t loc);
 Value build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne);
 Value to_string (FnCtx &fc, Value v, location_t loc, bool quote = false,
 		 int indent = 0);
