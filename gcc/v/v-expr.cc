@@ -4705,6 +4705,22 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	if (e->op == K_IN || e->op == T_NOT_IN)
 	  {
 	    bool neg = e->op == T_NOT_IN;
+	    /* x in []: an empty array of x's type holds nothing.  */
+	    if (e->b->kind == E_ARRAY_LIT && e->b->args.empty ()
+		&& !e->b->type && !e->b->flag)
+	      {
+		Value x = lower_expr (fc, e->a);
+		if (!x.ok ())
+		  {
+		    r = x;
+		    break;
+		  }
+		tree res = build_bool (neg);
+		if (TREE_SIDE_EFFECTS (x.t))
+		  res = build2 (COMPOUND_EXPR, TREE_TYPE (res), x.t, res);
+		r = Value (res, bt.bool_);
+		break;
+	      }
 	    /* x in [a, b, c]: compare without building an array.  */
 	    if (e->b->kind == E_ARRAY_LIT && !e->b->args.empty ())
 	      {

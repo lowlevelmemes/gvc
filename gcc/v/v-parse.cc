@@ -3691,9 +3691,28 @@ Parser::parse_primary ()
       }
     case T_LBRACKET:
       {
-	/* `[]T{...}`, `[]T(x)`, `[N]T{}` or an array literal.  */
+	/* `[]T{...}`, `[]T(x)`, `[N]T{}` or an array literal.  As V's
+	   documentation has it, `&&` separated by whitespace from `[]` or
+	   what follows it is a logical AND, and `&` separated on both
+	   sides a binary one, after an empty array literal.  */
+	bool and_op = false;
 	if (peek_kind () == T_RBRACKET
-	    && (peek (2).nl_before
+	    && (peek_kind (2) == T_AND || peek_kind (2) == T_AMP))
+	  {
+	    int len = peek_kind (2) == T_AND ? 2 : 1;
+	    location_t rb = peek ().loc, op = peek (2).loc;
+	    location_t nx = peek (3).loc;
+	    bool space_before = LOCATION_LINE (op) != LOCATION_LINE (rb)
+				|| LOCATION_COLUMN (op)
+				   != LOCATION_COLUMN (rb) + 1;
+	    bool space_after = LOCATION_LINE (nx) != LOCATION_LINE (op)
+			       || LOCATION_COLUMN (nx)
+				  != LOCATION_COLUMN (op) + len;
+	    and_op = peek_kind (2) == T_AND ? space_before || space_after
+					    : space_before && space_after;
+	  }
+	if (peek_kind () == T_RBRACKET
+	    && (peek (2).nl_before || and_op
 		|| !(peek_kind (2) == T_NAME || peek_kind (2) == T_AMP
 		     || peek_kind (2) == T_AND || peek_kind (2) == T_LBRACKET
 		     || peek_kind (2) == T_QUESTION || peek_kind (2) == K_FN
