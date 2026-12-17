@@ -320,6 +320,8 @@ int __v_chan_pop (void *ch, void *out);
 int __v_chan_try_push (void *ch, const void *elem);
 int __v_chan_try_pop (void *ch, void *out);
 void __v_chan_close (void *ch);
+void __v_chan_close_err (void *ch, const void *err, v_int size);
+void *__v_chan_err (void *ch);
 v_int __v_chan_len (void *ch);
 v_int __v_chan_cap (void *ch);
 bool __v_chan_closed (void *ch);

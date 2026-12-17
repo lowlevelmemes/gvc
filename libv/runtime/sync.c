@@ -351,6 +351,7 @@ typedef struct v_chan
   v_int count;
   uint8_t *buf;		/* max (cap, 1) elements.  */
   bool closed;
+  void *close_err;	/* The IError of close(err), or null.  */
   /* Unbuffered hand-over state.  */
   v_int taken;		/* Number of values taken by receivers.  */
   v_int pushed;		/* Number of values pushed.  */
@@ -535,6 +536,34 @@ __v_chan_close (void *p)
   c->closed = true;
   g_cond_broadcast (chan_cond);
   g_mutex_unlock (chan_mtx);
+}
+
+/* ch.close(err): closes the channel with the IError at ERR, of SIZE
+   bytes, which its receivers get.  */
+
+void
+__v_chan_close_err (void *p, const void *err, v_int size)
+{
+  v_chan *c = (v_chan *) p;
+  void *copy = __v_alloc (size);
+  __builtin_memcpy (copy, err, (size_t) size);
+  g_mutex_lock (chan_mtx);
+  c->close_err = copy;
+  c->closed = true;
+  g_cond_broadcast (chan_cond);
+  g_mutex_unlock (chan_mtx);
+}
+
+/* The IError that the channel was closed with, or null.  */
+
+void *
+__v_chan_err (void *p)
+{
+  v_chan *c = (v_chan *) p;
+  g_mutex_lock (chan_mtx);
+  void *e = c->close_err;
+  g_mutex_unlock (chan_mtx);
+  return e;
 }
 
 v_int

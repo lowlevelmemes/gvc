@@ -874,19 +874,91 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 		      build_empty_stmt (e->loc)));
       return payload;
     }
-  if (x->kind == E_PREFIX && x->op == T_ARROW && e->or_kind == OR_BLOCK)
+  if (x->kind == E_PREFIX && x->op == T_ARROW)
     {
-      IfBranch br;
-      br.cond = x;
-      Value payload;
-      tree err = NULL_TREE;
-      VType *pt = nullptr;
-      tree cond = guard_condition (fc, br, &payload, &err, &pt);
-      if (cond == error_mark_node)
+      /* A channel receive: its or block, as V's documentation has it,
+	 gets in `err` the error that the channel was closed with, or one
+	 of its own, and ? and ! propagate it.  */
+      Value chv = lower_expr (fc, x->a);
+      if (!chv.ok ())
 	return error_value ();
-      tree st = save_to_tmp (fc, cond);
+      if (unalias (chv.type)->kind != TK_CHAN)
+	{
+	  error_at (x->loc, "cannot receive from a value of type %qs",
+		    chv.type->name.c_str ());
+	  return error_value ();
+	}
+      tree cht = save_to_tmp (fc, chv.t);
+      VType *pt = unalias (chv.type)->elem;
+      tree out = fc.tmp_for (pt);
+      v_mark_addressable (out);
+      Value payload (out, pt);
+      tree st = save_to_tmp (fc, build2 (EQ_EXPR, boolean_type_node,
+					  build_call_n (rt ("__v_chan_pop"), 2,
+							cht,
+							build_fold_addr_expr
+							  (out)),
+					  integer_zero_node));
+      auto close_error = [&] () -> tree {
+	tree ep = save_to_tmp (fc, build_call_n (rt ("__v_chan_err"), 1, cht));
+	tree ev = fc.tmp_for (bt.ierror);
+	tree ipt = build_pointer_type (gcc_type (bt.ierror));
+	before_vinit_check_call (fc, comp.builtin->fns["error"], e->loc);
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (NE_EXPR, boolean_type_node, ep,
+				null_pointer_node),
+			build2 (MODIFY_EXPR, TREE_TYPE (ev), ev,
+				build_simple_mem_ref (fold_convert (ipt, ep))),
+			build2 (MODIFY_EXPR, TREE_TYPE (ev), ev,
+				build_call_n (get_fn_decl (comp.builtin->fns
+							   ["error"]), 1,
+					      build_v_string ("channel "
+							      "closed")))));
+	return ev;
+      };
+      if (e->or_kind != OR_BLOCK)
+	{
+	  bool is_res = e->or_kind == OR_PROPAGATE_RES;
+	  VType *ot = is_res ? result_of (pt) : option_of (pt);
+	  tree o = fc.tmp_for (ot);
+	  fc.push_stmts ();
+	  Value okv = wrap_option (fc, payload, ot, e->loc);
+	  if (okv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (o), o, okv.t));
+	  tree ok_stmts = fc.pop_stmts ();
+	  fc.push_stmts ();
+	  Value failv = is_res ? result_error (fc, Value (close_error (),
+							  bt.ierror), ot,
+					       e->loc)
+			       : option_none (ot);
+	  if (failv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (o), o, failv.t));
+	  tree fail_stmts = fc.pop_stmts ();
+	  fc.add (build3 (COND_EXPR, void_type_node, st, ok_stmts,
+			  fail_stmts));
+	  VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
+	  bool in_main = fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
+			 && fc.fn->name == "main" && !fc.fn->recv;
+	  if (!in_main && is_res && ret->kind != TK_RESULT)
+	    {
+	      error_at (e->loc, "to propagate the Result call, %qs must "
+				"return a Result",
+			fc.fn ? fc.fn->name.c_str () : "");
+	      return error_value ();
+	    }
+	  if (!in_main && !is_res && ret->kind != TK_OPTION)
+	    {
+	      error_at (e->loc, "to propagate the Option call, %qs must "
+				"return an Option",
+			fc.fn ? fc.fn->name.c_str () : "");
+	      return error_value ();
+	    }
+	  return propagate (fc, o, unalias (ot), e->loc, is_res);
+	}
       fc.push_stmts ();
       fc.push_scope ();
+      fc.declare ("err", bt.ierror, close_error (), false, e->loc)->implicit
+	= true;
       Value bv = lower_block_value (fc, e->block, pt, false);
       fc.pop_scope ();
       if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)

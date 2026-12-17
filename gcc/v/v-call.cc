@@ -2580,6 +2580,24 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
     {
       if (name == "close" && args.empty ())
 	return Value (build_call_n (rt ("__v_chan_close"), 1, r.t), bt.void_);
+      /* close(err): receives that fail get `err`, as V's documentation
+	 has it.  */
+      if (name == "close" && args.size () == 1)
+	{
+	  Value ev = lower_expr (fc, args[0], bt.ierror);
+	  ev = convert_to (fc, ev, bt.ierror, args[0]->loc);
+	  if (!ev.ok ())
+	    return error_value ();
+	  tree et = fc.tmp_for (bt.ierror);
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (et), et, ev.t));
+	  v_mark_addressable (et);
+	  return Value (build_call_n (rt ("__v_chan_close_err"), 3, r.t,
+				      build_fold_addr_expr (et),
+				      fold_convert (v_int_type (),
+						    TYPE_SIZE_UNIT
+						    (TREE_TYPE (et)))),
+			bt.void_);
+	}
       if ((name == "try_push" || name == "try_pop") && args.size () == 1)
 	{
 	  VType *et = t->elem;

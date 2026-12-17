@@ -188,6 +188,8 @@ static const RtDecl rt_table[] = {
   { "__v_chan_try_push", "i:PP" },
   { "__v_chan_try_pop", "i:PP" },
   { "__v_chan_close", "V:P" },
+  { "__v_chan_close_err", "V:PPI" },
+  { "__v_chan_err", "P:P" },
   { "__v_chan_len", "I:P" },
   { "__v_chan_cap", "I:P" },
   { "__v_chan_closed", "B:P" },
