@@ -622,6 +622,17 @@ Casting a struct to another struct type, which the official V compiler
 deprecates: the bits of a value could become references.
 @end itemize
 
+A local that safe code passes by reference without @code{&}, to a
+@code{mut} or reference parameter or to the @code{mut} or reference
+receiver of a method, lives on the heap when the callee may keep the
+reference beyond the call, as V's documentation describes: by storing it
+outside its own locals, by passing it to a callee that may keep it, by
+capturing it in a closure, or by returning it.  The official V compiler
+leaves some of those references dangling.  @command{gvc} goes by the code
+of the callees that a call may call, and takes the functions that a
+function value may be to keep what they take by reference.  A reference
+passes its value, so a local that is one stays where it is.
+
 @section Library
 @cindex standard library
 

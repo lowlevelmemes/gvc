@@ -757,13 +757,942 @@ collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
      copied, so they do not escape through the closure.  */
 }
 
-/* The set of heap-allocated locals of the function being lowered.  */
-static std::set<std::string> *heap_locals;
+/* ---------------------------------------------------------------------
+   Borrowed locals.  V passes a local by reference, without `&`, to a `mut`
+   parameter, to a reference parameter, and to the `mut` or reference
+   receiver of a method.  If the callee may keep that reference beyond the
+   call, storing it elsewhere than in its own locals, or return it, the
+   local lives on the heap, as one whose address `&` takes does.  The
+   analysis is by name, before lowering, and errs on the side of the
+   heap.  */
+
+/* The methods of the program by name, static ones included, for calls
+   whose receiver's type is not known before lowering.  */
+
+static const std::vector<FnInfo *> &
+methods_named (const std::string &name)
+{
+  static std::map<std::string, std::vector<FnInfo *> > index;
+  static size_t indexed_fns = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->all_fns.size ();
+  if (n != indexed_fns)
+    {
+      index.clear ();
+      for (Module *m : comp.module_order)
+	for (FnInfo *f : m->all_fns)
+	  if (f->decl && (f->decl->is_method || f->is_static_method)
+	      && !f->generic_of)
+	    index[f->name].push_back (f);
+      indexed_fns = n;
+    }
+  static const std::vector<FnInfo *> none;
+  auto it = index.find (name);
+  return it == index.end () ? none : it->second;
+}
+
+/* The types of the fields of function type of the structs of the
+   program, by name: a call of one looks like a method call.  */
+
+static const std::map<std::string, std::vector<VType *> > &
+fn_field_types ()
+{
+  static std::map<std::string, std::vector<VType *> > types;
+  static size_t indexed_types = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->types.size ();
+  if (n != indexed_types)
+    {
+      types.clear ();
+      std::vector<VType *> structs;
+      for (Module *m : comp.module_order)
+	for (auto &kv : m->types)
+	  if (kv.second && kv.second->kind == TK_STRUCT && kv.second->st
+	      && !kv.second->is_generic_template)
+	    structs.push_back (kv.second);
+      /* Structs are resolved when they are needed: resolve them all.  */
+      for (VType *t : structs)
+	{
+	  resolve_struct (t);
+	  for (auto &fi : t->st->fields)
+	    if (fi.type && unalias (fi.type)->kind == TK_FN)
+	      types[fi.name].push_back (fi.type);
+	}
+      indexed_types = n;
+    }
+  return types;
+}
+
+/* Whether a function of type FT may take its argument IDX by reference,
+   and with SLOT, as a `mut p &T` parameter, which takes the storage of a
+   reference.  */
 
 static bool
-is_heap_local (const std::string &name)
+fn_type_by_ref (VType *ft, size_t idx, bool slot = false)
 {
-  return heap_locals && heap_locals->count (name);
+  ft = ft ? unalias (ft) : nullptr;
+  if (!ft || ft->kind != TK_FN)
+    return true;
+  size_t i = idx;
+  if (i >= ft->params.size ())
+    {
+      if (!ft->variadic || ft->params.empty ())
+	return false;
+      i = ft->params.size () - 1;
+    }
+  bool mut = i < ft->param_mut.size () && ft->param_mut[i];
+  VType *p = ft->params[i] ? unalias (ft->params[i]) : nullptr;
+  if (p && ft->variadic && i == ft->params.size () - 1 && p->elem)
+    p = unalias (p->elem);
+  bool ptr = !p || p->kind == TK_PTR || p->kind == TK_GENERIC;
+  return slot ? mut && ptr : mut || ptr;
+}
+
+/* Whether the parameter P of a function is passed by reference.  */
+
+static bool
+param_by_ref (const Param &p)
+{
+  return p.is_mut || (p.type && p.type->kind == TR_PTR);
+}
+
+/* Whether the name of the parameter P, passed by reference, denotes the
+   value that it refers to, as that of `mut p T` does, rather than the
+   reference, as that of `p &T` does.  */
+
+static bool
+param_names_value (const Param &p)
+{
+  return p.is_mut && !(p.type && p.type->kind == TR_PTR);
+}
+
+/* The parameter of F that its argument IDX goes to, -1 for the
+   receiver.  */
+
+static const Param *
+fn_param (FnInfo *f, int idx)
+{
+  FnDecl *d = f->decl;
+  if (!d)
+    return nullptr;
+  if (idx < 0)
+    return d->is_method && !f->is_static_method ? &d->receiver : nullptr;
+  const std::vector<Param> &ps = d->sig.params;
+  if ((size_t) idx < ps.size ())
+    return &ps[idx];
+  if (!ps.empty () && ps.back ().is_variadic)
+    return &ps.back ();
+  return nullptr;
+}
+
+/* The names that a statement or a block declares.  */
+
+static void declared_names (Stmt *s, std::set<std::string> &out);
+
+static void
+declared_names_block (Block *b, std::set<std::string> &out)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      declared_names (s, out);
+}
+
+static void
+declared_names_expr (Expr *e, std::set<std::string> &out)
+{
+  if (!e || e->kind == E_FN_LIT)
+    return;
+  if (e->kind == E_LAMBDA)
+    for (auto &n : e->names)
+      out.insert (n);
+  declared_names_expr (e->a, out);
+  declared_names_expr (e->b, out);
+  declared_names_expr (e->c, out);
+  for (Expr *x : e->args)
+    declared_names_expr (x, out);
+  declared_names_block (e->block, out);
+  for (auto &br : e->ifs)
+    {
+      if (br.is_guard)
+	for (auto &n : br.guard_vars)
+	  out.insert (n);
+      declared_names_expr (br.cond, out);
+      declared_names_block (br.body, out);
+    }
+  for (auto &br : e->matches)
+    {
+      if (!br.bind_name.empty ())
+	out.insert (br.bind_name);
+      declared_names_block (br.body, out);
+    }
+  for (auto &br : e->selects)
+    {
+      declared_names (br.stmt, out);
+      declared_names_block (br.body, out);
+    }
+}
+
+static void
+declared_names (Stmt *s, std::set<std::string> &out)
+{
+  if (!s)
+    return;
+  if (s->kind == S_DECL)
+    for (Expr *l : s->lhs)
+      if (l && l->kind == E_IDENT)
+	out.insert (l->name);
+  if (!s->key_var.empty ())
+    out.insert (s->key_var);
+  if (!s->val_var.empty ())
+    out.insert (s->val_var);
+  for (Expr *x : s->rhs)
+    declared_names_expr (x, out);
+  declared_names_expr (s->expr, out);
+  declared_names (s->init, out);
+  declared_names (s->post, out);
+  declared_names (s->else_stmt, out);
+  declared_names_block (s->body, out);
+}
+
+/* The variable that the place E is in: E itself, or what its fields,
+   elements or the object it dereferences belong to.  */
+
+static Expr *
+place_root (Expr *e)
+{
+  while (e && (e->kind == E_PAREN || e->kind == E_SELECTOR
+	       || e->kind == E_INDEX
+	       || (e->kind == E_PREFIX && e->op == T_STAR)))
+    e = e->a;
+  return e;
+}
+
+struct EscapeScan
+{
+  FnInfo *fn = nullptr;
+  Module *mod = nullptr;
+  FileUnit *file = nullptr;
+  /* The names that are, hold, or refer to what the reference refers to.  */
+  std::set<std::string> tainted;
+  /* Of those, the names that denote the value that the reference refers
+     to, as that of a `mut p T` parameter does, rather than a reference.  */
+  std::set<std::string> by_value;
+  std::set<std::string> locals;		/* Declared in the body.  */
+  std::set<std::string> params;		/* The parameters and receiver.  */
+  bool escapes = false;
+  bool changed = false;
+};
+
+enum CalleeKind
+{
+  CALLEE_UNKNOWN,		/* A function value, or not known.  */
+  CALLEE_NONE,			/* C functions and intrinsics.  */
+  CALLEE_BUILTIN_METHOD,	/* A method of a builtin type.  */
+  CALLEE_FNS			/* One of the candidates.  */
+};
+
+static bool callee_keeps (EscapeScan &sc, Expr *call, int idx,
+			  bool need_by_ref);
+static void scan_stmt (EscapeScan &sc, Stmt *s);
+static void scan_block (EscapeScan &sc, Block *b);
+
+/* Whether E, the left of a selector call, qualifies a function: `C` or a
+   module.  */
+
+static bool
+qualifier_p (EscapeScan &sc, Expr *e)
+{
+  return e && e->kind == E_IDENT && !sc.locals.count (e->name)
+	 && !sc.params.count (e->name)
+	 && (e->name == "C"
+	     || (sc.file && file_scope (sc.file).aliases.count (e->name)));
+}
+
+/* The functions that CALL may call, in CANDS.  */
+
+static CalleeKind
+resolve_callee (EscapeScan &sc, Expr *call, std::vector<FnInfo *> &cands)
+{
+  Expr *c = call->a;
+  while (c && c->kind == E_PAREN)
+    c = c->a;
+  if (!c)
+    return CALLEE_UNKNOWN;
+  if (c->kind == E_TYPE)
+    /* A conversion.  */
+    return CALLEE_NONE;
+  if (c->kind == E_IDENT)
+    {
+      if (sc.locals.count (c->name) || sc.params.count (c->name))
+	return CALLEE_UNKNOWN;
+      FnInfo *f = nullptr;
+      auto it = sc.mod->fns.find (c->name);
+      if (it != sc.mod->fns.end ())
+	f = it->second;
+      else if (sc.file)
+	{
+	  FileScope &fs = file_scope (sc.file);
+	  auto si = fs.symbols.find (c->name);
+	  if (si != fs.symbols.end ())
+	    {
+	      auto ft = si->second.first->fns.find (si->second.second);
+	      if (ft != si->second.first->fns.end ())
+		f = ft->second;
+	    }
+	}
+      if (!f && comp.builtin)
+	{
+	  auto bi = comp.builtin->fns.find (c->name);
+	  if (bi != comp.builtin->fns.end ())
+	    f = bi->second;
+	}
+      if (f)
+	{
+	  cands.push_back (f);
+	  return CALLEE_FNS;
+	}
+      for (Module *m : comp.module_order)
+	if (m->globals.count (c->name) || m->consts.count (c->name))
+	  return CALLEE_UNKNOWN;
+      /* An intrinsic such as println.  */
+      return CALLEE_NONE;
+    }
+  if (c->kind != E_SELECTOR || !c->a)
+    return CALLEE_UNKNOWN;
+  if (qualifier_p (sc, c->a))
+    {
+      if (c->a->name == "C")
+	return CALLEE_NONE;
+      Module *m = file_scope (sc.file).aliases[c->a->name];
+      auto it = m->fns.find (c->name);
+      if (it != m->fns.end ())
+	{
+	  cands.push_back (it->second);
+	  return CALLEE_FNS;
+	}
+      if (m->globals.count (c->name) || m->consts.count (c->name))
+	return CALLEE_UNKNOWN;
+      /* A conversion to a type of the module.  */
+      return CALLEE_NONE;
+    }
+  if (fn_field_types ().count (c->name))
+    return CALLEE_UNKNOWN;
+  cands = methods_named (c->name);
+  return cands.empty () ? CALLEE_BUILTIN_METHOD : CALLEE_FNS;
+}
+
+/* The types of the function values that CALL, which resolve_callee does
+   not resolve, may call, in OUT: false if they are not known.  */
+
+static bool
+fn_value_types (EscapeScan &sc, Expr *call, std::vector<VType *> &out)
+{
+  Expr *c = call->a;
+  while (c && c->kind == E_PAREN)
+    c = c->a;
+  if (!c)
+    return false;
+  if (c->kind == E_SELECTOR)
+    {
+      auto it = fn_field_types ().find (c->name);
+      if (it == fn_field_types ().end ())
+	return false;
+      out = it->second;
+      return true;
+    }
+  if (c->kind != E_IDENT)
+    return false;
+  if (sc.fn && sc.fn->decl)
+    {
+      const std::vector<Param> &ps = sc.fn->decl->sig.params;
+      for (size_t j = 0; j < ps.size () && j < sc.fn->params.size (); j++)
+	if (ps[j].name == c->name)
+	  {
+	    out.push_back (sc.fn->params[j]);
+	    return true;
+	  }
+    }
+  if (sc.locals.count (c->name))
+    return false;
+  for (Module *m : comp.module_order)
+    {
+      auto g = m->globals.find (c->name);
+      if (g != m->globals.end () && g->second->type)
+	{
+	  out.push_back (g->second->type);
+	  return true;
+	}
+    }
+  return false;
+}
+
+/* Whether E may be, or hold, the reference that SC follows.  */
+
+static bool
+derives (EscapeScan &sc, Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_IDENT:
+      return sc.tainted.count (e->name) && !sc.by_value.count (e->name);
+    case E_PAREN:
+      return derives (sc, e->a);
+    case E_PREFIX:
+      if (e->op == T_AMP)
+	{
+	  Expr *r = place_root (e->a);
+	  return (r && r->kind == E_IDENT && sc.tainted.count (r->name))
+		 || derives (sc, e->a);
+	}
+      /* A value read through the reference is not the reference.  */
+      return false;
+    case E_SELECTOR:
+    case E_INDEX:
+      /* A value read from what the reference refers to, or a pointer
+	 stored there, is not the reference.  */
+      return false;
+    case E_FN_LIT:
+      /* A closure that captures a `mut` parameter keeps its reference.  */
+      if (e->fn)
+	for (auto &c : e->fn->captures)
+	  if (sc.tainted.count (c.name))
+	    return true;
+      return false;
+    default:
+      break;
+    }
+  /* Calls, casts, conditionals, literals...: any part that may be.  */
+  if (derives (sc, e->a) || derives (sc, e->b) || derives (sc, e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (derives (sc, x))
+      return true;
+  auto tail = [&] (Block *b) {
+    return b && !b->stmts.empty () && b->stmts.back ()->kind == S_EXPR
+	   && derives (sc, b->stmts.back ()->expr);
+  };
+  for (auto &br : e->ifs)
+    if (tail (br.body))
+      return true;
+  for (auto &br : e->matches)
+    if (tail (br.body))
+      return true;
+  return tail (e->block);
+}
+
+/* The reference that SC follows flows into the place LHS.  */
+
+static void
+flows_into (EscapeScan &sc, Expr *lhs)
+{
+  Expr *r = place_root (lhs);
+  if (r && r == lhs && r->kind == E_IDENT && sc.locals.count (r->name))
+    {
+      if (sc.tainted.insert (r->name).second)
+	sc.changed = true;
+      return;
+    }
+  sc.escapes = true;
+}
+
+static void
+scan_expr (EscapeScan &sc, Expr *e)
+{
+  if (!e || sc.escapes)
+    return;
+  switch (e->kind)
+    {
+    case E_CALL:
+      {
+	Expr *c = e->a;
+	while (c && c->kind == E_PAREN)
+	  c = c->a;
+	if (c && c->kind == E_SELECTOR && c->a && !qualifier_p (sc, c->a))
+	  {
+	    Expr *r = place_root (c->a);
+	    if (((r && r->kind == E_IDENT && sc.tainted.count (r->name))
+		 || derives (sc, c->a))
+		&& callee_keeps (sc, e, -1, true))
+	      sc.escapes = true;
+	  }
+	for (size_t i = 0; i < e->args.size () && !sc.escapes; i++)
+	  {
+	    Expr *a = e->args[i];
+	    Expr *r = place_root (a);
+	    bool place = r && r->kind == E_IDENT && sc.tainted.count (r->name);
+	    bool value = derives (sc, a);
+	    if ((place || value) && callee_keeps (sc, e, (int) i, !value))
+	      sc.escapes = true;
+	  }
+	break;
+      }
+    case E_SPAWN:
+      if (derives (sc, e->a))
+	sc.escapes = true;
+      break;
+    case E_FN_LIT:
+      if (derives (sc, e))
+	sc.escapes = true;
+      return;
+    case E_INFIX:
+      if (e->op == T_SHL && derives (sc, e->b))
+	flows_into (sc, e->a);
+      break;
+    default:
+      break;
+    }
+  scan_expr (sc, e->a);
+  scan_expr (sc, e->b);
+  scan_expr (sc, e->c);
+  for (Expr *x : e->args)
+    scan_expr (sc, x);
+  scan_block (sc, e->block);
+  for (auto &br : e->ifs)
+    {
+      scan_expr (sc, br.cond);
+      if (br.is_guard && derives (sc, br.cond))
+	for (auto &n : br.guard_vars)
+	  if (sc.tainted.insert (n).second)
+	    sc.changed = true;
+      scan_block (sc, br.body);
+    }
+  for (auto &br : e->matches)
+    scan_block (sc, br.body);
+  for (auto &br : e->selects)
+    {
+      scan_stmt (sc, br.stmt);
+      scan_block (sc, br.body);
+    }
+}
+
+static void
+scan_stmt (EscapeScan &sc, Stmt *s)
+{
+  if (!s || sc.escapes)
+    return;
+  switch (s->kind)
+    {
+    case S_RETURN:
+      for (Expr *x : s->rhs)
+	if (derives (sc, x))
+	  sc.escapes = true;
+      break;
+    case S_DECL:
+    case S_ASSIGN:
+      for (size_t i = 0; i < s->lhs.size (); i++)
+	{
+	  Expr *r = s->rhs.size () == s->lhs.size () ? s->rhs[i]
+		    : s->rhs.empty () ? nullptr : s->rhs[0];
+	  if (derives (sc, r))
+	    flows_into (sc, s->lhs[i]);
+	}
+      break;
+    case S_FOR_IN:
+      /* The elements of what holds the reference may be it.  */
+      if (derives (sc, s->expr))
+	for (const std::string *n : { &s->key_var, &s->val_var })
+	  if (!n->empty () && sc.tainted.insert (*n).second)
+	    sc.changed = true;
+      break;
+    default:
+      break;
+    }
+  for (Expr *x : s->lhs)
+    scan_expr (sc, x);
+  for (Expr *x : s->rhs)
+    scan_expr (sc, x);
+  scan_expr (sc, s->expr);
+  scan_stmt (sc, s->init);
+  scan_stmt (sc, s->post);
+  scan_stmt (sc, s->else_stmt);
+  scan_block (sc, s->body);
+}
+
+static void
+scan_block (EscapeScan &sc, Block *b)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      scan_stmt (sc, s);
+}
+
+/* Whether the function F may keep, beyond a call, the reference that its
+   parameter IDX, -1 for the receiver, is or holds.  */
+
+static bool
+fn_keeps_param (FnInfo *f, int idx)
+{
+  if (f->generic_of)
+    f = f->generic_of;
+  FnDecl *d = f->decl;
+  if (!d || f->is_c)
+    return false;
+  if (!d->body)
+    /* An interface method, implemented elsewhere.  */
+    return true;
+  const Param *p = fn_param (f, idx);
+  if (!p || p->name.empty () || p->name == "_")
+    return false;
+  static std::map<std::pair<FnDecl *, int>, bool> memo;
+  auto key = std::make_pair (d, idx);
+  auto it = memo.find (key);
+  if (it != memo.end ())
+    /* Recursion assumes the worst until the answer is known.  */
+    return it->second;
+  memo[key] = true;
+  EscapeScan sc;
+  sc.fn = f;
+  sc.mod = f->mod;
+  sc.file = d->file;
+  sc.tainted.insert (p->name);
+  if (param_names_value (*p))
+    sc.by_value.insert (p->name);
+  declared_names_block (d->body, sc.locals);
+  for (auto &q : d->sig.params)
+    sc.params.insert (q.name);
+  if (d->is_method)
+    sc.params.insert (d->receiver.name);
+  for (int pass = 0; pass < 8; pass++)
+    {
+      sc.changed = false;
+      scan_block (sc, d->body);
+      if (sc.escapes || !sc.changed)
+	break;
+    }
+  if (sc.changed && !sc.escapes)
+    /* Did not settle.  */
+    sc.escapes = true;
+  memo[key] = sc.escapes;
+  return sc.escapes;
+}
+
+/* Whether the callee of CALL may keep the reference that its argument
+   IDX, -1 for the receiver of a method, is or holds.  With NEED_BY_REF,
+   the argument is a place that only a parameter passed by reference
+   borrows; a parameter passed by value gets a copy of it.  */
+
+static bool
+callee_keeps (EscapeScan &sc, Expr *call, int idx, bool need_by_ref)
+{
+  std::vector<FnInfo *> cands;
+  switch (resolve_callee (sc, call, cands))
+    {
+    case CALLEE_UNKNOWN:
+      {
+	/* A function value may keep what it is passed, unless it takes
+	   a place that it would borrow by value.  */
+	std::vector<VType *> fts;
+	if (!need_by_ref || idx < 0 || !fn_value_types (sc, call, fts))
+	  return true;
+	for (VType *ft : fts)
+	  if (fn_type_by_ref (ft, idx))
+	    return true;
+	return false;
+      }
+    case CALLEE_NONE:
+      return false;
+    case CALLEE_BUILTIN_METHOD:
+      /* The methods of arrays, maps and strings keep no reference to
+	 their receiver or to what their arguments are in, but they may
+	 store the references that their arguments are (insert,
+	 prepend).  */
+      return idx >= 0 && !need_by_ref;
+    case CALLEE_FNS:
+      break;
+    }
+  for (FnInfo *f : cands)
+    {
+      const Param *p = fn_param (f, idx);
+      if (!p)
+	continue;
+      if ((need_by_ref || idx < 0) && !param_by_ref (*p))
+	continue;
+      if (fn_keeps_param (f, idx))
+	return true;
+    }
+  return false;
+}
+
+/* A call that passes a local, or a part of it, by reference to a callee
+   that may keep the reference.  */
+
+struct BorrowSite
+{
+  /* The functions that may keep it: none for a function value.  */
+  std::vector<FnInfo *> cands;
+  int idx = 0;			/* The argument, -1 for the receiver.  */
+  bool direct = false;		/* The local itself, not a part of it.  */
+  bool elem = false;		/* An element of it.  */
+};
+
+typedef std::map<std::string, std::vector<BorrowSite> > BorrowMap;
+
+/* Add to HEAP the locals of the function F whose own storage it passes by
+   reference, without `&`, to a callee that may keep the reference, and
+   to BORROWS the calls that pass a local so if it is not a reference
+   itself, which passes its value, and if its type fits the callee.  */
+
+static void
+collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
+		       BorrowMap &borrows)
+{
+  FnDecl *d = f->decl;
+  if (!d || !d->body)
+    return;
+  EscapeScan sc;
+  sc.fn = f;
+  sc.mod = f->mod;
+  sc.file = d->file;
+  declared_names_block (d->body, sc.locals);
+  for (auto &p : d->sig.params)
+    {
+      sc.params.insert (p.name);
+      if (!param_by_ref (p))
+	sc.locals.insert (p.name);
+    }
+  if (d->is_method)
+    {
+      sc.params.insert (d->receiver.name);
+      if (!param_by_ref (d->receiver))
+	sc.locals.insert (d->receiver.name);
+    }
+  /* The local that the place E is in.  */
+  auto local_root = [&] (Expr *e, BorrowSite &b) -> Expr * {
+    while (e && e->kind == E_PAREN)
+      e = e->a;
+    b.direct = e && e->kind == E_IDENT;
+    while (e && (e->kind == E_PAREN || e->kind == E_SELECTOR
+		 || e->kind == E_INDEX))
+      {
+	if (e->kind == E_INDEX)
+	  b.elem = true;
+	e = e->a;
+      }
+    return e && e->kind == E_IDENT && sc.locals.count (e->name) ? e
+	   : nullptr;
+  };
+  std::function<void (Expr *)> walk;
+  std::function<void (Block *)> walk_block;
+  std::function<void (Stmt *)> walk_stmt = [&] (Stmt *s) {
+    if (!s)
+      return;
+    for (Expr *x : s->lhs)
+      walk (x);
+    for (Expr *x : s->rhs)
+      walk (x);
+    walk (s->expr);
+    walk_stmt (s->init);
+    walk_stmt (s->post);
+    walk_stmt (s->else_stmt);
+    walk_block (s->body);
+  };
+  walk_block = [&] (Block *b) {
+    if (b)
+      for (Stmt *s : b->stmts)
+	walk_stmt (s);
+  };
+  walk = [&] (Expr *e) {
+    if (!e || e->kind == E_FN_LIT)
+      return;
+    if (e->kind == E_CALL && e->a)
+      {
+	std::vector<FnInfo *> cands;
+	CalleeKind kind = resolve_callee (sc, e, cands);
+	std::vector<VType *> fts;
+	bool fts_known = kind == CALLEE_UNKNOWN
+			 && fn_value_types (sc, e, fts);
+	Expr *c = e->a;
+	while (c && c->kind == E_PAREN)
+	  c = c->a;
+	if (kind == CALLEE_FNS && c->kind == E_SELECTOR && c->a
+	    && !qualifier_p (sc, c->a))
+	  {
+	    BorrowSite b;
+	    b.idx = -1;
+	    if (Expr *r = local_root (c->a, b))
+	      {
+		for (FnInfo *m : cands)
+		  {
+		    const Param *p = fn_param (m, -1);
+		    if (p && param_by_ref (*p) && fn_keeps_param (m, -1))
+		      b.cands.push_back (m);
+		  }
+		if (!b.cands.empty ())
+		  borrows[r->name].push_back (b);
+	      }
+	  }
+	for (size_t i = 0; i < e->args.size (); i++)
+	  {
+	    Expr *a = e->args[i];
+	    BorrowSite b;
+	    b.idx = (int) i;
+	    Expr *r = local_root (a, b);
+	    if (!r)
+	      continue;
+	    if (kind == CALLEE_UNKNOWN)
+	      {
+		/* A function value.  */
+		bool by_ref = !fts_known, slot = !fts_known;
+		for (VType *ft : fts)
+		  {
+		    by_ref |= fn_type_by_ref (ft, i);
+		    slot |= fn_type_by_ref (ft, i, true);
+		  }
+		if (!by_ref)
+		  continue;
+		borrows[r->name].push_back (b);
+		if (slot && a->is_mut && b.direct)
+		  heap.insert (r->name);
+		continue;
+	      }
+	    if (kind != CALLEE_FNS)
+	      continue;
+	    for (FnInfo *cf : cands)
+	      {
+		const Param *p = fn_param (cf, (int) i);
+		if (!p || !param_by_ref (*p) || !fn_keeps_param (cf, (int) i))
+		  continue;
+		if (!param_names_value (*p) && p->is_mut && b.direct)
+		  /* `mut p &T` takes the local's own storage.  */
+		  heap.insert (r->name);
+		else
+		  b.cands.push_back (cf);
+	      }
+	    if (!b.cands.empty ())
+	      borrows[r->name].push_back (b);
+	  }
+      }
+    walk (e->a);
+    walk (e->b);
+    walk (e->c);
+    for (Expr *x : e->args)
+      walk (x);
+    walk_block (e->block);
+    for (auto &br : e->ifs)
+      {
+	walk (br.cond);
+	walk_block (br.body);
+      }
+    for (auto &br : e->matches)
+      walk_block (br.body);
+    for (auto &br : e->selects)
+      {
+	walk_stmt (br.stmt);
+	walk_block (br.body);
+      }
+  };
+  walk_block (d->body);
+}
+
+/* Whether the type T has a type parameter in it.  */
+
+static bool
+has_type_param (VType *t, int depth = 0)
+{
+  if (!t || depth > 4)
+    return false;
+  if (t->kind == TK_GENERIC || t->is_generic_template)
+    return true;
+  if (has_type_param (t->elem, depth + 1)
+      || has_type_param (t->elem2, depth + 1))
+    return true;
+  for (VType *x : t->elems)
+    if (has_type_param (x, depth + 1))
+      return true;
+  return false;
+}
+
+/* Whether a reference to a P, a receiver or a parameter passed by
+   reference, may refer to a local of type T, or to what is embedded in
+   it.  */
+
+static bool
+type_fits (VType *p, VType *t, int depth = 0)
+{
+  if (!p || !t || depth > 8)
+    return true;
+  VType *pu = unalias (p), *tu = unalias (t);
+  if (pu->kind == TK_PTR && tu->kind != TK_PTR && pu->elem)
+    {
+      p = pu->elem;
+      pu = unalias (p);
+    }
+  if (has_type_param (pu) || pu->kind == TK_IFACE || pu->kind == TK_SUM
+      || pu->kind == TK_ERROR)
+    return true;
+  if (p == t || pu == tu
+      || (!pu->cname.empty () && pu->cname == tu->cname))
+    return true;
+  if (tu->generic_of
+      && (tu->generic_of == pu || tu->generic_of == pu->generic_of))
+    return true;
+  if (tu->kind == TK_STRUCT && tu->st)
+    for (auto &fi : tu->st->fields)
+      if (fi.is_embed && type_fits (p, fi.type, depth + 1))
+	return true;
+  return false;
+}
+
+/* Whether the call B keeps a reference to a local of type T.  */
+
+static bool
+borrow_applies (const BorrowSite &b, VType *t)
+{
+  VType *u = unalias (t);
+  if (b.elem)
+    /* The elements of other containers are not in the local.  */
+    return u->kind == TK_FIXED || u->kind == TK_STRUCT;
+  if (!b.direct)
+    /* A field: in the local only for these.  */
+    return u->kind == TK_STRUCT || u->kind == TK_FIXED || u->kind == TK_SUM
+	   || u->kind == TK_OPTION || u->kind == TK_RESULT
+	   || u->kind == TK_GENERIC;
+  /* A reference passes its value.  */
+  if (u->kind == TK_PTR || u->kind == TK_VOIDPTR || u->kind == TK_FN)
+    return false;
+  if (b.cands.empty ())
+    return true;
+  for (FnInfo *f : b.cands)
+    {
+      VType *p;
+      if (b.idx < 0)
+	p = f->recv;
+      else if ((size_t) b.idx < f->params.size ())
+	p = f->params[b.idx];
+      else if (f->variadic && !f->params.empty ())
+	p = f->params.back () ? f->params.back ()->elem : nullptr;
+      else
+	p = nullptr;
+      if (type_fits (p, t))
+	return true;
+    }
+  return false;
+}
+
+/* The locals of the function being lowered that live on the heap because
+   their address escapes, and the calls that may keep a reference to
+   locals.  */
+static std::set<std::string> *heap_locals;
+static BorrowMap *borrowed_locals;
+
+static bool
+is_heap_local (const std::string &name, VType *t)
+{
+  if (heap_locals && heap_locals->count (name))
+    return true;
+  if (!t || !borrowed_locals)
+    return false;
+  auto it = borrowed_locals->find (name);
+  if (it == borrowed_locals->end ())
+    return false;
+  for (const BorrowSite &b : it->second)
+    if (borrow_applies (b, t))
+      return true;
+  return false;
 }
 
 /* Declare a local variable NAME of type T, initialized with INIT (which
@@ -774,7 +1703,7 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
 	       bool is_mut, location_t loc)
 {
   tree gt = gcc_type (t);
-  if (name != "_" && is_heap_local (name) && t->kind != TK_VOID)
+  if (name != "_" && is_heap_local (name, t) && t->kind != TK_VOID)
     {
       /* The address of this local escapes: keep it on the heap.  */
       tree pt = build_pointer_type (gt);
@@ -826,9 +1755,13 @@ emit_fn_body (FnInfo *f)
   if (fc.file && fc.file->is_translated)
     fc.unsafe_depth++;
   std::set<std::string> heap;
+  BorrowMap borrowed;
   collect_addr_taken_block (f->decl->body, heap);
+  collect_borrowed_heap (f, heap, borrowed);
   std::set<std::string> *saved_heap = heap_locals;
+  BorrowMap *saved_borrowed = borrowed_locals;
   heap_locals = &heap;
+  borrowed_locals = &borrowed;
 
   current_function_decl = fndecl;
   allocate_struct_function (fndecl, false);
@@ -874,6 +1807,9 @@ emit_fn_body (FnInfo *f)
 	  lv->is_ref = true;
 	  lv->is_mut_param = r.is_mut;
 	}
+      else if (is_heap_local (r.name, rt_))
+	/* Copy the receiver to the heap if its address escapes.  */
+	declare_local (fc, r.name, rt_, p, false, r.loc);
       else
 	fc.declare (r.name, rt_, p, false, r.loc);
     }
@@ -900,7 +1836,7 @@ emit_fn_body (FnInfo *f)
 			    f->decl->generic_params.end (), pd.type->name)
 		 != f->decl->generic_params.end ();
 	}
-      else if (is_heap_local (pd.name))
+      else if (is_heap_local (pd.name, f->params[i]))
 	{
 	  /* Copy the parameter to the heap if its address escapes.  */
 	  declare_local (fc, pd.name, f->params[i], p, false, pd.loc);
@@ -953,6 +1889,7 @@ emit_fn_body (FnInfo *f)
     }
   fc.pop_scope ();
   heap_locals = saved_heap;
+  borrowed_locals = saved_borrowed;
   finish_function (fndecl, body, fc.vars);
   /* As with the official compiler, an exported function has its V symbol
      too.  */
