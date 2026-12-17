@@ -1,0 +1,114 @@
+# gvc
+
+gvc is a GCC front end for the [V programming language](https://vlang.io).
+It compiles V to object code with GCC's optimisers and code generators,
+without going through C, and is driven like `gcc`:
+
+    gvc -c -O2 helper/*.v -o helper.o
+    gvc -O2 main.v helper.o -o program
+
+It follows [V's documentation](https://docs.vlang.io/), and where that is
+silent, the official V compiler. Its manual is `gcc/v/gvc.texi`
+(`info gvc`). The rest of this tree is GCC 16: see <https://gcc.gnu.org/>,
+and the `COPYING*` files for its licences.
+
+## Building
+
+    ../gvc/configure --enable-languages=c,v --disable-multilib
+    make && make install
+
+## Differences from the official V compiler
+
+### Because it is a GCC front end
+
+- It is a compiler, not a build tool: it compiles one module per command
+  line into an object file, linked like C's. GCC's options replace V's:
+  `-D` for `-d`, and `-O2 -flto`, `-Werror` and `-fno-assert` for `-prod`.
+  `v fmt`, `v install`, `v test` and the other commands of the `v` tool
+  have no counterpart.
+- There is no C compiler behind it: `#include`, `#flag`, `#pkgconfig` and
+  the other `#` directives are errors. C functions, types and globals are
+  declared in V, and their libraries are linked as usual.
+- `libv` provides `builtin`, `math`, `strings`, `strconv`, `time`, `sync`,
+  `rand` and `os`. Modules that need a C compiler (`json2`, `net.http`,
+  `db.*`), the ORM's `sql` blocks, `$tmpl`, `$html`, `@[live]` and `$dbg`
+  are not supported.
+- The Boehm collector manages memory, or nothing does with `-fv-gc=none`.
+  Panics unwind the stack with GCC's exception handling.
+- `$comptime` compiles and runs a native helper program, which is limited
+  in CPU time (`-fv-ctfe-time-limit`) rather than in steps, and cannot run
+  under a cross compiler.
+- Symbols are named as the official compiler names them, so that C and
+  assembly refer to them alike, but those of the module `main` keep their
+  `main__` prefix, as other modules keep theirs.
+- `__global` needs no `-enable-globals`. Constants and globals with
+  constant initialisers are static data, which code that runs before the
+  modules are initialised can use.
+
+### Additions, for low-level programs
+
+- `-ffreestanding` compiles V without an operating system, for kernels
+  and firmware: the run time reaches the environment through glue
+  functions that the program provides.
+- `@[before_vinit]` marks code that runs before the V run time is
+  initialised, and gvc checks that it does not rely on it.
+- `-fv-import-cycles` lets modules import each other.
+
+### Stricter rules, for memory safety
+
+The official compiler lets safe code break memory safety in ways that V's
+documentation leaves room to refuse, and gvc refuses them where it does.
+The official compiler accepts all of these, or only warns or notes about
+them:
+
+- conversions to pointers from incompatible types (a `voidptr`, another
+  reference, an array, a function, a computed address of a struct),
+  implicit ones included, outside `unsafe`;
+- arrays whose elements would be null references, functions or
+  interfaces, function and interface fields left out of struct literals,
+  map values of references or interfaces read without `or {}`, and
+  globals that would start out null;
+- `asm` blocks, union reads and calls of `@[unsafe]` functions outside
+  `unsafe`;
+- the addresses of the payloads of mutable sum types and of the fields of
+  the elements of mutable arrays, which move;
+- writes to the fields of arrays, increments and in-place changes through
+  variables that share the arrays or maps of an immutable value, and
+  `mut` methods on immutable fields;
+- shared values used outside `lock` and `rlock` blocks, but for the
+  single operations on a shared map, which lock it by themselves;
+- smart casts read after the value may have been replaced: they end where
+  the compiler sees it, and are checked at run time elsewhere.
+
+Locals that a callee may keep a reference to live on the heap, where the
+official compiler leaves some of those references dangling.
+
+### Other deliberate differences
+
+- A global is scoped to its module, like any other symbol, and named
+  `mod.name` elsewhere, rather than visible by its bare name in every
+  module, where it silently takes over locals of the same name.
+- With `-fv-gc=none`, a growing array leaves its old storage, rather than
+  freeing what copies of the array still use.
+- A global that `@[_linker_section]` places needs a constant initialiser,
+  as the program's loader reads it before the program runs.
+- A variable is never named `main` in the module `main`, also in a file
+  without a `module` clause, as in any other module.
+
+## Strictly conforming mode
+
+`-fv-strictly-conforming`, off by default, makes gvc accept and refuse
+programs as the official compiler does, as closely as it can, for code
+written for it. The stricter rules give the official compiler's warning or
+note, if any, instead of an error; the other deliberate differences take
+its behaviour, `-fv-unscoped-globals` included; and `@[before_vinit]` is
+an unknown attribute. The run-time checks and the locals kept on the heap
+stay, as they only change what programs with undefined behaviour do.
+
+## Known gaps
+
+- The arguments of attributes are not checked against the `@[attribute]`
+  schemas that they name.
+- Zero values of structs with `shared` fields that would get no lock, from
+  `len:` without `init:` and from globals without an initialiser, are
+  refused.
