@@ -827,12 +827,14 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	return fold_convert (build_pointer_type (gcc_type (rt_)), r.t);
       while (unalias (r.type)->kind == TK_PTR)
 	r = deref (r);
-      if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0)
+      if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
+	  && !fc.discard)
 	{
-	  /* V requires mutable receivers for mut methods.  */
-	  warning_at (loc, 0, "%qs is immutable but %qs needs a mutable "
-			      "receiver", r.type->name.c_str (),
-		      f->name.c_str ());
+	  /* As the official V compiler has it, a mut method needs a mutable
+	     receiver.  */
+	  error_at (loc, "the receiver of %qs is immutable, but the method "
+			 "needs a mutable one", f->name.c_str ());
+	  return error_mark_node;
 	}
       tree a = addr_of (fc, r);
       return fold_convert (build_pointer_type (gcc_type (rt_)), a);
@@ -1742,6 +1744,14 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    {
 	      std::vector<Value> args;
 	      const IfaceMethod &im = u->iface->methods[idx];
+	      if (im.is_mut && obj.lvalue && !obj.is_mut
+		  && fc.unsafe_depth == 0 && !fc.discard)
+		{
+		  /* As the official V compiler has it.  */
+		  error_at (loc, "the receiver of %qs is immutable, but the "
+				 "method needs a mutable one", mname.c_str ());
+		  return error_value ();
+		}
 	      for (size_t i = 0; i < e->args.size (); i++)
 		{
 		  VType *pt = i < im.params.size () ? im.params[i] : nullptr;
