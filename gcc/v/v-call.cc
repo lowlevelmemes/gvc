@@ -1179,7 +1179,9 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 				   &on, &path);
       if (probe != f && (!f->generic_of || probe != f->generic_of))
 	path.clear ();
-      tree ra = receiver_arg (fc, f, *recv, loc, path);
+      /* A shared receiver is the shared block itself.  */
+      tree ra = f->recv_shared && unalias (recv->type)->kind == TK_SHARED
+		? recv->t : receiver_arg (fc, f, *recv, loc, path);
       if (ra == error_mark_node)
 	return error_value ();
       vec_safe_push (av, ra);
@@ -1690,6 +1692,17 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 				expected, e);
 	    }
 	}
+      /* A method with a shared receiver, called on a shared variable,
+	 takes its shared block, outside lock blocks too.  */
+      if (a->kind == E_IDENT)
+	if (LocalVar *slv = fc.lookup_var (a->name))
+	  if (slv->is_shared)
+	    if (FnInfo *sm = find_method (slv->type, mname, nullptr))
+	      if ((resolve_fn (sm), sm->recv_shared))
+		{
+		  Value srecv (slv->decl, shared_of (slv->type));
+		  return call_fn (fc, sm, &srecv, e->args, loc, expected, e);
+		}
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */

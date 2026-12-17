@@ -1132,6 +1132,27 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
   return smartcast_value (fc, v, *c);
 }
 
+/* As the official V compiler has it, a shared struct or array, named N, is
+   used only in a lock or rlock block, which LOCKED says that the code is
+   in; shared maps and channels lock themselves for one operation.
+   Returns false after reporting an error.  */
+
+static bool
+shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc)
+{
+  if (fc.discard)
+    return true;
+  for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
+    if (it->locked.count (n))
+      return true;
+  VType *u = unalias (t);
+  if (u->kind == TK_MAP || u->kind == TK_CHAN)
+    return true;
+  error_at (loc, "%qs is %<shared%> and needs an explicit %<lock%> or "
+	    "%<rlock%> block", n.c_str ());
+  return false;
+}
+
 static Value
 local_value (FnCtx &fc, LocalVar *lv)
 {
@@ -1265,7 +1286,11 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 {
   const std::string &n = e->name;
   if (LocalVar *lv = fc.lookup_var (n))
-    return apply_smartcast (fc, e, local_value (fc, lv));
+    {
+      if (lv->is_shared && !shared_use_ok (fc, n, lv->type, e->loc))
+	return error_value ();
+      return apply_smartcast (fc, e, local_value (fc, lv));
+    }
   /* `$for a in T.attributes { println(a) }`.  */
   {
     auto it = fc.ct.find (n);
@@ -1325,6 +1350,8 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	    fc.add (t);
 	if (g->is_shared)
 	  {
+	    if (!shared_use_ok (fc, n, g->type->elem, e->loc))
+	      return error_value ();
 	    LocalVar tmp;
 	    tmp.name = n;
 	    tmp.decl = g->var;
@@ -2441,6 +2468,9 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	LocalVar *lv = fc.lookup_var (e->name);
 	if (lv)
 	  {
+	    if (lv->is_shared
+		&& !shared_use_ok (fc, e->name, lv->type, e->loc))
+	      return error_value ();
 	    Value v = apply_smartcast (fc, e, local_value (fc, lv));
 	    return v;
 	  }
