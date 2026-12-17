@@ -2642,7 +2642,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   std::vector<CaptureInfo> caps, tree env_type,
 		   std::vector<std::string> pnames, Expr *lambda_body,
 		   int unsafe_depth, std::map<std::string, LocalVar *> outer,
-		   std::vector<bool> pmut)
+		   std::vector<bool> pmut, std::vector<bool> plocal_mut)
 {
   FnCtx fc;
   fc.mod = mod;
@@ -2678,7 +2678,9 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		       : i < pmut.size () && pmut[i];
       location_t ploc = fd && i < fd->sig.params.size ()
 			? fd->sig.params[i].loc : UNKNOWN_LOCATION;
-      LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut, ploc);
+      /* `|mut x|` makes a lambda's own copy mutable.  */
+      bool local_mut = i < plocal_mut.size () && plocal_mut[i];
+      LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut || local_mut, ploc);
       lv->is_param = true;
       if (is_mut)
 	lv->is_ref = true;
@@ -2771,7 +2773,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	      std::vector<bool> pmut, VType *ret,
 	      std::vector<std::string> pnames,
 	      std::vector<Capture> captures, Expr *lambda_body,
-	      location_t loc)
+	      location_t loc, std::vector<bool> plocal_mut = {})
 {
   VType *ft = fn_type (ptypes, pmut, ret, false, false);
   tree fntype = TREE_TYPE (gcc_type (ft));
@@ -2823,7 +2825,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   std::map<std::string, LocalVar *> outer = visible_locals (fc);
   queue_job ([=] () {
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
-		       env_type, pnames, lambda_body, ud, outer, pmut);
+		       env_type, pnames, lambda_body, ud, outer, pmut,
+		       plocal_mut);
   });
   tree fnaddr = build_fold_addr_expr (decl);
   if (!env_type)
@@ -3062,7 +3065,7 @@ lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t)
   std::vector<Capture> caps;
   lambda_captures (fc, e->a, e->names, caps);
   return make_closure (fc, nullptr, fn_t->params, fn_t->param_mut,
-		       fn_t->ret, e->names, caps, e->a, e->loc);
+		       fn_t->ret, e->names, caps, e->a, e->loc, e->names_mut);
 }
 
 } // namespace vfe

@@ -2436,7 +2436,11 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
 	fc.pop_scope ();
       return v;
     }
-  if (last->kind != S_EXPR || has_defer)
+  /* Where no value is wanted, a final `if` or `match` is a statement.  */
+  bool stmt_if = last->kind == S_EXPR && expected
+		 && expected->kind == TK_VOID && last->expr
+		 && (last->expr->kind == E_IF || last->expr->kind == E_MATCH);
+  if (last->kind != S_EXPR || has_defer || stmt_if)
     {
       lower_stmts (fc, b->stmts, 0);
       if (push_scope)

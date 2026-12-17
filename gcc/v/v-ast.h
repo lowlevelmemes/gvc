@@ -205,6 +205,7 @@ struct Expr
   Expr *c = nullptr;
   std::vector<Expr *> args;
   std::vector<std::string> names;	/* Field names, lambda params.  */
+  std::vector<bool> names_mut;		/* `mut` lambda params.  */
   std::vector<std::string> fmts;	/* Interpolation formats.  */
   std::vector<TypeRef *> targs;		/* Generic type arguments.  */
   TypeRef *type = nullptr;

@@ -3578,6 +3578,7 @@ Parser::parse_lambda ()
       next (); /* | */
       while (!at (T_PIPE) && !at (T_EOF))
 	{
+	  e->names_mut.push_back (accept (K_MUT));
 	  e->names.push_back (take_name ());
 	  if (!accept (T_COMMA))
 	    break;
