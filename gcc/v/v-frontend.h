@@ -407,6 +407,8 @@ void resolve_enum (VType *t);
 void resolve_iface (VType *t);
 void resolve_fn (FnInfo *f);
 const std::vector<VType *> &sum_variants (VType *t);
+const std::vector<std::string> &sum_variant_names (VType *t);
+std::string variant_type_name (VType *t, const std::string &name);
 FnInfo *find_method (VType *t, const std::string &name, VType **found_on,
 		     std::vector<std::string> *embed_path = nullptr);
 FnInfo *instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,

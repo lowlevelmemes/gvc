@@ -54,17 +54,18 @@ type_pattern (FnCtx &fc, Expr *p, VType *subject, VType **t, int *variant)
   *variant = -1;
   VType *us = unalias (subject);
   /* Named variants: Expr.Count or Count.  */
-  if (us->kind == TK_SUM && !us->variant_names.empty ())
+  if (us->kind == TK_SUM && !sum_variant_names (us).empty ())
     {
       std::string vn;
-      if (p->kind == E_SELECTOR && p->a && p->a->kind == E_IDENT)
+      /* Expr.Count, mod.Shape.Square, Opt[int].Some.  */
+      if (p->kind == E_SELECTOR && p->a)
 	vn = p->name;
       else if (p->kind == E_IDENT)
 	vn = p->name;
       else if (p->kind == E_TYPE && p->type && p->type->kind == TR_NAME)
 	vn = p->type->name;
-      for (size_t i = 0; i < us->variant_names.size (); i++)
-	if (!vn.empty () && us->variant_names[i] == vn)
+      for (size_t i = 0; i < sum_variant_names (us).size (); i++)
+	if (!vn.empty () && sum_variant_names (us)[i] == vn)
 	  {
 	    *variant = (int) i;
 	    *t = sum_variants (us)[i];
@@ -168,8 +169,8 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
       int variant = -1;
       if (!cond->name.empty () && us->kind == TK_SUM)
 	{
-	  for (size_t i = 0; i < us->variant_names.size (); i++)
-	    if (us->variant_names[i] == cond->name)
+	  for (size_t i = 0; i < sum_variant_names (us).size (); i++)
+	    if (sum_variant_names (us)[i] == cond->name)
 	      {
 		variant = (int) i;
 		to = sum_variants (us)[i];
@@ -181,8 +182,8 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 	      && (cond->type->mod.empty ()
 		  || lookup_type_name ("", cond->type->mod, fc.tctx (),
 				       cond->loc, true) == us))
-	    for (size_t i = 0; i < us->variant_names.size (); i++)
-	      if (us->variant_names[i] == cond->type->name)
+	    for (size_t i = 0; i < sum_variant_names (us).size (); i++)
+	      if (sum_variant_names (us)[i] == cond->type->name)
 		{
 		  variant = (int) i;
 		  to = sum_variants (us)[i];
@@ -696,7 +697,11 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     fc.push_scope ();
     if (cast_to && unalias (cast_to)->kind != TK_VOID)
       {
-	push_cast (fc, e->a, unalias (subj.type), cast_to, cast_variant);
+	/* A named variant binds its payload to a name, and leaves the
+	   subject as it is, as with the official V compiler.  */
+	VType *us = unalias (subj.type);
+	if (!(us->kind == TK_SUM && !sum_variant_names (us).empty ()))
+	  push_cast (fc, e->a, us, cast_to, cast_variant);
 	if (!br.bind_name.empty () && cast_variant >= 0)
 	  {
 	    SmartCast c;

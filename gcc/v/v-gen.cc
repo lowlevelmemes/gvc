@@ -894,10 +894,10 @@ gen_str_body (tree decl, VType *t)
 	for (size_t i = vs.size (); i-- > 0;)
 	  {
 	    fc.push_stmts ();
-	    bool named = i < u->variant_names.size ()
-			 && !u->variant_names[i].empty ()
-			 && (!vs[i] || u->variant_names[i] != vs[i]->name);
-	    std::string prefix = named ? t->name + "." + u->variant_names[i]
+	    const std::vector<std::string> &vn = sum_variant_names (u);
+	    bool named = i < vn.size () && !vn[i].empty ()
+			 && (!vs[i] || vn[i] != vs[i]->name);
+	    std::string prefix = named ? variant_type_name (t, vn[i])
 				       : t->name;
 	    if (!vs[i] || unalias (vs[i])->kind == TK_VOID)
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,

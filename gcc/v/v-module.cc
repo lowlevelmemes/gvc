@@ -1940,6 +1940,33 @@ sum_variants (VType *t)
   return t->elems;
 }
 
+/* The names of the named variants of the sum type T, which its variants
+   come with.  */
+
+/* The name of the named variant NAME of the sum type T, as the official
+   V compiler prints it: Expr.Count, without the module of T.  */
+
+std::string
+variant_type_name (VType *t, const std::string &name)
+{
+  std::string n = t->name;
+  if (t->mod && t->mod->path != "main")
+    {
+      std::string prefix = t->mod->path + ".";
+      if (n.compare (0, prefix.size (), prefix) == 0)
+	n = n.substr (prefix.size ());
+    }
+  return n + "." + name;
+}
+
+const std::vector<std::string> &
+sum_variant_names (VType *t)
+{
+  if (t->kind == TK_SUM)
+    sum_variants (t);
+  return t->variant_names;
+}
+
 void
 resolve_alias (VType *t)
 {

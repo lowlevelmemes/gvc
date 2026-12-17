@@ -303,6 +303,7 @@ Value option_none (VType *opt);
 Value result_error (FnCtx &fc, Value err, VType *res, location_t loc);
 Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
 Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
+Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
 const std::vector<VType *> &sum_variants (VType *t);
 Value field_access (FnCtx &fc, Value obj, const std::string &name,

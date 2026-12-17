@@ -1,0 +1,10 @@
+Expr.Count(3)
+true
+Payload.Inner(Expr.Void)
+Single.Only(4)
+Other.Void
+true
+Expr.Count(2)
+3
+none
+['Expr.IntLit', 'Expr.Count', 'Expr.Str', 'Expr.Void']

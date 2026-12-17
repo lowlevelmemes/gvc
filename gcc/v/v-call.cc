@@ -433,6 +433,40 @@ embedded_iface_method (VType *iface, const std::string &name, VType **owner)
   return nullptr;
 }
 
+/* The named variant NAME of the sum type T, made with the payload of the
+   call E, as in Expr.Count(3), if T has one; *HANDLED says if it has.  */
+
+static Value
+named_variant_call (FnCtx &fc, VType *t, const std::string &name, Expr *e,
+		    location_t loc, bool *handled)
+{
+  VType *u = unalias (t);
+  const std::vector<std::string> &names = sum_variant_names (u);
+  for (size_t i = 0; i < names.size (); i++)
+    if (names[i] == name)
+      {
+	*handled = true;
+	VType *vt = sum_variants (u)[i];
+	if (!vt || unalias (vt)->kind == TK_VOID)
+	  {
+	    error_at (loc, "variant %qs has no payload", name.c_str ());
+	    return error_value ();
+	  }
+	if (e->args.size () != 1)
+	  {
+	    error_at (loc, "variant %qs takes one value", name.c_str ());
+	    return error_value ();
+	  }
+	Value v = lower_expr (fc, e->args[0], vt);
+	v = convert_to (fc, v, vt, e->args[0]->loc);
+	if (!v.ok ())
+	  return v;
+	return make_sum (t, (int) i, v.t);
+      }
+  *handled = false;
+  return Value ();
+}
+
 static bool
 cast_call_p (FnCtx &fc, Expr *e)
 {
@@ -1706,37 +1740,10 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		}
 	      if (u->kind == TK_SUM)
 		{
-		  /* Named variant constructor: Expr.Count(3).  */
-		  for (size_t i = 0; i < u->variant_names.size (); i++)
-		    if (u->variant_names[i] == mname)
-		      {
-			if (e->args.size () != 1)
-			  {
-			    error_at (loc, "variant %qs takes one value",
-				      mname.c_str ());
-			    return error_value ();
-			  }
-			VType *vt = sum_variants (u)[i];
-			Value v = lower_expr (fc, e->args[0], vt);
-			v = convert_to (fc, v, vt, e->args[0]->loc);
-			if (!v.ok ())
-			  return v;
-			tree gt = gcc_type (t);
-			tree uf = find_field (gt, "_u");
-			char nm[32];
-			snprintf (nm, sizeof nm, "_v%u", (unsigned) i);
-			tree pf = find_field (TREE_TYPE (uf), nm);
-			vec<constructor_elt, va_gc> *ue = NULL;
-			CONSTRUCTOR_APPEND_ELT (ue, pf, v.t);
-			vec<constructor_elt, va_gc> *ce = NULL;
-			CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_typ"),
-						build_int_cst (unsigned_type_node,
-							       i));
-			CONSTRUCTOR_APPEND_ELT (ce, uf,
-						build_constructor
-						  (TREE_TYPE (uf), ue));
-			return Value (build_constructor (gt, ce), t);
-		      }
+		  bool handled = false;
+		  Value r = named_variant_call (fc, t, mname, e, loc, &handled);
+		  if (handled)
+		    return r;
 		}
 	      FnInfo *m = find_method (t, mname, nullptr);
 	      if (m)
@@ -1754,9 +1761,12 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  a->flag = true;
 	  return lower_expr (fc, a, expected);
 	}
-      /* mod.Type.static_method(...)  */
-      if (a->kind == E_SELECTOR && a->a && a->a->kind == E_IDENT
-	  && !fc.lookup_var (a->a->name))
+      /* mod.Type.static_method(...), mod.Type.Variant(x) and
+	 Type[T].Variant(x).  */
+      if ((a->kind == E_SELECTOR && a->a && a->a->kind == E_IDENT
+	   && !fc.lookup_var (a->a->name))
+	  || (a->kind == E_IDENT && !a->targs.empty ())
+	  || a->kind == E_TYPE)
 	{
 	  VType *t = nullptr;
 	  if (is_type_expr (fc, a, &t) && t)
@@ -1765,6 +1775,14 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	      if (sm != t->methods.end ())
 		return call_fn (fc, sm->second, nullptr, e->args, loc,
 				expected, e);
+	      if (unalias (t)->kind == TK_SUM)
+		{
+		  bool handled = false;
+		  Value r = named_variant_call (fc, t, mname, e, loc,
+						&handled);
+		  if (handled)
+		    return r;
+		}
 	    }
 	}
       /* A method with a shared receiver, called on a shared variable,
@@ -2389,10 +2407,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 			       build_v_string (""));
 	  for (size_t i = vs.size (); i-- > 0;)
 	    {
-	      std::string n = i < t->variant_names.size ()
-			      && !t->variant_names[i].empty ()
-			      && t->variant_names[i] != (vs[i] ? vs[i]->name : "")
-			      ? t->name + "." + t->variant_names[i]
+	      std::string n = i < sum_variant_names (t).size ()
+			      && !sum_variant_names (t)[i].empty ()
+			      && sum_variant_names (t)[i] != (vs[i] ? vs[i]->name : "")
+			      ? variant_type_name (t, sum_variant_names (t)[i])
 			      : (vs[i] ? vs[i]->name : "void");
 	      chain = build3 (COND_EXPR, void_type_node,
 			      build2 (EQ_EXPR, boolean_type_node,

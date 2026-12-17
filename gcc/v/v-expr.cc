@@ -597,7 +597,7 @@ sum_tag (tree s)
   return component (s, "_typ");
 }
 
-static Value
+Value
 make_sum (VType *sum, int idx, tree payload)
 {
   tree gt = gcc_type (sum);
@@ -1751,8 +1751,8 @@ lower_type_member (FnCtx &fc, VType *t, Expr *e)
   if (u->kind == TK_SUM)
     {
       /* Named variant without payload: Expr.Void.  */
-      for (size_t i = 0; i < u->variant_names.size (); i++)
-	if (u->variant_names[i] == e->name)
+      for (size_t i = 0; i < sum_variant_names (u).size (); i++)
+	if (sum_variant_names (u)[i] == e->name)
 	  return make_sum (t, (int) i, NULL_TREE);
     }
   error_at (e->loc, "type %qs has no member %qs", t->name.c_str (),
@@ -2174,6 +2174,28 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	}
       if (is_error (t))
 	return error_value ();
+      /* The type of a named variant in `$for v in Expr.variants` is the
+	 variant, Expr.Count, as with the official V compiler.  */
+      if (e->name == "name" && a->a && a->a->kind == E_SELECTOR
+	  && a->a->name == "typ" && a->a->a && a->a->a->kind == E_IDENT
+	  && fc.ct.count (a->a->a->name))
+	{
+	  auto &b = fc.ct[a->a->a->name];
+	  if (b.kind == "variant" && b.owner)
+	    {
+	      VType *ou = unalias (b.owner);
+	      const std::vector<std::string> &vn = sum_variant_names (ou);
+	      if (b.index >= 0 && (size_t) b.index < vn.size ()
+		  && !vn[b.index].empty ())
+		{
+		  VType *vt = sum_variants (ou)[b.index];
+		  if (!vt || vn[b.index] != vt->name)
+		    return Value (build_v_string (variant_type_name
+						  (b.owner, vn[b.index])),
+				  bt.string);
+		}
+	    }
+	}
       if (e->name == "name")
 	return Value (build_v_string (t->name), bt.string);
       auto idx_of = [] (VType *x) {
@@ -4175,8 +4197,8 @@ lower_is (FnCtx &fc, Expr *e)
       int idx = -1;
       if (!e->name.empty ())
 	{
-	  for (size_t i = 0; i < vt->variant_names.size (); i++)
-	    if (vt->variant_names[i] == e->name)
+	  for (size_t i = 0; i < sum_variant_names (vt).size (); i++)
+	    if (sum_variant_names (vt)[i] == e->name)
 	      idx = (int) i;
 	}
       else if (e->type && e->type->kind == TR_NAME
@@ -4184,8 +4206,8 @@ lower_is (FnCtx &fc, Expr *e)
 		   || lookup_type_name ("", e->type->mod, fc.tctx (), e->loc,
 					true) == vt))
 	{
-	  for (size_t i = 0; i < vt->variant_names.size (); i++)
-	    if (vt->variant_names[i] == e->type->name)
+	  for (size_t i = 0; i < sum_variant_names (vt).size (); i++)
+	    if (sum_variant_names (vt)[i] == e->type->name)
 	      idx = (int) i;
 	}
       if (idx < 0)
@@ -4272,8 +4294,8 @@ lower_as (FnCtx &fc, Expr *e)
   int idx = -1;
   if (vt->kind == TK_SUM && !e->name.empty ())
     {
-      for (size_t i = 0; i < vt->variant_names.size (); i++)
-	if (vt->variant_names[i] == e->name)
+      for (size_t i = 0; i < sum_variant_names (vt).size (); i++)
+	if (sum_variant_names (vt)[i] == e->name)
 	  idx = (int) i;
       if (idx >= 0)
 	t = sum_variants (vt)[idx];
