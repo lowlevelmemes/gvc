@@ -103,6 +103,9 @@ official compiler leaves some of those references dangling.
 - The shadowings that the official compiler warns or notes about, of a
   constant or a function by a variable of `:=`, are `-Wshadow` warnings,
   on by default; `-Wshadow` also reports those that it accepts, as in C.
+- `strings.Builder.indent` keeps the bytes of UTF-8 sequences as they
+  are, where the official one writes each byte as a rune of its own, and
+  `Builder.grow_len` fills what it adds with zeros, so needs no `unsafe`.
 
 ## Strictly conforming mode
 

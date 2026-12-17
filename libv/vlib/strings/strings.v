@@ -48,53 +48,6 @@ pub fn levenshtein_distance(a string, b string) int {
 	return f[f.len - 1]
 }
 
-// The similarity percentages are left out with -Dnofloat, for programs that
-// do not use floating point, such as kernels.
-$if !nofloat ? {
-	// levenshtein_distance_percentage returns how similar `a` and `b` are, from
-	// 0.0 to 100.0, after their Levenshtein distance.
-	pub fn levenshtein_distance_percentage(a string, b string) f32 {
-		d := levenshtein_distance(a, b)
-		l := if a.len >= b.len { a.len } else { b.len }
-		if l == 0 {
-			return f32(100.0)
-		}
-		return (1.0 - f32(d) / f32(l)) * 100.0
-	}
-
-	// dice_coefficient returns the similarity of `s1` and `s2` after their
-	// bigrams, from 0.0 to 1.0.
-	pub fn dice_coefficient(s1 string, s2 string) f32 {
-		if s1.len == 0 || s2.len == 0 {
-			return 0.0
-		}
-		if s1 == s2 {
-			return 1.0
-		}
-		if s1.len < 2 || s2.len < 2 {
-			return 0.0
-		}
-		a := if s1.len > s2.len { s1 } else { s2 }
-		b := if a == s1 { s2 } else { s1 }
-		mut first_bigrams := map[string]int{}
-		for i in 0 .. a.len - 1 {
-			bigram := a[i..i + 2]
-			q := if bigram in first_bigrams { first_bigrams[bigram] + 1 } else { 1 }
-			first_bigrams[bigram] = q
-		}
-		mut intersection_size := 0
-		for i in 0 .. b.len - 1 {
-			bigram := b[i..i + 2]
-			count := if bigram in first_bigrams { first_bigrams[bigram] } else { 0 }
-			if count > 0 {
-				first_bigrams[bigram] = count - 1
-				intersection_size++
-			}
-		}
-		return (2.0 * f32(intersection_size)) / (f32(a.len) + f32(b.len) - 2)
-	}
-}
-
 // split_capital splits `s` before each capital letter.
 pub fn split_capital(s string) []string {
 	mut res := []string{}

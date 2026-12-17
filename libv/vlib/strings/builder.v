@@ -89,6 +89,164 @@ pub fn (mut b Builder) write_decimal(n i64) {
 	b.write_string(n.str())
 }
 
+// write_u_decimal appends the decimal representation of `n`.
+pub fn (mut b Builder) write_u_decimal(n u64) {
+	b.write_string(n.str())
+}
+
+// write_repeated_rune appends the UTF-8 encoding of `r` `count` times.
+pub fn (mut b Builder) write_repeated_rune(r rune, count int) {
+	if count <= 0 {
+		return
+	}
+	s := r.str()
+	b.ensure_cap(b.len + count * s.len)
+	for _ in 0 .. count {
+		unsafe { b.push_many(s.str, s.len) }
+	}
+}
+
+// fits returns whether `n` more bytes fit in the builder without
+// allocating: in its capacity, and in storage of its own.
+fn (b &Builder) fits(n int) bool {
+	// The flags of a slice, F_SLICE of the run time.
+	return n <= b.cap - b.len && b.flags & 2 == 0
+}
+
+// try_write_string appends `s` and returns true if it fits in the spare
+// capacity of the builder, which never allocates; otherwise it returns
+// false and leaves the builder as it is.
+pub fn (mut b Builder) try_write_string(s string) bool {
+	if s.len == 0 {
+		return true
+	}
+	if !b.fits(s.len) {
+		return false
+	}
+	unsafe { b.push_many(s.str, s.len) }
+	return true
+}
+
+// try_write appends `data` and returns true if it fits in the spare
+// capacity of the builder, which never allocates; otherwise it returns
+// false and leaves the builder as it is.
+pub fn (mut b Builder) try_write(data []u8) bool {
+	if data.len == 0 {
+		return true
+	}
+	if !b.fits(data.len) {
+		return false
+	}
+	unsafe { b.push_many(data.data, data.len) }
+	return true
+}
+
+// grow_len makes the builder `n` bytes longer, with zero bytes.
+pub fn (mut b Builder) grow_len(n int) {
+	if n <= 0 {
+		return
+	}
+	b.ensure_cap(b.len + n)
+	for _ in 0 .. n {
+		b << 0
+	}
+}
+
+// swap exchanges the contents of the builder and `other`.
+pub fn (mut b Builder) swap(mut other Builder) {
+	tmp := b
+	b = other
+	other = tmp
+}
+
+// transfer_to appends the contents of the builder to `target`, and
+// empties the builder: an empty `target` takes the builder's storage.
+pub fn (mut b Builder) transfer_to(mut target Builder) {
+	if b.len == 0 || voidptr(&b) == voidptr(&target) {
+		return
+	}
+	if target.len == 0 {
+		b.swap(mut target)
+		b.clear()
+		return
+	}
+	unsafe { target.push_many(b.data, b.len) }
+	b.clear()
+}
+
+// IndentParam configures Builder.indent.
+@[params]
+pub struct IndentParam {
+pub mut:
+	block_start    rune = `{` // Opens a block, one level deeper.
+	block_end      rune = `}` // Closes a block.
+	indent_char    rune = ` ` // What indentation is made of.
+	indent_count   int  = 4 // indent_char per level.
+	starting_level int // The level of the first line.
+}
+
+// indent appends `s` laid out by its blocks: the indentation it has at the
+// start of its lines is replaced by `param.indent_count` of
+// `param.indent_char` per level, a line break follows the start of a
+// block and precedes its end, but an empty block stays as it is, and what
+// is in quotes, '' or "", is left alone.
+pub fn (mut b Builder) indent(s string, param IndentParam) {
+	mut level := param.starting_level
+	mut quote := u8(0)
+	mut line_start := true
+	for i := 0; i < s.len; i++ {
+		c := s[i]
+		if quote != 0 {
+			b.write_u8(c)
+			if c == quote && s[i - 1] != `\\` {
+				quote = 0
+			}
+			continue
+		}
+		is_quote := c == `'` || c == `"`
+		if !is_quote && rune(c) == param.block_end
+			&& rune(c) != param.block_start {
+			if level > 0 {
+				level--
+			}
+			if !line_start {
+				b.write_u8(`\n`)
+			}
+			b.write_repeated_rune(param.indent_char, level * param.indent_count)
+			line_start = false
+			b.write_u8(c)
+			continue
+		}
+		if !is_quote && rune(c) != param.block_start
+			&& (c == ` ` || c == `\t` || c == `\r` || c == `\n`) {
+			if !line_start {
+				b.write_u8(c)
+			}
+			if c == `\n` {
+				line_start = true
+			}
+			continue
+		}
+		if line_start {
+			b.write_repeated_rune(param.indent_char, level * param.indent_count)
+			line_start = false
+		}
+		b.write_u8(c)
+		if is_quote {
+			quote = c
+		} else if rune(c) == param.block_start {
+			if i + 1 < s.len && rune(s[i + 1]) == param.block_end {
+				b.write_u8(s[i + 1])
+				i++
+			} else {
+				level++
+				b.write_u8(`\n`)
+				line_start = true
+			}
+		}
+	}
+}
+
 // drain_builder appends the contents of `other` and empties it.
 pub fn (mut b Builder) drain_builder(mut other Builder, other_new_cap int) {
 	if other.len > 0 {
