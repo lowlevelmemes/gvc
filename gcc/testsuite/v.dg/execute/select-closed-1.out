@@ -1,0 +1,12 @@
+b 7
+b closed 0
+b closed timed 0
+else
+r1 timeout
+r1=true
+r2=false
+assign d=0
+after push
+c else
+r3=false
+v=4

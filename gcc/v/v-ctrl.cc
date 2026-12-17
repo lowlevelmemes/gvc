@@ -1006,8 +1006,13 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 /* ---------------------------------------------------------------------
    select and lock.  */
 
+/* Lower a select.  IS_STMT is true for a select statement, whose value
+   is not used: like the official compiler, a statement pops zero values
+   from channels that are closed, an expression counts them as closed,
+   and else runs for closed channels only in a statement.  */
+
 Value
-lower_select (FnCtx &fc, Expr *e)
+lower_select (FnCtx &fc, Expr *e, bool is_stmt)
 {
   std::vector<SelectBranch *> ops;
   SelectBranch *timeout = nullptr;
@@ -1093,9 +1098,11 @@ lower_select (FnCtx &fc, Expr *e)
 		      build_fold_addr_expr (info.buf)));
       infos.push_back (info);
     }
-  tree tmo = build_int_cst (gcc_type (bt.i64), -1);
+  /* No time limit is INT64_MAX, else a negative timeout: see
+     __v_chan_select_mode.  */
+  tree tmo = build_int_cst (gcc_type (bt.i64), INTTYPE_MAXIMUM (int64_t));
   if (els)
-    tmo = build_int_cst (gcc_type (bt.i64), 0);
+    tmo = build_int_cst (gcc_type (bt.i64), -1);
   if (timeout)
     {
       Value t = lower_expr (fc, timeout->timeout, bt.i64);
@@ -1103,20 +1110,24 @@ lower_select (FnCtx &fc, Expr *e)
       if (t.ok ())
 	tmo = t.t;
     }
-  tree idx = save_to_tmp (fc, build_call_n (rt ("__v_chan_select"), 5,
+  /* SELECT_READY for statements, SELECT_CLOSED for expressions.  */
+  tree mode = build_int_cst (integer_type_node, is_stmt ? 1 : 0);
+  tree idx = save_to_tmp (fc, build_call_n (rt ("__v_chan_select_mode"), 6,
 					    isize_cst (n),
 					    build_fold_addr_expr (arr_p),
 					    build_fold_addr_expr (arr_i),
 					    build_fold_addr_expr (arr_d),
-					    tmo));
+					    tmo, mode));
   tree chainv = build_empty_stmt (e->loc);
   if (timeout || els)
     {
       SelectBranch *tb = timeout ? timeout : els;
       tree b = lower_block (fc, tb->body);
-      chainv = build3 (COND_EXPR, void_type_node,
-		       build2 (EQ_EXPR, boolean_type_node, idx,
-			       isize_cst (-1)), b, chainv);
+      /* In a statement, else also runs when all channels are closed.  */
+      tree when = els && is_stmt
+		  ? build2 (LT_EXPR, boolean_type_node, idx, isize_cst (0))
+		  : build2 (EQ_EXPR, boolean_type_node, idx, isize_cst (-1));
+      chainv = build3 (COND_EXPR, void_type_node, when, b, chainv);
     }
   for (size_t i = n; i-- > 0;)
     {

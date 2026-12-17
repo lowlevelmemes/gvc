@@ -331,6 +331,7 @@ typedef struct v_chan
   /* Unbuffered hand-over state.  */
   v_int taken;		/* Number of values taken by receivers.  */
   v_int pushed;		/* Number of values pushed.  */
+  v_int receivers;	/* Number of receivers waiting for a value.  */
 } v_chan;
 
 enum
@@ -384,6 +385,17 @@ can_push (const v_chan *c)
   return c->count < slots (c);
 }
 
+/* Whether a push that must not wait can complete: an unbuffered channel
+   takes a value only when a receiver is waiting for it.  */
+
+static bool
+push_ready (const v_chan *c)
+{
+  if (c->cap)
+    return c->count < c->cap;
+  return c->count == 0 && c->receivers > 0;
+}
+
 static void
 do_push (v_chan *c, const void *elem)
 {
@@ -434,8 +446,15 @@ __v_chan_pop (void *p, void *out)
 {
   v_chan *c = (v_chan *) p;
   g_mutex_lock (chan_mtx);
-  while (c->count == 0 && !c->closed)
-    g_cond_wait (chan_cond, chan_mtx);
+  if (c->count == 0 && !c->closed)
+    {
+      /* Let pushes that must not wait see this receiver.  */
+      c->receivers++;
+      g_cond_broadcast (chan_cond);
+      while (c->count == 0 && !c->closed)
+	g_cond_wait (chan_cond, chan_mtx);
+      c->receivers--;
+    }
   if (c->count == 0)
     {
       g_mutex_unlock (chan_mtx);
@@ -455,7 +474,7 @@ __v_chan_try_push (void *p, const void *elem)
   g_mutex_lock (chan_mtx);
   if (c->closed)
     r = CHAN_CLOSED;
-  else if (c->cap == 0 || !can_push (c))
+  else if (!push_ready (c))
     r = CHAN_NOT_READY;
   else
     {
@@ -521,88 +540,126 @@ __v_chan_closed (void *p)
   return r;
 }
 
-/* Returns the index of the operation done, -1 on timeout (or when
-   nothing is ready and TIMEOUT_NS is 0), -2 when all channels are
-   closed.  */
+/* The modes of select, which differ in what they do with channels that
+   are closed:
+
+     SELECT_CLOSED  (select expressions and sync.channel_select) A closed
+		    channel that cannot pop a value counts as closed.
+     SELECT_READY   (select statements) Popping from a closed channel
+		    succeeds with a zero value, like a receive does.
+     SELECT_SKIP    (select with else, or a negative timeout) A closed
+		    channel counts as closed, even with values left.
+
+   With the global lock held, return the index of the operation done, -2
+   when all channels are closed, and -1 when none is ready.  */
+
+enum
+{
+  SELECT_CLOSED = 0,
+  SELECT_READY = 1,
+  SELECT_SKIP = 2
+};
+
+static v_int
+select_scan (v_int n, void **chans, const int *is_push, void **ptrs,
+	     int mode)
+{
+  v_int nclosed = 0, ready_closed = -1;
+  for (v_int i = 0; i < n; i++)
+    {
+      v_chan *c = (v_chan *) chans[i];
+      if (is_push[i])
+	{
+	  if (c->closed)
+	    nclosed++;
+	  else if (push_ready (c))
+	    {
+	      do_push (c, ptrs[i]);
+	      return i;
+	    }
+	}
+      else if (c->closed && (mode == SELECT_SKIP || c->count == 0))
+	{
+	  nclosed++;
+	  if (mode == SELECT_READY && ready_closed < 0)
+	    ready_closed = i;
+	}
+      else if (c->count > 0)
+	{
+	  do_pop (c, ptrs[i]);
+	  return i;
+	}
+    }
+  if (ready_closed >= 0)
+    {
+      v_chan *c = (v_chan *) chans[ready_closed];
+      if (c->esize)
+	__builtin_memset (ptrs[ready_closed], 0, (size_t) c->esize);
+      return ready_closed;
+    }
+  return nclosed == n ? -2 : -1;
+}
+
+/* While a select waits, its pops count as receivers of their channels.  */
+
+static void
+select_receivers (v_int n, void **chans, const int *is_push, v_int delta)
+{
+  for (v_int i = 0; i < n; i++)
+    if (!is_push[i])
+      ((v_chan *) chans[i])->receivers += delta;
+}
+
+/* Wait until one of the N operations can be done, and do it: CHANS[I]
+   pushes the value at PTRS[I] if IS_PUSH[I], and pops a value into it
+   otherwise.  TIMEOUT_NS is INT64_MAX to wait without a time limit, and 0
+   or less not to wait; a negative TIMEOUT_NS selects SELECT_SKIP.  Return
+   the index of the operation done, -1 on timeout, and -2 when all
+   channels are closed (also when N is 0).  */
 
 v_int
-__v_chan_select (v_int n, void **chans, int *is_push, void **ptrs,
-		 int64_t timeout_ns)
+__v_chan_select_mode (v_int n, void **chans, int *is_push, void **ptrs,
+		      int64_t timeout_ns, int mode)
 {
   chan_global_init ();
-  int64_t deadline = timeout_ns > 0 ? g_time_ns () + timeout_ns : 0;
+  if (timeout_ns < 0)
+    {
+      mode = SELECT_SKIP;
+      timeout_ns = 0;
+    }
+  bool forever = timeout_ns == INT64_MAX;
+  int64_t deadline = timeout_ns > 0 && !forever ? g_time_ns () + timeout_ns
+						 : 0;
+  bool waiting = false;
+  v_int r;
   g_mutex_lock (chan_mtx);
   for (;;)
     {
-      bool all_closed = n > 0;
-      for (v_int i = 0; i < n; i++)
+      r = select_scan (n, chans, is_push, ptrs, mode);
+      if (r != -1 || timeout_ns == 0)
+	break;
+      if (!waiting)
 	{
-	  v_chan *c = (v_chan *) chans[i];
-	  if (is_push[i])
-	    {
-	      if (!c->closed)
-		{
-		  all_closed = false;
-		  if (can_push (c))
-		    {
-		      do_push (c, ptrs[i]);
-		      g_cond_broadcast (chan_cond);
-		      g_mutex_unlock (chan_mtx);
-		      return i;
-		    }
-		}
-	    }
-	  else
-	    {
-	      if (c->count > 0)
-		{
-		  do_pop (c, ptrs[i]);
-		  g_cond_broadcast (chan_cond);
-		  g_mutex_unlock (chan_mtx);
-		  return i;
-		}
-	      if (!c->closed)
-		all_closed = false;
-	    }
+	  select_receivers (n, chans, is_push, 1);
+	  waiting = true;
+	  g_cond_broadcast (chan_cond);
 	}
-      if (all_closed)
-	{
-	  g_mutex_unlock (chan_mtx);
-	  return timeout_ns == 0 ? -1 : -2;
-	}
-      if (timeout_ns == 0)
-	{
-	  g_mutex_unlock (chan_mtx);
-	  return -1;
-	}
-      if (timeout_ns > 0)
+      if (forever)
+	g_cond_wait (chan_cond, chan_mtx);
+      else
 	{
 	  int64_t now = g_time_ns ();
-	  if (now >= deadline
-	      || g_cond_timedwait (chan_cond, chan_mtx, deadline - now))
-	    {
-	      /* Check once more after the timeout.  */
-	      if (g_time_ns () >= deadline)
-		{
-		  bool ready = false;
-		  for (v_int i = 0; i < n; i++)
-		    {
-		      v_chan *c = (v_chan *) chans[i];
-		      if ((is_push[i] && !c->closed && can_push (c))
-			  || (!is_push[i] && c->count > 0))
-			ready = true;
-		    }
-		  if (!ready)
-		    {
-		      g_mutex_unlock (chan_mtx);
-		      return -1;
-		    }
-		}
-	    }
+	  if (now >= deadline)
+	    break;
+	  g_cond_timedwait (chan_cond, chan_mtx, deadline - now);
 	}
-      else
-	g_cond_wait (chan_cond, chan_mtx);
     }
+  if (waiting)
+    select_receivers (n, chans, is_push, -1);
+  if (r >= 0)
+    g_cond_broadcast (chan_cond);
+  g_mutex_unlock (chan_mtx);
+  return r;
 }
 
 /* ------------------------------------------------------------------

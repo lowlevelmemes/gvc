@@ -3278,6 +3278,12 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    lower_match (fc, e, nullptr, true);
 	    break;
 	  }
+	if (e->kind == E_SELECT)
+	  {
+	    extern Value lower_select (FnCtx &fc, Expr *e, bool is_stmt);
+	    lower_select (fc, e, true);
+	    break;
+	  }
 	Value v = lower_expr (fc, e);
 	if (v.t && v.t != error_mark_node)
 	  {

@@ -4984,9 +4984,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     case E_SELECT:
     case E_LOCK:
       {
-	extern Value lower_select (FnCtx &fc, Expr *e);
+	extern Value lower_select (FnCtx &fc, Expr *e, bool is_stmt);
 	extern Value lower_lock (FnCtx &fc, Expr *e, VType *expected);
-	r = e->kind == E_SELECT ? lower_select (fc, e)
+	r = e->kind == E_SELECT ? lower_select (fc, e, false)
 				: lower_lock (fc, e, expected);
 	break;
       }

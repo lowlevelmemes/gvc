@@ -303,8 +303,8 @@ void __v_chan_close (void *ch);
 v_int __v_chan_len (void *ch);
 v_int __v_chan_cap (void *ch);
 bool __v_chan_closed (void *ch);
-v_int __v_chan_select (v_int n, void **chans, int *is_push, void **ptrs,
-		       int64_t timeout_ns);
+v_int __v_chan_select_mode (v_int n, void **chans, int *is_push,
+			    void **ptrs, int64_t timeout_ns, int mode);
 
 /* Arithmetic.  */
 int64_t __v_ipow (int64_t base, int64_t exp);
