@@ -479,6 +479,22 @@ pub fn config_dir() !string {
 	return join_path_single(home, '.config')
 }
 
+// vtmp_dir returns the directory for the temporary files of V programs:
+// that of the VTMP environment variable, or a v_<uid> directory in
+// temp_dir(), which it sets VTMP to.  The directory is created if it does
+// not exist.
+pub fn vtmp_dir() string {
+	mut vtmp := getenv('VTMP')
+	if vtmp.len == 0 {
+		vtmp = join_path_single(temp_dir(), 'v_${getuid()}')
+		setenv('VTMP', vtmp, true)
+	}
+	if !is_dir(vtmp) {
+		mkdir_all(vtmp, mode: 0o700) or {}
+	}
+	return vtmp
+}
+
 // getpid returns the process ID.
 pub fn getpid() int {
 	return C.__v_os_getpid()
