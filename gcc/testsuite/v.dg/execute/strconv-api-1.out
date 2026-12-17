@@ -1,0 +1,302 @@
+"" "" "" true
+""""
+true
+"hello" "hello" "hello" true
+"hello""hello"
+true
+"a\"b" "a\"b" "a\"b" true
+"a\"b""a\"b"
+true
+"it's" "it's" "it's" true
+"it's""it's"
+true
+"tab\there" "tab\there" "tab\there" true
+"tab\there""tab\there"
+true
+"nl\nx" "nl\nx" "nl\nx" false
+"nl\nx""nl\nx"
+true
+"bs\\" "bs\\" "bs\\" true
+"bs\\""bs\\"
+true
+"del\x7f" "del\x7f" "del\x7f" false
+"del\x7f""del\x7f"
+true
+"ctl\x01\x1b" "ctl\x01\x1b" "ctl\x01\x1b" false
+"ctl\x01\x1b""ctl\x01\x1b"
+true
+"é ü ☺" "\u00e9 \u00fc \u263a" "é ü ☺" true
+"é ü ☺""\u00e9 \u00fc \u263a"
+true
+"\xff\xfe" "\xff\xfe" "\xff\xfe" false
+"\xff\xfe""\xff\xfe"
+true
+"bom\ufeff" "bom\ufeff" "bom\ufeff" false
+"bom\ufeff""bom\ufeff"
+true
+"nbsp\u00a0 \u3000" "nbsp\u00a0 \u3000" "nbsp  　" true
+"nbsp\u00a0 \u3000""nbsp\u00a0 \u3000"
+true
+"soft\u00ad" "soft\u00ad" "soft\u00ad" true
+"soft\u00ad""soft\u00ad"
+true
+"😀" "\U0001f600" "😀" true
+"😀""\U0001f600"
+true
+"\u2028" "\u2028" "\u2028" true
+"\u2028""\u2028"
+true
+"`back`" "`back`" "`back`" false
+"`back`""`back`"
+true
+"a\rb" "a\rb" "a\rb" false
+"a\rb""a\rb"
+true
+"emoji😀" "emoji\U0001f600" "emoji😀" true
+"emoji😀""emoji\U0001f600"
+true
+"privé\U000e0001" "priv\u00e9\U000e0001" "privé\U000e0001" true
+"privé\U000e0001""priv\u00e9\U000e0001"
+true
+'a' 'a' 'a' true true
+'a''a''a'
+'\'' '\'' '\'' true true
+'\'''\'''\''
+'"' '"' '"' true true
+'"''"''"'
+'\\' '\\' '\\' true true
+'\\''\\''\\'
+'\n' '\n' '\n' false false
+'\n''\n''\n'
+'\x00' '\x00' '\x00' false false
+'\x00''\x00''\x00'
+'é' '\u00e9' 'é' true true
+'é''\u00e9''é'
+'☺' '\u263a' '☺' true true
+'☺''\u263a''☺'
+'�' '\ufffd' '�' false false
+'�''\ufffd''�'
+'�' '\ufffd' '�' false false
+'�''\ufffd''�'
+'\u00a0' '\u00a0' ' ' false true
+'\u00a0''\u00a0'' '
+'\x7f' '\x7f' '\x7f' false false
+'\x7f''\x7f''\x7f'
+'😀' '\U0001f600' '😀' true true
+'😀''\U0001f600''😀'
+'�' '\ufffd' '�' false false
+'�''\ufffd''�'
+"abc": [abc] ["abc"]
+'a': [a] ['a']
+'ab': [ERR strconv: invalid syntax] [ERR]
+"a\nb": [a
+b] ["a\nb"]
+`raw\n`: [raw\n] [`raw\n`]
+"\x41\u00e9\U0001F600\101": [Aé😀A] ["\x41\u00e9\U0001F600\101"]
+"\400": [ERR strconv: invalid syntax] [ERR]
+"\q": [ERR strconv: invalid syntax] [ERR]
+"unterminated: [ERR strconv: invalid syntax] [ERR]
+"a"rest: [ERR strconv: invalid syntax] ["a"]
+'\'': ['] ['\'']
+"\'": [ERR strconv: invalid syntax] [ERR]
+'"': ["] ['"']
+"\ud800": [ERR strconv: invalid syntax] [ERR]
+``: [] [``]
+": [ERR strconv: invalid syntax] [ERR]
+'': [] ['']
+'é': [é] ['é']
+"�": [�] ["�"]
+"tab	": [tab	] ["tab	"]
+"nl
+": [ERR strconv: invalid syntax] [ERR]
+`cr\r
+x`: [cr
+x] [`cr\r
+x`]
+"\xff": [�] ["\xff"]
+97/false/bc 97/false/bc 97/false/bc 
+10/false/ 10/false/ 10/false/ 
+65/false/z 65/false/z 65/false/z 
+233/true/ 233/true/ 233/true/ 
+128512/true/ 128512/true/ 128512/true/ 
+65/false/ 65/false/ 65/false/ 
+ERR ERR ERR 
+ERR 39/false/ ERR 
+34/false/ ERR ERR 
+233/true/ 233/true/ 233/true/ 
+ERR 34/false/ 34/false/ 
+39/false/ ERR 39/false/ 
+ERR ERR ERR 
+ERR ERR ERR 
+017: 15/15 15/15 15/15 17/17 17/17 17/17 23/23 23/23 23/23
+15 0 17 17
+17 17 17 17 17 17
+08: 1234/-1234 1234/-1234 1234/-1234 8/8 8/8 8/8 8/8 8/8 8/8
+0 2 8 8
+common_parse_uint: syntax error 08
+8 8 8 8 8 8
+0x_ff: 255/255 255/127 255/255 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+255 0 0 -8
+common_parse_uint: syntax error 0x_ff
+common_parse_uint: syntax error 0x_ff
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "0x_ff": invalid radix 10 character
+strconv.atoi64: parsing "0x_ff": invalid radix 10 character
+strconv.atou: parsing "0x_ff": invalid radix 10 character
+1__0: 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+0 1 0 -8
+common_parse_uint: syntax error 1__0
+common_parse_uint: syntax error 1__0
+common_parse_uint: syntax error 1__0
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "1__0": consecutives underscores are not allowed
+strconv.atoi64: parsing "1__0": consecutives underscores are not allowed
+strconv.atou: parsing "1__0": consecutives underscores are not allowed
+256: 256/256 1234/-1234 256/256 256/256 1234/-1234 256/256 598/598 1234/-1234 598/598
+256 0 127 -8
+common_parse_uint: integer overflow 256
+common_parse_uint: integer overflow 256
+256 -12 256 256 256 256
+-129: 1234/-129 1234/-128 1234/-129 1234/-129 1234/-128 1234/-129 1234/-297 1234/-1234 1234/-297
+0 1 -128 -8
+common_parse_uint: syntax error -129
+common_parse_uint: integer overflow 129
+-129 -12 -129 -129 -129 16
+strconv.atou: parsing "-129": negative value
+2147483648: 2147483648/2147483648 1234/-1234 2147483648/2147483648 2147483648/2147483648 1234/-1234 2147483648/2147483648 142929835592/142929835592 1234/-1234 142929835592/142929835592
+2147483648 0 127 -8
+common_parse_uint: integer overflow 2147483648
+common_parse_uint: integer overflow 2147483648
+common_parse_uint: integer overflow 2147483648
+-11 -12 -13 -14 2147483648 2147483648
+strconv.atoi: parsing "2147483648": integer overflow
+-9223372036854775808: 1234/-9223372036854775808 1234/-1234 1234/-9223372036854775808 1234/-9223372036854775808 1234/-1234 1234/-9223372036854775808 1234/-1234 1234/-1234 1234/-1234
+0 1 -128 -8
+common_parse_uint: syntax error -9223372036854775808
+common_parse_uint: integer overflow 9223372036854775808
+common_parse_uint: integer overflow 9223372036854775808
+-11 -12 -13 -14 -9223372036854775808 16
+strconv.atoi: parsing "-9223372036854775808": integer underflow
+strconv.atou: parsing "-9223372036854775808": negative value
+18446744073709551616: 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+18446744073709551615 -3 127 -8
+common_parse_uint: integer overflow 18446744073709551616
+common_parse_uint: integer overflow 18446744073709551616
+common_parse_uint: integer overflow 18446744073709551616
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "18446744073709551616": integer overflow
+strconv.atoi64: parsing "18446744073709551616": integer overflow
+strconv.atou: parsing "18446744073709551616": integer overflow
+1z: 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+1 2 1 -8
+common_parse_uint: syntax error 1z
+common_parse_uint: syntax error 1z
+common_parse_uint: syntax error 1z
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "1z": invalid radix 10 character
+strconv.atoi64: parsing "1z": invalid radix 10 character
+strconv.atou: parsing "1z": invalid radix 10 character
+: 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+0 1 0 -8
+common_parse_uint: syntax error 
+common_parse_int: syntax error 
+common_parse_int: syntax error 
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "": empty string
+strconv.atoi: parsing "": empty string
+strconv.atou: parsing "": empty string
++: 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234 1234/-1234
+0 1 0 -8
+common_parse_uint: syntax error +
+common_parse_uint: syntax error 
+common_parse_uint: syntax error 
+-11 -12 -13 -14 -15 16
+strconv.atoi: parsing "+": no number after sign
+strconv.atoi: parsing "+": no number after sign
+strconv.atou: parsing "+": no number after sign
+0: 0 0 0 0
+255: 255 255 255 255
+256: 1 256 256 256
+strconv.atou: parsing "256": integer overflow
++12: 12 12 12 12
+-1: 1 2 3 4
+strconv.atou: parsing "-1": negative value
+: 1 2 3 4
+strconv.atou: parsing "": empty string
++: 1 2 3 4
+strconv.atou: parsing "+": no number after sign
+1_000: 1 1000 1000 1000
+strconv.atou: parsing "1_000": integer overflow
+_1: 1 2 3 4
+strconv.atou: parsing "_1": values cannot start or end with underscores
+1__0: 1 2 3 4
+strconv.atou: parsing "1__0": consecutives underscores are not allowed
+12a: 1 2 3 4
+strconv.atou: parsing "12a": invalid radix 10 character
+65535: 1 65535 65535 65535
+strconv.atou: parsing "65535": integer overflow
+65536: 1 2 65536 65536
+strconv.atou: parsing "65536": integer overflow
+4294967295: 1 2 4294967295 4294967295
+strconv.atou: parsing "4294967295": integer overflow
+4294967296: 1 2 3 4294967296
+strconv.atou: parsing "4294967296": integer overflow
+18446744073709551615: 1 2 3 18446744073709551615
+strconv.atou: parsing "18446744073709551615": integer overflow
+18446744073709551616: 1 2 3 4
+strconv.atou: parsing "18446744073709551616": integer overflow
+true false
+true false
+true true
+false true
+strconv: ParseBool: parsing "yes": invalid syntax
+false true
+false false
+false false
+strconv: ParseBool: parsing "": invalid syntax
+1 1 0
+1 1 9
+2 2 10
+2 2 99
+3 3 100
+20 20 12345678901234567890
+1 0 1
+2 -1 2
+20 -9223372036854775808 -1
+2 42 2
+1.2300 -> 1.23
+-0.000 -> -0
+100 -> 100
+1.500e+10 -> 1.5e+10
+x1.0100y -> x1.01y
++3.000 -> +3
+1. -> 1
+0.10200 -> 0.102
+34.7 34.7 34.7 3.47e+01 1250.0 -0.0025
+1.0 1.0 1.0 1e+00 1250.0 -0.0025
+0.0 0.0 0.0 0e+00 1250.0 -0.0025
+-0.5 -0.5 -0.5 -5e-01 1250.0 -0.0025
+100000000000000000000.0 100000000000000000000.0 100000000000000000000.0 1e+20 1250.0 -0.0025
+0.000015 0.000015 0.000015 1.5e-05 1250.0 -0.0025
+123.456 123.456 123.456 1.23456e+02 1250.0 -0.0025
+0.0000000001 0.0000000001 0.0000000001 1e-10 1250.0 -0.0025
+2500000000000000.0 2500000000000000.0 2500000000000000.0 2.5e+15 1250.0 -0.0025
+179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 +inf 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 1.7976931348623157e+308 1250.0 -0.0025
+3e+01 3.5e+01 3.47e+01 3.47e+01 3.47e+01 3.47e+01 3.47e+01 34.7 34.7
+1e+00 1e+00 1e+00 1e+00 1e+00 1e+00 1e+00 1.0 1.0
+0e+00 0e+00 0e+00 0e+00 0e+00 0e+00 0e+00 0.0 0.0
+-0e+00 -0e+00 -0e+00 -0e+00 -0e+00 -0e+00 -0e+00 -0.0 -0.0
+-5e-01 -5e-01 -5e-01 -5e-01 -5e-01 -5e-01 -5e-01 -0.5 -0.5
+1e+20 1e+20 1e+20 1e+20 1e+20 1e+20 1e+20 100000000000000000000.0 100000000000000000000.0
+2e-05 1.5e-05 1.5e-05 1.5e-05 1.5e-05 1.5e-05 1.5e-05 0.000015 0.000015
+1e+02 1.2e+02 1.235e+02 1.23456e+02 1.23456e+02 1.23456e+02 1.23e+02 123.456 123.456
+1e+01 1.0e+01 9.96e+00 9.96e+00 9.96e+00 9.96e+00 9.96e+00 9.96 9.96
+1e+01 1.0e+01 1.000e+01 9.999999e+00 9.999999e+00 9.999999e+00 1.00e+01 9.999999 9.999999
+2e-01 1.5e-01 1.5e-01 1.5e-01 1.5e-01 1.5e-01 1.5e-01 0.15 0.15
+3e+00 2.7e+00 2.675e+00 2.675e+00 2.675e+00 2.675e+00 2.68e+00 2.675 2.675
+1e-310 1e-310 1e-310 1e-310 1e-310 0e+00 0e+00 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 0.0
+5e-324 5e-324 5e-324 5e-324 5e-324 0e+00 0e+00 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005 0.0
+2e+308 1.8e+308 1.798e+308 1.7976931348623157e+308 1.7976931348623157e+308 +inf +inf 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 +inf
+1e+100 1e+100 1e+100 1e+100 1e+100 +inf +inf 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 +inf
+3e+00 3.1e+00 3.142e+00 3.14159265358979e+00 3.14159265358979e+00 3.1415927e+00 3.14e+00 3.14159265358979 3.1415927
+1e+04 1.2e+04 1.235e+04 1.2345678e+04 1.2345678e+04 1.2345678e+04 1.23e+04 12345.678 12345.678
