@@ -272,6 +272,7 @@ bool is_slice_expr (Expr *e);
 VType *type_meta (VType *t, const std::string &name);
 VType *typeof_meta_type (FnCtx &fc, Expr *e);
 Value reflected_attribute (FnCtx &fc, const Attr *a, location_t loc);
+Value reflected_value (FnCtx &fc, const std::string &var, location_t loc);
 Value lower_slice_view (FnCtx &fc, Expr *e);
 void begin_recover (FnCtx &fc, Block *body);
 tree finish_recover (FnCtx &fc, tree body, VType *ret);

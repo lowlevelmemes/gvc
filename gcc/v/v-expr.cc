@@ -1556,6 +1556,8 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
       return reflected_attribute (fc, it->second.attr, e->loc);
     if (it != fc.ct.end () && it->second.kind == "string")
       return Value (build_v_string (it->second.str), bt.string);
+    if (it != fc.ct.end ())
+      return reflected_value (fc, n, e->loc);
   }
   /* Constants.  */
   ConstInfo *c = find_const (fc.mod, n);

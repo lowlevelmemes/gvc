@@ -874,6 +874,228 @@ attr_text (const Attr &a)
   return a.name + ": " + a.arg;
 }
 
+/* The type index of T, as typeof(T).idx has it: a stable hash of its
+   name.  */
+
+static tree
+type_index_cst (VType *t)
+{
+  unsigned h = 0;
+  std::string tn = t ? t->name : "";
+  for (char ch : tn)
+    h = h * 31 + (unsigned char) ch;
+  return isize_cst (h & 0x7fffffff);
+}
+
+/* The struct NAME of the builtin module, or null.  */
+
+static VType *
+builtin_struct (const char *name)
+{
+  if (!comp.builtin || !comp.builtin->types.count (name))
+    return nullptr;
+  VType *t = unalias (comp.builtin->types[name]);
+  if (t->kind != TK_STRUCT)
+    return nullptr;
+  resolve_struct (t);
+  return t;
+}
+
+/* The attributes ATTRS as a []VAttribute.  */
+
+static Value
+attribute_array (FnCtx &fc, const std::vector<Attr> *attrs, location_t loc)
+{
+  VType *vt = builtin_struct ("VAttribute");
+  if (!vt)
+    return error_value ();
+  std::vector<tree> elems;
+  if (attrs)
+    for (auto &a : *attrs)
+      elems.push_back (reflected_attribute (fc, &a, loc).t);
+  return make_array_from (fc, array_of (vt), elems);
+}
+
+static Value comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b,
+				const std::string &n, location_t loc,
+				bool quiet);
+
+/* The reflection variable B as a value of the builtin struct ST: each of
+   its fields that B has a property for has that property, the others
+   are zero.  */
+
+static Value
+reflected_struct (FnCtx &fc, FnCtx::ComptimeBinding &b, VType *st,
+		  location_t loc)
+{
+  /* The type first: it lays out the fields.  */
+  tree gt = gcc_type (st);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  for (auto &f : st->st->fields)
+    {
+      Value v = comptime_property (fc, b, f.name, loc, true);
+      if (!v.ok () || is_error (v.type))
+	v = zero_val (f.type);
+      if (!v.ok ())
+	continue;
+      CONSTRUCTOR_APPEND_ELT (ce, f.field,
+			      fold_convert (gcc_type (f.type), v.t));
+    }
+  return Value (build_constructor (gt, ce), st);
+}
+
+/* A reflection variable used as a value: a FieldData, an EnumData, a
+   FunctionData, a VariantData or a FunctionParam of the builtin module,
+   as in the official V compiler.  */
+
+Value
+reflected_value (FnCtx &fc, const std::string &var, location_t loc)
+{
+  FnCtx::ComptimeBinding &b = fc.ct[var];
+  const char *name = b.kind == "field" ? "FieldData"
+		     : b.kind == "value" ? "EnumData"
+		     : b.kind == "method" ? "FunctionData"
+		     : b.kind == "variant" ? "VariantData"
+		     : b.kind == "param" ? "FunctionParam" : nullptr;
+  VType *st = name ? builtin_struct (name) : nullptr;
+  if (!st)
+    {
+      error_at (loc, "%qs is a compile-time reflection variable",
+		var.c_str ());
+      return error_value ();
+    }
+  return reflected_struct (fc, b, st, loc);
+}
+
+/* The property N of the reflection variable B: field.name, m.name,
+   e.value, ...  Unknown properties are an error, unless QUIET.  */
+
+static Value
+comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
+		   location_t loc, bool quiet)
+{
+  if (n == "name")
+    return Value (build_v_string (b.str), bt.string);
+  if (b.kind == "field")
+    {
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  if (b.field && b.field->attrs)
+	    for (auto &a : *b.field->attrs)
+	      elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+      if (n == "is_pub")
+	return Value (build_bool (b.field->is_pub), bt.bool_);
+      if (n == "is_mut")
+	return Value (build_bool (b.field->is_mut), bt.bool_);
+      if (n == "is_embed")
+	return Value (build_bool (b.field->is_embed), bt.bool_);
+      if (n == "is_array")
+	return Value (build_bool (unalias (b.type)->kind == TK_ARRAY),
+		      bt.bool_);
+      if (n == "is_map")
+	return Value (build_bool (unalias (b.type)->kind == TK_MAP), bt.bool_);
+      if (n == "is_struct")
+	return Value (build_bool (unalias (b.type)->kind == TK_STRUCT),
+		      bt.bool_);
+      if (n == "is_option")
+	return Value (build_bool (unalias (b.type)->kind == TK_OPTION),
+		      bt.bool_);
+      if (n == "is_enum")
+	return Value (build_bool (unalias (b.type)->kind == TK_ENUM),
+		      bt.bool_);
+      if (n == "is_chan")
+	return Value (build_bool (unalias (b.type)->kind == TK_CHAN),
+		      bt.bool_);
+      if (n == "is_shared")
+	return Value (build_bool (unalias (b.type)->kind == TK_SHARED),
+		      bt.bool_);
+      if (n == "is_atomic")
+	return Value (build_bool (false), bt.bool_);
+      if (n == "is_alias")
+	return Value (build_bool (b.type->kind == TK_ALIAS), bt.bool_);
+      if (n == "unaliased_typ")
+	return Value (type_index_cst (unalias (b.type)), bt.int_);
+      if (n == "indirections")
+	{
+	  int k = 0;
+	  for (VType *x = unalias (b.type); x && x->kind == TK_PTR;
+	       x = unalias (x->elem))
+	    k++;
+	  return Value (build_int_cst (unsigned_char_type_node, k), bt.u8);
+	}
+      if (n == "attributes")
+	return attribute_array (fc, b.field ? b.field->attrs : nullptr, loc);
+    }
+  if (b.kind == "value")
+    {
+      VType *u = unalias (b.owner);
+      if (n == "value")
+	return Value (build_int_cst (gcc_type (u), u->en->values[b.index]),
+		      b.owner);
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  for (auto &a : *u->en->attrs[b.index])
+	    elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+      if (n == "attributes")
+	return attribute_array (fc, u->en->attrs[b.index], loc);
+    }
+  if (b.kind == "method")
+    {
+      if (n == "attrs")
+	{
+	  std::vector<tree> elems;
+	  for (auto &a : b.method->decl->attrs)
+	    elems.push_back (build_v_string (attr_text (a)));
+	  return make_array_from (fc, array_of (bt.string), elems);
+	}
+      if (n == "attributes")
+	return attribute_array (fc, &b.method->decl->attrs, loc);
+      if (n == "return_type")
+	{
+	  resolve_fn (b.method);
+	  return Value (type_index_cst (b.method->ret ? b.method->ret
+						      : bt.void_), bt.int_);
+	}
+      if (n == "location")
+	{
+	  expanded_location xl = expand_location (b.method->decl->loc);
+	  std::string where = std::string (xl.file ? xl.file : "") + ":"
+			      + std::to_string (xl.line);
+	  return Value (build_v_string (where), bt.string);
+	}
+      if (n == "args")
+	{
+	  VType *pt = builtin_struct ("FunctionParam");
+	  if (!pt)
+	    return error_value ();
+	  resolve_fn (b.method);
+	  std::vector<tree> elems;
+	  for (size_t i = 0; i < b.method->params.size (); i++)
+	    {
+	      FnCtx::ComptimeBinding pb;
+	      pb.kind = "param";
+	      pb.type = b.method->params[i];
+	      pb.str = b.method->param_names[i];
+	      pb.index = (int) i;
+	      elems.push_back (reflected_struct (fc, pb, pt, loc).t);
+	    }
+	  return make_array_from (fc, array_of (pt), elems);
+	}
+    }
+  if (n == "typ" || n == "type")
+    return Value (type_index_cst (b.type), bt.int_);
+  if (!quiet)
+    error_at (loc, "unknown compile-time property %qs", n.c_str ());
+  return error_value ();
+}
+
+
 /* field.name, m.name, e.value, ...  */
 
 Value
@@ -909,76 +1131,7 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
       error_at (e->loc, "unknown compile-time selector");
       return error_value ();
     }
-  auto &b = fc.ct[e->a->name];
-  const std::string &n = e->name;
-  if (n == "name")
-    return Value (build_v_string (b.str), bt.string);
-  if (b.kind == "field")
-    {
-      if (n == "attrs")
-	{
-	  std::vector<tree> elems;
-	  if (b.field && b.field->attrs)
-	    for (auto &a : *b.field->attrs)
-	      elems.push_back (build_v_string (attr_text (a)));
-	  return make_array_from (fc, array_of (bt.string), elems);
-	}
-      if (n == "is_pub")
-	return Value (build_bool (b.field->is_pub), bt.bool_);
-      if (n == "is_mut")
-	return Value (build_bool (b.field->is_mut), bt.bool_);
-      if (n == "is_embed")
-	return Value (build_bool (b.field->is_embed), bt.bool_);
-      if (n == "is_array")
-	return Value (build_bool (unalias (b.type)->kind == TK_ARRAY),
-		      bt.bool_);
-      if (n == "is_map")
-	return Value (build_bool (unalias (b.type)->kind == TK_MAP), bt.bool_);
-      if (n == "is_struct")
-	return Value (build_bool (unalias (b.type)->kind == TK_STRUCT),
-		      bt.bool_);
-      if (n == "is_option")
-	return Value (build_bool (unalias (b.type)->kind == TK_OPTION),
-		      bt.bool_);
-      if (n == "is_enum")
-	return Value (build_bool (unalias (b.type)->kind == TK_ENUM),
-		      bt.bool_);
-    }
-  if (b.kind == "value")
-    {
-      VType *u = unalias (b.owner);
-      if (n == "value")
-	return Value (build_int_cst (gcc_type (u), u->en->values[b.index]),
-		      b.owner);
-      if (n == "attrs")
-	{
-	  std::vector<tree> elems;
-	  for (auto &a : *u->en->attrs[b.index])
-	    elems.push_back (build_v_string (attr_text (a)));
-	  return make_array_from (fc, array_of (bt.string), elems);
-	}
-    }
-  if (b.kind == "method")
-    {
-      if (n == "attrs")
-	{
-	  std::vector<tree> elems;
-	  for (auto &a : b.method->decl->attrs)
-	    elems.push_back (build_v_string (attr_text (a)));
-	  return make_array_from (fc, array_of (bt.string), elems);
-	}
-    }
-  if (n == "typ" || n == "type")
-    {
-      /* A type index: a stable hash of the name.  */
-      unsigned h = 0;
-      std::string tn = b.type ? b.type->name : "";
-      for (char ch : tn)
-	h = h * 31 + (unsigned char) ch;
-      return Value (isize_cst (h & 0x7fffffff), bt.int_);
-    }
-  error_at (e->loc, "unknown compile-time property %qs", n.c_str ());
-  return error_value ();
+  return comptime_property (fc, fc.ct[e->a->name], e->name, e->loc, false);
 }
 
 /* ---------------------------------------------------------------------

@@ -1,0 +1,12 @@
+x pub=false mut=false attrs=['json: 'X''] option=false array=false ind=0 n=1
+y pub=false mut=true attrs=[] option=true array=false ind=0 n=0
+tags pub=false mut=true attrs=[] option=false array=true ind=0 n=0
+next pub=false mut=true attrs=[] option=false array=false ind=1 n=0
+['x', 'y', 'tags', 'next']
+true
+red 0 ['json: 'R''] 1
+green 5 [] 0
+norm 2 []
+scale
+name
+2

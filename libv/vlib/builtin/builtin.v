@@ -111,6 +111,97 @@ pub:
 	kind    AttributeKind
 }
 
+// FieldData describes a field of a struct, as `$for f in T.fields` has it
+// in `f`; typ and unaliased_typ are type indexes, as typeof(...).idx.
+pub struct FieldData {
+pub:
+	name          string
+	typ           int
+	unaliased_typ int
+	attrs         []string
+	attributes    []VAttribute
+	is_pub        bool
+	is_mut        bool
+	is_embed      bool
+	is_shared     bool
+	is_atomic     bool
+	is_option     bool
+	is_array      bool
+	is_map        bool
+	is_chan       bool
+	is_enum       bool
+	is_struct     bool
+	is_alias      bool
+	indirections  u8
+}
+
+// EnumData describes a value of an enum, as `$for v in T.values` has it.
+pub struct EnumData {
+pub:
+	name       string
+	value      i64
+	attrs      []string
+	attributes []VAttribute
+}
+
+// FunctionParam describes a parameter of a method.
+pub struct FunctionParam {
+pub:
+	typ  int
+	name string
+}
+
+// FunctionData describes a method, as `$for m in T.methods` has it.
+pub struct FunctionData {
+pub:
+	name        string
+	location    string
+	attrs       []string
+	attributes  []VAttribute
+	args        []FunctionParam
+	return_type int
+	typ         int
+}
+
+// VariantData describes a variant of a sum type, as
+// `$for v in T.variants` has it.
+pub struct VariantData {
+pub:
+	typ int
+}
+
+// VAssertMetaInfo describes a failed assertion.
+pub struct VAssertMetaInfo {
+pub:
+	fpath   string // the file of the assertion
+	line_nr int    // its line, from 0
+	fn_name string // the function that it is in
+	src     string // its source
+	op      string // its operator, such as `==`, or `call`
+	llabel  string // the source of its left side
+	rlabel  string // the source of its right side
+	lvalue  string // the value of its left side
+	rvalue  string // the value of its right side
+	message string // its message
+	has_msg bool   // whether it has a message
+}
+
+// free frees the strings of `ami`.
+@[unsafe]
+pub fn (ami &VAssertMetaInfo) free() {
+	unsafe {
+		ami.fpath.free()
+		ami.fn_name.free()
+		ami.src.free()
+		ami.op.free()
+		ami.llabel.free()
+		ami.rlabel.free()
+		ami.lvalue.free()
+		ami.rvalue.free()
+		ami.message.free()
+	}
+}
+
 fn C.__v_arguments() []string
 
 // arguments returns the command line arguments, the program name first.
