@@ -173,6 +173,9 @@ struct VType
   tree str_fn = NULL_TREE;
   tree eq_fn = NULL_TREE;
   bool laying_out = false;
+  /* GTYPE is a struct's record that a pointer to it was made for before
+     the struct was laid out, which it will be.  */
+  bool shell = false;
 };
 
 /* Integer and float type singletons.  */

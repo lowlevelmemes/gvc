@@ -617,12 +617,60 @@ is_void (VType *t)
   return !t || t->kind == TK_VOID;
 }
 
+/* The structs that pointers were made to before they were laid out, as
+   a sum type made first that has a reference to a struct that holds the
+   sum type has them: they are laid out once the outermost type that is
+   being made, or the outermost struct that is being laid out, is done, as
+   they may hold it.  */
+
+static std::vector<VType *> pending_structs;
+static int gcc_type_depth;
+
+static void
+lay_out_pending_structs ()
+{
+  while (!pending_structs.empty ())
+    {
+      VType *s = pending_structs.back ();
+      pending_structs.pop_back ();
+      complete_struct (s);
+    }
+}
+
+/* Name the record REC of the struct T, early so that references to it
+   print nicely.  */
+
+static void
+name_struct_record (tree rec, VType *t)
+{
+  tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
+			get_identifier (t->cname.c_str ()), rec);
+  TYPE_NAME (rec) = td;
+  TYPE_STUB_DECL (rec) = td;
+  DECL_ARTIFICIAL (td) = 1;
+  DECL_CONTEXT (td) = translation_unit_decl ();
+}
+
+static tree gcc_type_1 (VType *t);
+
 tree
 gcc_type (VType *t)
 {
+  if (t && t->gtype && !t->shell)
+    return t->gtype;
+  gcc_type_depth++;
+  tree r = gcc_type_1 (t);
+  if (--gcc_type_depth == 0)
+    lay_out_pending_structs ();
+  return r;
+}
+
+static tree
+gcc_type_1 (VType *t)
+{
   if (!t)
     return void_type_node;
-  if (t->gtype)
+  if (t->gtype && !t->shell)
     return t->gtype;
   tree r = NULL_TREE;
   switch (t->kind)
@@ -663,8 +711,22 @@ gcc_type (VType *t)
     case TK_PTR:
       {
 	VType *e = t->elem;
+	VType *ue = e->kind == TK_VOID ? e : unalias (e);
 	if (e->kind == TK_VOID)
 	  r = ptr_type_node;
+	else if (ue->kind == TK_STRUCT && !ue->gtype)
+	  {
+	    /* A pointer needs no layout of what it points to: lay the
+	       struct out later, once what refers to it is made.  */
+	    resolve_struct (ue);
+	    tree rec = make_node (ue->st && ue->st->is_union ? UNION_TYPE
+				  : RECORD_TYPE);
+	    name_struct_record (rec, ue);
+	    ue->gtype = rec;
+	    ue->shell = true;
+	    pending_structs.push_back (ue);
+	    r = build_pointer_type (rec);
+	  }
 	else
 	  r = build_pointer_type (gcc_type (e));
 	break;
@@ -781,22 +843,21 @@ gcc_type (VType *t)
 void
 complete_struct (VType *t)
 {
-  if (t->gtype && !t->laying_out)
-    return;
-  if (t->laying_out)
+  if (t->laying_out || (t->gtype && !t->shell))
     return;
   resolve_struct (t);
   t->laying_out = true;
+  gcc_type_depth++;
   bool is_union = t->st && t->st->is_union;
-  tree rec = make_node (is_union ? UNION_TYPE : RECORD_TYPE);
-  t->gtype = rec;
-  /* Give it a name early so that self references print nicely.  */
-  tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
-			get_identifier (t->cname.c_str ()), rec);
-  TYPE_NAME (rec) = td;
-  TYPE_STUB_DECL (rec) = td;
-  DECL_ARTIFICIAL (td) = 1;
-  DECL_CONTEXT (td) = translation_unit_decl ();
+  tree rec = t->gtype;
+  if (t->shell)
+    t->shell = false;
+  else
+    {
+      rec = make_node (is_union ? UNION_TYPE : RECORD_TYPE);
+      t->gtype = rec;
+      name_struct_record (rec, t);
+    }
   std::vector<tree> fields;
   /* Explicit layouts: @[offset: N] on fields and @[size: N] on the
      struct, realized with padding fields; @[aligned] / @[aligned: N].  */
@@ -883,6 +944,8 @@ complete_struct (VType *t)
   finish_record (rec, fields, t->cname);
   t->laying_out = false;
   rest_of_type_compilation (rec, 1);
+  if (--gcc_type_depth == 0)
+    lay_out_pending_structs ();
 }
 
 tree
