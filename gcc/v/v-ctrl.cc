@@ -1891,6 +1891,22 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (u->st->is_union)
 	    continue;
 	  VType *ft = unalias (f.type);
+	  /* As the official V compiler has it, a reference or function
+	     field without a default value cannot be left null.  */
+	  if (!f.def && !u->is_c && fc.unsafe_depth == 0 && !fc.discard
+	      && !c_interop_code (fc))
+	    {
+	      if (ft->kind == TK_PTR)
+		error_at (e->loc, "reference field %<%s.%s%> must be "
+			  "initialized", t->name.c_str (), f.name.c_str ());
+	      else if (ft->kind == TK_FN)
+		error_at (e->loc, "uninitialized %<fn%> struct fields are not "
+			  "allowed, since they can result in segfaults; use "
+			  "%<?fn%> or %<@[required]%> or initialize the field "
+			  "%<%s.%s%> with %<=%> (if you absolutely want to "
+			  "have unsafe function pointers, use %<= unsafe "
+			  "{ nil }%>)", t->name.c_str (), f.name.c_str ());
+	    }
 	  if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT)
 	    continue;
 	  v = lower_field_default (fc, f, u);
@@ -1992,13 +2008,14 @@ zero_struct_has_null_ref (VType *u, std::string *field)
 
 /* As the official V compiler warns about, refuse outside unsafe an array
    made without init:, whose elements of type ET would hold null references
-   or interfaces.  FIXED says that it is a fixed array.  */
+   or interfaces.  FIXED says that it is a fixed array.  Returns false after
+   reporting an error.  */
 
-static void
+static bool
 check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
 {
   if (fc.unsafe_depth > 0 || fc.discard)
-    return;
+    return true;
   VType *ue = unalias (et);
   while (ue->kind == TK_FIXED)
     ue = unalias (ue->elem);
@@ -2014,11 +2031,13 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
   else
     {
       std::string field;
-      if (zero_struct_has_null_ref (ue, &field))
-	error_at (loc, "reference field %qs must be initialized (part of "
-		  "struct %qs)", field.c_str (),
-		  (ue->decl ? ue->decl->name : ue->name).c_str ());
+      if (!zero_struct_has_null_ref (ue, &field))
+	return true;
+      error_at (loc, "reference field %qs must be initialized (part of "
+		"struct %qs)", field.c_str (),
+		(ue->decl ? ue->decl->name : ue->name).c_str ());
     }
+  return false;
 }
 
 static Value
@@ -2047,8 +2066,9 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       return error_value ();
     }
   VType *et = u->elem;
-  if (!init_e && (u->kind == TK_FIXED ? u->len > 0 : len_e != nullptr))
-    check_null_elements (fc, et, u->kind == TK_FIXED, e->loc);
+  if (!init_e && (u->kind == TK_FIXED ? u->len > 0 : len_e != nullptr)
+      && !check_null_elements (fc, et, u->kind == TK_FIXED, e->loc))
+    return error_value ();
   tree egt = gcc_type (et);
   if (u->kind == TK_FIXED)
     {
