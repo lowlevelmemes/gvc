@@ -1,0 +1,55 @@
+2024-01-01 00:05:09
+January 1st 24 AD 24:05:09 AM
+1st Jan Monday Mon Mo 1 1
+1 001 1st 1 01 1st 1 01 1st
+12 12 0 00 24 24 am AM 0 1 5 9
+Anno Domini [2024] x January1 2024Y
+
+1999-12-31 23:59:59
+December 12th 99 AD 23:59:59 PM
+31st Dec Friday Fri Fr 5 5
+365 365 365th 52 52 52nd 4 04 4th
+11 11 11 11 23 23 pm PM 23 12 59 59
+Anno Domini [1999] x December12 1999Y
+
+2023-07-22 12:00:00
+July 7th 23 AD 12:00:00 PM
+22nd Jul Saturday Sat Sa 6 6
+203 203 203rd 29 29 29th 3 03 3rd
+12 12 12 12 12 12 pm PM 12 7 0 0
+Anno Domini [2023] x July7 2023Y
+
+0005-03-03 13:00:00
+March 3rd 05 AD 13:00:00 PM
+3rd Mar Thursday Thu Th 4 4
+62 062 62nd 9 09 9th 1 01 1st
+1 01 1 01 13 13 pm PM 13 3 0 0
+Anno Domini [0005] x March3 0005Y
+
+300ms: 300000000
+-1.5h: -5400000000000
+2h45m30.5s: 9930500000000
+0: 0
++0: 0
+-0: 0
+1us: 1000
+1µs: 1000
+1μs: 1000
+1.000000001s: 1000000001
+.5s: 500000000
+5.s: 5000000000
+.s: invalid duration: ".s"
+1: missing unit in duration: "1"
+1x: unknown unit "x" in duration: "1x"
+ms: invalid duration: "ms"
+: invalid duration: ""
+-: invalid duration: "-"
+9223372036854775807ns: 9223372036854775807
+9223372036854775808ns: invalid duration: "9223372036854775808ns"
+-9223372036854775808ns: -9223372036854775808
+2562047h: 9223369200000000000
+2562048h: invalid duration: "2562048h"
+1h1h: 7200000000000
+1.5: missing unit in duration: "1.5"
+3m.5s: 180500000000
+0.1234567891234567891h: 444444440844
