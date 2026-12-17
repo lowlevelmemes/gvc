@@ -849,6 +849,98 @@ warn_unused_imports (Module *m)
     }
 }
 
+/* The attributes that the official V compiler knows (its
+   builtin_attribute_names), and those that gvc consumes besides.  */
+
+static const char *const known_attribute_names[] = {
+  "_allow_multiple_values", "_constructor", "_destructor", "_linker_section",
+  "_naked", "_pack", "_packed", "alias", "aligned", "application",
+  "assert_continues", "attribute", "autostr", "c", "c_anon", "c_extern",
+  "callconv", "cbor", "cbor_rename_all", "cinit", "cold", "comment",
+  "comptime", "connect", "console", "context_specific", "default", "delete",
+  "deprecated", "deprecated_after", "description", "direct_array_access",
+  "doc", "email", "env", "example", "explicit", "export", "fkey", "flag",
+  "footer", "freed", "generated", "generic", "get", "has_default",
+  "has_globals", "head", "heap", "host", "ignore", "ignore_overflow",
+  "immutable", "implicit", "index", "inject", "inline", "inner", "json",
+  "json_as_number", "json_null", "keep_args_alive", "len_of", "live", "long",
+  "manualfree", "markused", "max", "min", "minify", "must_use", "naked",
+  "name", "no_profile", "no_send", "no_sync", "no_trace", "noalloc",
+  "nocopy", "noescape", "noinit", "noinline", "non_exhaustive", "nonnull",
+  "noreturn", "offset", "omitempty", "only", "optional", "options", "packed",
+  "params", "patch", "pb", "post", "primary", "private", "put", "raw",
+  "references", "repeats", "required", "returns_borrowed", "returns_owned",
+  "secret", "section", "send", "serial", "serialize", "short", "size",
+  "skip", "soa", "spawn_stack", "sql", "sql_insert_only", "sql_select",
+  "sql_type", "str", "strict_map_index", "sumtype_to", "sync", "table",
+  "tail", "toml", "trace", "translated", "trusted", "typedef", "union",
+  "unique", "unique_key", "unsafe", "unscoped", "version",
+  "wasm_import_namespace", "weak", "xdoc", nullptr
+};
+
+static bool
+is_bare_ident (const std::string &s)
+{
+  if (s.empty () || ISDIGIT (s[0]))
+    return false;
+  for (char c : s)
+    if (!ISALNUM (c) && c != '_')
+      return false;
+  return true;
+}
+
+/* Whether NAME, as an attribute in the file FU of the module M, names a
+   schema that @[attribute] declares: a struct of M, or of the module that
+   a qualified name's prefix imports.  */
+
+static bool
+attribute_schema (Module *m, FileUnit *fu, const std::string &name)
+{
+  Module *in = m;
+  std::string n = name;
+  size_t dot = name.rfind ('.');
+  if (dot != std::string::npos)
+    {
+      FileScope &fs = file_scope (fu);
+      auto it = fs.aliases.find (name.substr (0, dot));
+      if (it == fs.aliases.end ())
+	return false;
+      in = it->second;
+      n = name.substr (dot + 1);
+    }
+  for (auto *f : in->files)
+    for (auto *d : f->decls)
+      if (d->kind == D_STRUCT && d->name == n
+	  && find_attr (d->attrs, "attribute"))
+	return true;
+  return false;
+}
+
+/* As the official V compiler does, warn about the attributes that neither
+   the compiler nor a schema validates: unvalidated attributes are
+   deprecated.  */
+
+static void
+warn_unknown_attrs (Module *m, FileUnit *fu, const Attrs &attrs)
+{
+  for (auto &a : attrs)
+    {
+      if (a.name_is_string || a.name == "if"
+	  || !is_bare_ident (a.name.substr (a.name.rfind ('.') + 1)))
+	continue;
+      bool known = false;
+      for (const char *const *k = known_attribute_names; *k; k++)
+	if (a.name == *k)
+	  known = true;
+      if (known || attribute_schema (m, fu, a.name))
+	continue;
+      warning_at (a.loc, OPT_Wattributes, "unknown attribute %qs; "
+		  "unvalidated attributes are deprecated: declare a schema "
+		  "with %<@[attribute]%> or drop the attribute",
+		  a.name.c_str ());
+    }
+}
+
 void
 collect_current_module (Module *m)
 {
@@ -881,9 +973,18 @@ collect_current_module (Module *m)
       for (auto *d : fu->decls)
 	{
 	  check_deprecation_attrs (d->attrs);
+	  if (d->kind == D_FN || d->kind == D_STRUCT || d->kind == D_ENUM
+	      || d->kind == D_INTERFACE)
+	    warn_unknown_attrs (m, fu, d->attrs);
 	  if (d->kind == D_STRUCT)
 	    for (auto &f : static_cast<StructDecl *> (d)->fields)
-	      check_deprecation_attrs (f.attrs);
+	      {
+		check_deprecation_attrs (f.attrs);
+		warn_unknown_attrs (m, fu, f.attrs);
+	      }
+	  if (d->kind == D_ENUM)
+	    for (auto &f : static_cast<EnumDecl *> (d)->fields)
+	      warn_unknown_attrs (m, fu, f.attrs);
 	}
     }
   collect_pass1 (m);

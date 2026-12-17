@@ -37,6 +37,7 @@ struct Attr
   std::string arg;
   bool has_arg = false;
   bool arg_is_string = false;
+  bool name_is_string = false;	/* @['name'] */
   /* The named arguments of a call-style attribute: name(key: value).  */
   std::map<std::string, std::string> named;
   Expr *cond = nullptr;		/* For @[if cond].  */

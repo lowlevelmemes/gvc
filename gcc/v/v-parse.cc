@@ -318,6 +318,7 @@ Parser::parse_attrs (Attrs &attrs)
 	{
 	  /* @['name'] - a string attribute.  */
 	  a.name = cur ().val;
+	  a.name_is_string = true;
 	  next ();
 	}
       else

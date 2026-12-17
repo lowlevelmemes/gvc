@@ -13,13 +13,13 @@ fn (u User) years() int {
 }
 
 enum Color {
-	red   @[RED]
-	blue  @[BLUE]
+	red   @[RED] // { dg-warning "unknown attribute 'RED'" }
+	blue  @[BLUE] // { dg-warning "unknown attribute 'BLUE'" }
 }
 
 type MySum = int | string
 
-@[COLOR]
+@[COLOR] // { dg-warning "unknown attribute 'COLOR'" }
 struct Foo {
 	a int
 }
