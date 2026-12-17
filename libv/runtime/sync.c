@@ -339,6 +339,34 @@ __v_mutex_runlock (void *p)
   g_mutex_unlock (m->mtx);
 }
 
+/* Lock the N mutexes MTXS of a lock statement, for reading where READS
+   has it, in the order of their addresses, so that statements that lock
+   the same objects in other orders cannot deadlock, as with the official
+   V compiler.  */
+
+void
+__v_mutex_lock_many (v_int n, void **mtxs, int *reads)
+{
+  for (v_int i = 1; i < n; i++)
+    for (v_int j = i;
+	 j > 0 && (uintptr_t) mtxs[j - 1] > (uintptr_t) mtxs[j]; j--)
+      {
+	void *t = mtxs[j];
+	mtxs[j] = mtxs[j - 1];
+	mtxs[j - 1] = t;
+	int r = reads[j];
+	reads[j] = reads[j - 1];
+	reads[j - 1] = r;
+      }
+  for (v_int i = 0; i < n; i++)
+    {
+      if (reads[i])
+	__v_mutex_rlock (mtxs[i]);
+      else
+	__v_mutex_lock (mtxs[i]);
+    }
+}
+
 /* ------------------------------------------------------------------
    Channels.  All channels share one lock and one condition variable:
    simple, and enough for select over any set of channels.  */

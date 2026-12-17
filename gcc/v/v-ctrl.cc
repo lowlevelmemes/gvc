@@ -1366,9 +1366,38 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
   };
   collect (e->args, false);
   collect (e->rargs, true);
-  for (auto &l : locks)
-    fc.add (build_call_n (rt (l.read ? "__v_mutex_rlock" : "__v_mutex_lock"),
-			  1, component (build_simple_mem_ref (l.blk), "mtx")));
+  if (locks.size () == 1)
+    fc.add (build_call_n (rt (locks[0].read ? "__v_mutex_rlock"
+			      : "__v_mutex_lock"), 1,
+			  component (build_simple_mem_ref (locks[0].blk),
+				     "mtx")));
+  else if (locks.size () > 1)
+    {
+      /* In the order of their addresses, as the run time takes them.  */
+      tree mt = fc.tmp (build_array_type_nelts (ptr_type_node,
+						locks.size ()));
+      tree rt_ = fc.tmp (build_array_type_nelts (integer_type_node,
+						 locks.size ()));
+      v_mark_addressable (mt);
+      v_mark_addressable (rt_);
+      for (size_t i = 0; i < locks.size (); i++)
+	{
+	  tree idx = size_int (i);
+	  fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+			  build4 (ARRAY_REF, ptr_type_node, mt, idx,
+				  NULL_TREE, NULL_TREE),
+			  component (build_simple_mem_ref (locks[i].blk),
+				     "mtx")));
+	  fc.add (build2 (MODIFY_EXPR, integer_type_node,
+			  build4 (ARRAY_REF, integer_type_node, rt_, idx,
+				  NULL_TREE, NULL_TREE),
+			  build_int_cst (integer_type_node, locks[i].read)));
+	}
+      fc.add (build_call_n (rt ("__v_mutex_lock_many"), 3,
+			    isize_cst (locks.size ()),
+			    build_fold_addr_expr (mt),
+			    build_fold_addr_expr (rt_)));
+    }
   fc.push_stmts ();
   fc.push_scope ();
   for (auto &l : locks)
