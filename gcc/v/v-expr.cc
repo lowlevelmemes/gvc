@@ -4727,6 +4727,15 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    many = true;
 		    rhs = rhs->a;
 		  }
+		/* An array literal whose elements are of the element type,
+		   as [path] for an array of arrays, is appended element by
+		   element, as with the official V compiler.  */
+		if (!many && rhs->kind == E_ARRAY_LIT && !rhs->args.empty ())
+		  {
+		    VType *ft = expr_static_type (fc, rhs->args[0]);
+		    if (ft && !is_error (ft) && assignable (ft, at->elem))
+		      many = true;
+		  }
 		Value v = lower_expr (fc, rhs, many ? arr.type : at->elem);
 		if (!v.ok ())
 		  {
