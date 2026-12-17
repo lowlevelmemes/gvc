@@ -187,6 +187,7 @@ struct BuiltinTypes
     *float_lit, *string, *voidptr, *nil, *none, *byteptr, *charptr;
   /* Builtin named types from the builtin module.  */
   VType *ierror = nullptr;
+  VType *array_flags = nullptr;	/* builtin.ArrayFlags.  */
   VType *error_struct = nullptr;
   VType *array_struct = nullptr;
   VType *thread_any = nullptr;

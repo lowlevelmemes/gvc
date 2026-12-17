@@ -308,3 +308,20 @@ pub fn string_to_ansi_not_null_terminated(_str string) []u8 {
 	}
 	return res
 }
+
+// ArrayFlags are the flags of an array, its `flags` field, as in the
+// official builtin module.  Of them, gvc's run time heeds nogrow, which
+// makes an array panic rather than grow, nofree, which makes free() leave
+// it as it is, noscan_data, which says that its elements contain no
+// pointers, and is_slice, which says that its elements belong to another
+// array.  Only unsafe code changes them.
+@[flag]
+pub enum ArrayFlags {
+	noslices
+	noshrink
+	nogrow
+	nofree
+	managed
+	noscan_data
+	is_slice
+}

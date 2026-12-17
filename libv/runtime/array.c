@@ -25,13 +25,17 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "v.h"
 
 /* Element sizes are passed by the compiler with every call, so a zero
-   initialized array header is a valid empty array.  flags bit 0 marks
-   arrays whose elements contain no pointers, and bit 1 slices, whose
-   elements belong to the array that they were taken from until they
-   grow.  */
+   initialized array header is a valid empty array.  The flags are the
+   bits of the builtin module's ArrayFlags, as in the official one:
+   F_NOGROW arrays never grow, F_NOFREE ones keep their elements when they
+   are freed, F_NOSCAN marks elements that contain no pointers, and
+   F_SLICE slices, whose elements belong to the array that they were taken
+   from until they grow.  */
 
-#define F_NOSCAN 1
-#define F_SLICE 2
+#define F_NOGROW 4
+#define F_NOFREE 8
+#define F_NOSCAN 32
+#define F_SLICE 64
 
 static void *
 alloc_elems (v_int n, v_int esize, int noscan)
@@ -87,6 +91,11 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
 {
   if (cap <= a->cap)
     return;
+  if (a->flags & F_NOGROW)
+    __v_panic (__v_string_concat (V_LIT ("array.ensure_cap: array with the "
+					 "flag `.nogrow` cannot grow in "
+					 "size, array required new size:"),
+				  __v_i64_str (cap)));
   v_int ncap = a->cap > 0 ? a->cap : 2;
   while (ncap < cap)
     ncap *= 2;
@@ -116,11 +125,14 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
 }
 
 /* array.free(): frees the elements of an array, unless they belong to
-   another one, as a slice's do, and leaves it empty.  */
+   another one, as a slice's do, and leaves it empty.  As in the official
+   builtin module, an F_NOFREE array is left as it is.  */
 
 void
 __v_array_free (v_array *a)
 {
+  if (a->flags & F_NOFREE)
+    return;
   if (a->data && !(a->flags & F_SLICE))
     __v_free (a->data);
   a->data = 0;

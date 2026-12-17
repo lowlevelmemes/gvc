@@ -1928,7 +1928,12 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
       if (name == "len" || name == "cap" || name == "element_size"
 	  || name == "offset" || name == "flags")
 	{
-	  Value r (arr_field (obj.t, name.c_str ()), bt.int_);
+	  /* The flags are an ArrayFlags, as in the official builtin
+	     module, where the library declares that flag enum; like the
+	     field, it is an int.  */
+	  VType *ft = name == "flags" && bt.array_flags ? bt.array_flags
+						      : bt.int_;
+	  Value r (arr_field (obj.t, name.c_str ()), ft);
 	  r.lvalue = obj.lvalue;
 	  r.array_field = obj.is_mut;
 	  return r;

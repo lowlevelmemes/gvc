@@ -1174,6 +1174,8 @@ collect_pass1 (Module *m)
 	      if (m->types.count (d->name))
 		error_at (d->loc, "redefinition of type %qs", d->name.c_str ());
 	      m->types[d->name] = t;
+	      if (m->path == "builtin" && d->name == "ArrayFlags")
+		bt.array_flags = t;
 	      break;
 	    }
 	  case D_TYPE:
