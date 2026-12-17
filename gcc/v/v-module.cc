@@ -1930,6 +1930,7 @@ resolve_struct (VType *t)
       fi.def = fd.def;
       fi.is_pub = fd.is_pub;
       fi.is_mut = fd.is_mut;
+      fi.is_global = fd.is_global;
       fi.is_embed = fd.is_embed;
       fi.is_volatile = fd.is_volatile;
       fi.attrs = &fd.attrs;
@@ -2006,6 +2007,7 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
       fi.name = fd.name;
       fi.type = resolve_type (fd.type, ctx);
       fi.is_mut = fd.is_mut;
+      fi.is_global = fd.is_global;
       fi.is_pub = true;
       fi.loc = fd.loc;
       t->iface->fields.push_back (fi);

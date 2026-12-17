@@ -38,6 +38,10 @@ struct Value
   bool null_const = false;
   /* The value of an `unsafe { ... }` expression.  */
   bool unsafe_value = false;
+  /* A field that cannot be modified, of the struct IMM_OWNER, which may
+     be.  */
+  const FieldInfo *imm_field = nullptr;
+  VType *imm_owner = nullptr;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const

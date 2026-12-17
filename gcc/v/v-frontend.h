@@ -86,6 +86,7 @@ struct FieldInfo
   Expr *def = nullptr;
   bool is_pub = false;
   bool is_mut = false;
+  bool is_global = false;	/* In a __global: section.  */
   bool is_embed = false;
   bool is_volatile = false;
   const Attrs *attrs = nullptr;

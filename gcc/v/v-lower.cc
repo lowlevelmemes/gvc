@@ -1388,6 +1388,30 @@ check_alias_write (FnCtx &fc, Expr *lhs)
 	      expr_to_string (x->a).c_str ());
 }
 
+/* As V's documentation has it, a mutable variable cannot be a reference
+   to an immutable value, RHS.  */
+
+static void
+check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
+{
+  while (rhs && rhs->kind == E_PAREN)
+    rhs = rhs->a;
+  if (!rhs || rhs->kind != E_PREFIX || rhs->op != T_AMP || !rhs->a
+      || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+    return;
+  Expr *root = rhs->a;
+  while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
+		  || root->kind == E_INDEX))
+    root = root->a;
+  if (!root || root->kind != E_IDENT)
+    return;
+  LocalVar *lv = fc.lookup_var (root->name);
+  if (lv && !lv->is_mut && !lv->is_shared
+      && unalias (lv->type)->kind != TK_PTR)
+    error_at (rhs->loc, "%qs is immutable, cannot have a mutable reference "
+	      "to it", root->name.c_str ());
+}
+
 static void
 lower_decl_stmt (FnCtx &fc, Stmt *s)
 {
@@ -1563,7 +1587,10 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
       LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
 				    s->lhs_mut[i], l->loc);
       if (dl && s->lhs_mut[i] && i < s->rhs.size ())
-	dl->aliases_immutable = aliases_immutable_p (fc, s->rhs[i], v.type);
+	{
+	  dl->aliases_immutable = aliases_immutable_p (fc, s->rhs[i], v.type);
+	  check_mut_ref_of_immutable (fc, s->rhs[i]);
+	}
       if (s->is_volatile && dl)
 	{
 	  if (dl->is_ref)
@@ -1605,7 +1632,17 @@ static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
   for (Expr *l : s->lhs)
-    check_alias_write (fc, l);
+    {
+      check_alias_write (fc, l);
+      Expr *x = l;
+      while (x->kind == E_PAREN && x->a)
+	x = x->a;
+      /* As the official V compiler has it.  */
+      if (x->kind == E_PREFIX && x->op == T_STAR && fc.unsafe_depth == 0
+	  && !fc.discard && !c_interop_code (fc))
+	error_at (s->loc, "modifying variables via dereferencing can only "
+		  "be done in %<unsafe%> blocks");
+    }
   /* A variable that is assigned an immutable value shares its arrays and
      maps from then on.  */
   if (s->op == T_ASSIGN && s->lhs.size () == s->rhs.size ())

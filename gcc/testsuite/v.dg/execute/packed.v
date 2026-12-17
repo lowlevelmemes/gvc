@@ -1,6 +1,7 @@
 // The fields of a @[packed] struct are not aligned.
 @[packed]
 struct DescPtr {
+mut:
 	size    u16
 	address u64
 }

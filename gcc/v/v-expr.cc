@@ -1621,7 +1621,9 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	break;
       Value d (build_simple_mem_ref (obj.t), unalias (obj.type)->elem);
       d.lvalue = true;
-      d.is_mut = true;
+      /* What a reference points to may be modified through it if the
+	 reference may be, or is the result of a call.  */
+      d.is_mut = obj.is_mut || !obj.lvalue || obj.mut_ref;
       obj = d;
     }
   VType *t = unalias (obj.type);
@@ -1681,9 +1683,10 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		VType *ct = unalias (cur.type);
 		while (ct->kind == TK_PTR)
 		  {
+		    bool m = cur.is_mut || !cur.lvalue || cur.mut_ref;
 		    cur = Value (build_simple_mem_ref (cur.t), ct->elem);
 		    cur.lvalue = true;
-		    cur.is_mut = true;
+		    cur.is_mut = m;
 		    ct = unalias (cur.type);
 		  }
 		complete_struct (ct);
@@ -1692,7 +1695,16 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		Value n (build3 (COMPONENT_REF, TREE_TYPE (f->field), cur.t,
 				 f->field, NULL_TREE), f->type);
 		n.lvalue = true;
-		n.is_mut = cur.is_mut || f->is_mut;
+		/* As V's documentation has it, a field may be modified if its
+		   struct may be and it is declared mutable; through an
+		   embedded struct, whatever section declares it.  */
+		n.is_mut = cur.is_mut
+			   && (f->is_mut || f->is_global || f->is_embed);
+		if (cur.is_mut && !n.is_mut)
+		  {
+		    n.imm_field = f;
+		    n.imm_owner = ct;
+		  }
 		cur = n;
 	      }
 	    return cur;
@@ -2486,6 +2498,11 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
       if (lhs->kind == E_IDENT)
 	error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
 		       "mutable", n.c_str ());
+      else if (lv.imm_field)
+	error_at (loc, "field %qs of struct %qs is immutable",
+		  lv.imm_field->name.c_str (),
+		  (lv.imm_owner->decl ? lv.imm_owner->decl->name
+		   : lv.imm_owner->name).c_str ());
       else
 	error_at (loc, "cannot modify %qs: the value is immutable",
 		  n.c_str ());
@@ -3672,8 +3689,14 @@ lower_postfix (FnCtx &fc, Expr *e)
     }
   if (!v.is_mut && fc.unsafe_depth == 0)
     {
-      error_at (e->loc, "%qs is immutable, declare it with %<mut%> to make "
-			"it mutable", expr_to_string (e->a).c_str ());
+      if (v.imm_field)
+	error_at (e->loc, "field %qs of struct %qs is immutable",
+		  v.imm_field->name.c_str (),
+		  (v.imm_owner->decl ? v.imm_owner->decl->name
+		   : v.imm_owner->name).c_str ());
+      else
+	error_at (e->loc, "%qs is immutable, declare it with %<mut%> to "
+		  "make it mutable", expr_to_string (e->a).c_str ());
       return error_value ();
     }
   VType *t = unalias (v.type);
