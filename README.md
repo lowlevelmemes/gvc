@@ -119,6 +119,8 @@ official compiler leaves some of those references dangling.
 - `time.load_location` reads the time zones of `ZONEINFO`, of the
   system's database and of the registered loaders, but has no
   `zoneinfo.zip` of a V installation to fall back on.
+- A union prints without its members, which the official compiler reads
+  all of, whichever holds the value.
 - `T{}` of a generic `T` that is a reference to a number or a string
   refers to a zero value, rather than being the null reference of the
   official compiler, as safe code has no null references.

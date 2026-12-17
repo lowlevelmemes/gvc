@@ -852,8 +852,13 @@ gen_str_body (tree decl, VType *t)
       {
 	resolve_struct (u);
 	complete_struct (u);
-	std::string head = t->name + "{";
-	if (u->st->fields.empty ())
+	/* As with the official compiler, `struct {` for an anonymous
+	   struct and `union {` for an anonymous union.  */
+	std::string head = t->name == "struct" || t->name == "union"
+			   ? t->name + " {" : t->name + "{";
+	/* The members of a union are not read: which holds the value is
+	   not known.  */
+	if (u->st->fields.empty () || u->st->is_union)
 	  {
 	    set (build_v_string (head + "}"));
 	    break;

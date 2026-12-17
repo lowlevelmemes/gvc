@@ -1,0 +1,11 @@
+Book{
+    author: struct {
+        name: 'Sam'
+        age: 24
+    }
+    data: union {}
+    title: 'T'
+}
+struct {
+    x: 1
+}
