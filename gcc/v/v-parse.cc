@@ -3153,9 +3153,11 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 		expect (T_RBRACKET);
 	      }
 	    e = s;
-	    /* mod.Type{...} struct init.  */
-	    if (at (T_LBRACE) && !cur ().nl_before && is_upper_name (s->name)
-		&& s->a->kind == E_IDENT && looks_like_struct_init ())
+	    /* mod.Type{...} struct init, and C.name{...}, whose C struct
+	       may have a lower case name, like C.tm.  */
+	    if (at (T_LBRACE) && !cur ().nl_before && s->a->kind == E_IDENT
+		&& (is_upper_name (s->name) || s->a->name == "C")
+		&& looks_like_struct_init ())
 	      {
 		TypeRef *t = new_typeref (TR_NAME, s->a->loc);
 		t->mod = s->a->name;
