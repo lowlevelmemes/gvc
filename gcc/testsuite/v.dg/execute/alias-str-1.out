@@ -1,0 +1,72 @@
+3
+1.5
+true
+a
+s
+blue
+MyArr([1, 2])
+MyFix([1, 2])
+MyMap({'a': 1})
+MyQt(Qt{
+    y: 3
+})
+MyPt(PT4)
+MySum(Sum(MyInt(5)))
+MyAA([7])
+&Qt{
+    y: 8
+}
+Option(MyInt(9))
+Option(MyStr(x))
+Option(MyArr([10]))
+[Option(MyInt(11))]
+[[MyArr([12])]]
+['w']
+[MyQt(Qt{
+    y: 13
+})]
+{'z': [14]}
+Sum(MyArr([15]))
+Sum('v')
+[Sum(MyInt(16))]
+Any(17)
+Any(MyArr([18]))
+2.5 MyArr([19]) MyQt(Qt{
+    y: 20
+})
+MyArr([21])
+Holder{
+    a: MyF(1.5)
+    b: MyB(true)
+    c: MyR(b)
+    d: MyArr([1])
+    e: MyFix([3, 4])
+    f: MyMap({'q': 2})
+    g: MyQt(Qt{
+    y: 5
+})
+    h: MyCol(red)
+    i: MySum(Sum('s'))
+    j: MyAA([6])
+    k: [MyArr([8])]
+    l: Option(MyArr([9]))
+    m: Option(MyQt(Qt{
+    y: 10
+}))
+    n: 22
+    o: {'w': 23}
+    p: [24, 25]
+    q: MyPt(PT26)
+    r: MyQPtr(&Qt{
+    y: 8
+})
+    s: {'k': Qt{
+        y: 27
+    }}
+    t: Any(MyArr([28]))
+    u: ['s']
+    v: [Option(MyStr(t))]
+    w: Option(MyStr(u))
+    x: MyStr(v)
+    y: Option(MyInt(29))
+}

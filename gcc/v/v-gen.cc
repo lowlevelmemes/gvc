@@ -612,25 +612,108 @@ itab_decl (VType *concrete, VType *iface)
 /* ---------------------------------------------------------------------
    String conversion functions.  */
 
-bool
-has_custom_str (VType *t, FnInfo **out)
+/* Builtin types print themselves; their str() methods in the builtin
+   module are only for explicit calls.  */
+
+static bool
+prints_itself (VType *t)
 {
-  if (!t)
-    return false;
-  /* Builtin types print themselves; their str() methods in the builtin
-     module are only for explicit calls.  */
   switch (t->kind)
     {
     case TK_STRING: case TK_INT: case TK_FLOAT: case TK_BOOL: case TK_ARRAY:
     case TK_MAP: case TK_FIXED: case TK_PTR: case TK_VOIDPTR:
     case TK_INT_LIT: case TK_FLOAT_LIT:
-      return false;
+      return true;
     default:
-      break;
+      return false;
     }
+}
+
+/* The str() method that alias T, or an alias that T names, declares,
+   if any.  */
+
+static FnInfo *
+alias_own_str (VType *t)
+{
+  for (VType *cur = t; cur && cur->kind == TK_ALIAS; cur = cur->elem)
+    {
+      auto it = cur->methods.find ("str");
+      if (it == cur->methods.end ())
+	continue;
+      FnInfo *f = it->second;
+      if (f->decl && f->decl->body && !(f->is_generic && !f->generic_of))
+	{
+	  resolve_fn (f);
+	  if (f->params.empty () && f->ret == bt.string)
+	    return f;
+	}
+      return nullptr;
+    }
+  return nullptr;
+}
+
+/* As with the official V compiler, an alias of an aggregate prints as
+   `Alias(value)`, and one of a number, a string, an enum, a pointer, an
+   option or a function as its value.  */
+
+static bool
+alias_wraps (VType *t)
+{
+  if (!t || t->kind != TK_ALIAS)
+    return false;
+  switch (unalias (t)->kind)
+    {
+    case TK_STRUCT: case TK_ARRAY: case TK_FIXED: case TK_MAP: case TK_SUM:
+    case TK_IFACE: case TK_CHAN: case TK_THREAD:
+      return true;
+    default:
+      return false;
+    }
+}
+
+/* Whether alias T is of a number, a string or a bool, which an option or a
+   sum prints with the name of the alias.  */
+
+static bool
+alias_of_scalar (VType *t)
+{
+  if (!t || t->kind != TK_ALIAS)
+    return false;
+  switch (unalias (t)->kind)
+    {
+    case TK_STRING: case TK_INT: case TK_FLOAT: case TK_BOOL:
+      return true;
+    default:
+      return false;
+    }
+}
+
+/* NAME without the module that qualifies it.  */
+
+static std::string
+unqualified_name (const std::string &name)
+{
+  size_t end = name.find ('[');
+  size_t dot = name.rfind ('.', end == std::string::npos ? end : end - 1);
+  return dot == std::string::npos ? name : name.substr (dot + 1);
+}
+
+bool
+has_custom_str (VType *t, FnInfo **out)
+{
+  if (!t)
+    return false;
+  if (prints_itself (t))
+    return false;
+  /* The str() method of what an aggregate alias names prints inside
+     `Alias(...)`.  */
+  bool wraps = alias_wraps (t);
   VType *cur = t;
   while (cur)
     {
+      if (cur != t && cur->kind != TK_ALIAS
+	  && (wraps || prints_itself (cur)))
+	return false;
       auto it = cur->methods.find ("str");
       if (it != cur->methods.end ())
 	{
@@ -722,8 +805,8 @@ gen_str_body (tree decl, VType *t)
      arrays, maps, sums, options and tuples stay at their level.  */
   /* Like V: runes are quoted in arrays, maps and sums, but not as struct
      fields or option payloads.  */
-  auto elem_str = [&] (Value v, bool deeper = false,
-		       bool quote_rune = true) -> tree {
+  auto elem_str_at = [&] (Value v, tree ind, bool quote_rune = true,
+			  bool quote_string = true) -> tree {
     VType *eu = unalias (v.type);
     bool nested = eu->kind == TK_STRUCT || eu->kind == TK_ARRAY
 		  || eu->kind == TK_MAP || eu->kind == TK_SUM
@@ -734,14 +817,35 @@ gen_str_body (tree decl, VType *t)
     if (nested && !has_custom_str (v.type, &custom))
       {
 	tree fn = str_fn_decl (v.type);
-	return build_call_n (fn, 2, v.t, deeper ? next_ind : pi);
+	return build_call_n (fn, 2, v.t, ind);
       }
-    bool q = !(eu->kind == TK_INT && eu->is_rune && !quote_rune);
+    bool q = eu->kind == TK_INT && eu->is_rune ? quote_rune : quote_string;
     Value s = to_string (fc, v, UNKNOWN_LOCATION, q, 0);
     return s.ok () ? s.t : build_v_string ("?");
   };
+  auto elem_str = [&] (Value v, bool deeper = false,
+		       bool quote_rune = true) -> tree {
+    return elem_str_at (v, deeper ? next_ind : pi, quote_rune);
+  };
+  /* `NAME(INNER)`.  */
+  auto wrap = [&] (const std::string &name, tree inner) -> tree {
+    return cat (cat (build_v_string (name + "("), inner),
+		build_v_string (")"));
+  };
   Value x (px, t);
   x.lvalue = true;
+  /* An alias prints as what it names, an aggregate inside `Alias(...)`.  */
+  if (t->kind == TK_ALIAS)
+    {
+      Value b (px, u);
+      b.lvalue = true;
+      tree inner = elem_str_at (b, pi, true, false);
+      set (alias_wraps (t) ? wrap (t->name, inner) : inner);
+      fc.add (build_return (fc, res));
+      tree body = fc.pop_stmts ();
+      finish_function (decl, body, fc.vars);
+      return;
+    }
   switch (u->kind)
     {
     case TK_STRUCT:
@@ -764,7 +868,29 @@ gen_str_body (tree decl, VType *t)
 	    Value fv (build3 (COMPONENT_REF, TREE_TYPE (fi.field), px, fi.field,
 			      NULL_TREE), fi.type);
 	    fv.lvalue = true;
-	    append (elem_str (fv, true, false));
+	    /* As with the official V compiler, a field of an alias prints
+	       as `Alias(value)`, an alias of a number included, unless the
+	       alias has a str() method of its own or names another alias;
+	       and the value of such a field, also inside an option or a
+	       reference, is indented as the struct itself is.  */
+	    VType *ft = fi.type;
+	    VType *inner_t = ft;
+	    while (inner_t && (inner_t->kind == TK_PTR
+			       || inner_t->kind == TK_OPTION
+			       || inner_t->kind == TK_RESULT))
+	      inner_t = inner_t->elem;
+	    if (ft->kind == TK_ALIAS && !alias_own_str (ft)
+		&& unalias (ft)->kind != TK_FN
+		&& !(ft->elem && ft->elem->kind == TK_ALIAS))
+	      {
+		Value bv (fv.t, unalias (ft));
+		bv.lvalue = true;
+		append (wrap (ft->name, elem_str_at (bv, pi, false, false)));
+	      }
+	    else if (inner_t && inner_t->kind == TK_ALIAS)
+	      append (elem_str_at (fv, pi, false, ft->kind != TK_ALIAS));
+	    else
+	      append (elem_str (fv, true, false));
 	    append (build_v_string ("\n"));
 	  }
 	append (ind0);
@@ -838,12 +964,24 @@ gen_str_body (tree decl, VType *t)
 				boolean_false_node),
 			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
 				cat (res, build_v_string (", ")))));
-	Value k (build_simple_mem_ref (fold_convert
-				       (build_pointer_type (gcc_type (u->elem)),
-					kp)), u->elem);
-	Value v (build_simple_mem_ref (fold_convert
-				       (build_pointer_type (gcc_type (u->elem2)),
-					vp)), u->elem2);
+	/* Like the official V compiler, the keys and values of a map print
+	   as what their aliases name, also inside options.  */
+	auto plain = [] (VType *e) -> VType * {
+	  if (e->kind == TK_OPTION && e->elem && e->elem->kind == TK_ALIAS)
+	    return option_of (unalias (e->elem));
+	  return unalias (e);
+	};
+	VType *kt = plain (u->elem), *vt = plain (u->elem2);
+	Value k (fold_build1 (VIEW_CONVERT_EXPR, gcc_type (kt),
+			      build_simple_mem_ref
+				(fold_convert (build_pointer_type
+					       (gcc_type (u->elem)), kp))),
+		 kt);
+	Value v (fold_build1 (VIEW_CONVERT_EXPR, gcc_type (vt),
+			      build_simple_mem_ref
+				(fold_convert (build_pointer_type
+					       (gcc_type (u->elem2)), vp))),
+		 vt);
 	append (elem_str (k));
 	append (build_v_string (": "));
 	append (elem_str (v));
@@ -889,8 +1027,10 @@ gen_str_body (tree decl, VType *t)
     case TK_SUM:
       {
 	const std::vector<VType *> &vs = sum_variants (u);
+	/* Like the official V compiler, without its module.  */
+	std::string sum_name = unqualified_name (t->name);
 	tree chain = build2 (MODIFY_EXPR, TREE_TYPE (res), res,
-			     build_v_string (t->name + "(unknown)"));
+			     build_v_string (sum_name + "(unknown)"));
 	for (size_t i = vs.size (); i-- > 0;)
 	  {
 	    fc.push_stmts ();
@@ -898,7 +1038,7 @@ gen_str_body (tree decl, VType *t)
 	    bool named = i < vn.size () && !vn[i].empty ()
 			 && (!vs[i] || vn[i] != vs[i]->name);
 	    std::string prefix = named ? variant_type_name (t, vn[i])
-				       : t->name;
+				       : sum_name;
 	    if (!vs[i] || unalias (vs[i])->kind == TK_VOID)
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
 			      build_v_string (prefix)));
@@ -911,7 +1051,22 @@ gen_str_body (tree decl, VType *t)
 		Value pv (build3 (COMPONENT_REF, TREE_TYPE (pf), uf, pf,
 				  NULL_TREE), vs[i]);
 		pv.lvalue = true;
-		tree inner = elem_str (pv);
+		tree inner;
+		VType *vb = unalias (vs[i]);
+		if (named || vs[i]->kind != TK_ALIAS)
+		  inner = elem_str (pv);
+		else
+		  {
+		    /* As with the official V compiler, a variant of an alias
+		       prints as `Alias(value)`, but one of a string or a
+		       rune as the quoted value.  */
+		    Value bv (pv.t, vb);
+		    bv.lvalue = true;
+		    inner = elem_str (bv);
+		    if (vb->kind != TK_STRING
+			&& !(vb->kind == TK_INT && vb->is_rune))
+		      inner = wrap (unqualified_name (vs[i]->name), inner);
+		  }
 		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
 				cat (cat (build_v_string (prefix + "("), inner),
 				     build_v_string (")"))));
@@ -960,6 +1115,15 @@ gen_str_body (tree decl, VType *t)
 	fc.push_stmts ();
 	if (unalias (u->elem)->kind == TK_VOID)
 	  set (build_v_string (std::string (kind) + "()"));
+	else if (alias_of_scalar (u->elem) && !alias_own_str (u->elem))
+	  {
+	    /* Like the official V compiler: Option(Alias(1)), where the
+	       alias alone prints as its value.  */
+	    Value d (component (px, "data"), unalias (u->elem));
+	    d.lvalue = true;
+	    set (wrap (kind, wrap (u->elem->name,
+				   elem_str_at (d, pi, false, false))));
+	  }
 	else
 	  {
 	    Value d (component (px, "data"), u->elem);
