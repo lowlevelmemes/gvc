@@ -251,6 +251,12 @@ v_array __v_array_slice (v_array a, v_int lo, v_int hi, v_int esize);
 v_array __v_array_slice_gated (v_array a, v_int lo, v_int hi, int has_lo,
 			       int has_hi, v_int esize);
 v_array __v_array_clone (v_array a, v_int esize);
+v_array __v_array_clone_depth (v_array a, v_int esize, v_int depth,
+			       const char *kinds);
+v_array __v_array_repeat_depth (v_array a, v_int n, v_int esize,
+				v_int depth, const char *kinds);
+void __v_array_reset (v_array *a, v_int esize);
+v_array __v_array_pointers (v_array a, v_int esize);
 v_array __v_array_reverse (v_array a, v_int esize);
 void __v_array_reverse_in_place (v_array *a, v_int esize);
 v_array __v_array_repeat (v_array a, v_int n, v_int esize);
@@ -279,6 +285,7 @@ v_int __v_map_len (void *m);
 v_array __v_map_keys (void *m);
 v_array __v_map_values (void *m);
 void *__v_map_clone (void *m);
+void __v_map_free (void **mp);
 v_int __v_map_next (void *m, v_int idx, void **key, void **val);
 void __v_map_clear (void *m);
 bool __v_map_eq (void *a, void *b, bool (*veq) (const void *, const void *));

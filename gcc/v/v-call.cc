@@ -2572,6 +2572,19 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	return Value (build_call_n (rt ("__v_map_len"), 1, m), bt.int_);
       if (name == "clone" && args.empty ())
 	return Value (build_call_n (rt ("__v_map_clone"), 1, m), r.type);
+      /* free, unsafe in the official builtin module: releases the
+	 storage of the map, which becomes empty.  */
+      if (name == "free" && args.empty () && r.lvalue)
+	{
+	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	    stricter_rule (loc, Upstream::warning, "method %<map.free%> must "
+			   "be called from an %<unsafe%> block");
+	  return Value (build_call_n (rt ("__v_map_free"), 1,
+				      fold_convert (build_pointer_type
+						    (ptr_type_node),
+						    addr_of (fc, r))),
+			bt.void_);
+	}
       if ((name == "move" || name == "delete" || name == "clear")
 	  && !r.is_mut && fc.unsafe_depth == 0 && !fc.discard)
 	{
@@ -3066,6 +3079,62 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  return Value (build_call_n (rt ("__v_array_clone"), 2, d.t,
 				      elem_size_tree (et)), dyn);
 	}
+      /* The unsafe methods of the official builtin module's array:
+	 clone_to_depth, repeat_to_depth and pointers.  The kinds of the
+	 nested elements, 'a' for arrays and 's' for strings, say what the
+	 depth clones.  */
+      auto unsafe_method = [&] () {
+	if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	  stricter_rule (loc, Upstream::warning, "method %<array.%s%> must "
+			 "be called from an %<unsafe%> block", name.c_str ());
+      };
+      auto elem_kinds = [&] () -> tree {
+	std::string k;
+	for (VType *x = unalias (et); x; x = unalias (x->elem))
+	  {
+	    if (x->kind == TK_STRING)
+	      k += 's';
+	    if (x->kind != TK_ARRAY)
+	      break;
+	    k += 'a';
+	  }
+	return build_string_literal (k.size () + 1, k.c_str ());
+      };
+      auto int_arg = [&] (size_t i) -> Value {
+	return convert_to (fc, lower_expr (fc, args[i], bt.int_), bt.int_,
+			   loc);
+      };
+      if (name == "clone_to_depth" && args.size () == 1)
+	{
+	  unsafe_method ();
+	  Value depth = int_arg (0);
+	  if (!depth.ok ())
+	    return depth;
+	  Value d = as_dynamic ();
+	  /* As in the official compiler, its result is an untyped array.  */
+	  return Value (build_call_n (rt ("__v_array_clone_depth"), 4, d.t,
+				      elem_size_tree (et), depth.t,
+				      elem_kinds ()), array_of (bt.void_));
+	}
+      if (name == "repeat_to_depth" && args.size () == 2)
+	{
+	  unsafe_method ();
+	  Value n = int_arg (0), depth = int_arg (1);
+	  if (!n.ok () || !depth.ok ())
+	    return error_value ();
+	  Value d = as_dynamic ();
+	  return Value (build_call_n (rt ("__v_array_repeat_depth"), 5, d.t,
+				      n.t, elem_size_tree (et), depth.t,
+				      elem_kinds ()), dyn);
+	}
+      if (name == "pointers" && args.empty ())
+	{
+	  unsafe_method ();
+	  Value d = as_dynamic ();
+	  return Value (build_call_n (rt ("__v_array_pointers"), 2, d.t,
+				      elem_size_tree (et)),
+			array_of (bt.voidptr));
+	}
       if (name == "free" && args.empty () && !is_fixed)
 	{
 	  /* As the official builtin module's array.free, which is
@@ -3148,6 +3217,19 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      if (!v.ok ())
 		return v;
 	      return array_push (fc, r, v, loc, false);
+	    }
+	  /* reset, unsafe in the official builtin module: zeros in the
+	     elements.  */
+	  if (name == "reset" && args.empty ())
+	    {
+	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+		stricter_rule (loc, Upstream::warning, "method %<array.reset%> "
+			       "must be called from an %<unsafe%> block");
+	      tree a = need_mut ();
+	      if (a == error_mark_node)
+		return error_value ();
+	      return Value (build_call_n (rt ("__v_array_reset"), 2, a,
+					  elem_size_tree (et)), bt.void_);
 	    }
 	  if (name == "push_many" && args.size () == 2)
 	    {

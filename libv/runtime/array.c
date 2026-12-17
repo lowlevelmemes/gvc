@@ -327,6 +327,83 @@ __v_array_clone (v_array a, v_int esize)
   return __v_array_from (a.len, esize, a.data, a.flags & F_NOSCAN);
 }
 
+/* a.clone_to_depth (DEPTH) of the official builtin module, which is
+   unsafe: a copy of A with its capacity, with, for a DEPTH above 0, copies
+   of its elements when they are arrays (KINDS[0] is 'a'), cloned to DEPTH
+   - 1 with the kinds of their elements in the rest of KINDS, or strings
+   (KINDS[0] is 's').  */
+
+v_array
+__v_array_clone_depth (v_array a, v_int esize, v_int depth,
+		       const char *kinds)
+{
+  v_array r = __v_array_new (a.len, a.cap, esize, a.flags & F_NOSCAN);
+  char k = kinds ? kinds[0] : 0;
+  if (depth > 0 && k == 'a')
+    {
+      for (v_int i = 0; i < a.len; i++)
+	{
+	  v_array e = ((v_array *) a.data)[i];
+	  ((v_array *) r.data)[i]
+	    = __v_array_clone_depth (e, e.element_size, depth - 1, kinds + 1);
+	}
+      return r;
+    }
+  if (depth > 0 && k == 's')
+    {
+      for (v_int i = 0; i < a.len; i++)
+	{
+	  v_string e = ((v_string *) a.data)[i];
+	  ((v_string *) r.data)[i] = __v_string_from_bytes (e.str, e.len);
+	}
+      return r;
+    }
+  if (a.data && a.cap > 0)
+    __builtin_memcpy (r.data, a.data, (size_t) (a.cap * esize));
+  return r;
+}
+
+/* a.repeat_to_depth (N, DEPTH): A repeated N times, with copies of A
+   cloned to DEPTH (see __v_array_clone_depth) when DEPTH is above 0.  */
+
+v_array
+__v_array_repeat_depth (v_array a, v_int n, v_int esize, v_int depth,
+			const char *kinds)
+{
+  if (n < 0)
+    __v_panic_cstr ("array.repeat: count is negative");
+  v_array r = __v_array_new (a.len * n, a.len * n, esize,
+			     depth == 0 && (a.flags & F_NOSCAN));
+  for (v_int i = 0; i < n && a.len > 0; i++)
+    {
+      v_array src = depth > 0 ? __v_array_clone_depth (a, esize, depth, kinds)
+			      : a;
+      __builtin_memcpy ((uint8_t *) r.data + i * a.len * esize, src.data,
+			(size_t) (a.len * esize));
+    }
+  return r;
+}
+
+/* a.reset (): zeros in the elements.  */
+
+void
+__v_array_reset (v_array *a, v_int esize)
+{
+  if (a->data && a->len > 0)
+    __builtin_memset (a->data, 0, (size_t) (a->len * esize));
+}
+
+/* a.pointers (): the addresses of the elements.  */
+
+v_array
+__v_array_pointers (v_array a, v_int esize)
+{
+  v_array r = __v_array_new (a.len, a.len, sizeof (void *), 0);
+  for (v_int i = 0; i < a.len; i++)
+    ((void **) r.data)[i] = (uint8_t *) a.data + i * esize;
+  return r;
+}
+
 v_array
 __v_array_reverse (v_array a, v_int esize)
 {

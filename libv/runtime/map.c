@@ -329,6 +329,24 @@ __v_map_clone (void *mp)
   return n;
 }
 
+/* m.free () of the official builtin module, which is unsafe: releases the
+   storage of the map *MP, which becomes empty.  */
+
+void
+__v_map_free (void **mp)
+{
+  v_map *m = (v_map *) *mp;
+  if (!m)
+    return;
+  __v_free (m->keys);
+  __v_free (m->vals);
+  __v_free (m->deleted);
+  __v_free (m->hashes);
+  __v_free (m->index);
+  __v_free (m);
+  *mp = 0;
+}
+
 v_int
 __v_map_next (void *mp, v_int idx, void **key, void **val)
 {
