@@ -132,6 +132,7 @@ struct IfaceInfo
 {
   std::vector<FieldInfo> fields;
   std::vector<IfaceMethod> methods;
+  std::vector<VType *> embeds;		/* The embedded interfaces.  */
   bool resolved = false;
   bool resolving = false;
   /* Interface methods with bodies: fn (i Iface) name () {...}.  */

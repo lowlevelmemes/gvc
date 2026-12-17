@@ -411,6 +411,28 @@ is_type_name_expr (FnCtx &fc, Expr *e, VType **t)
 
 /* Whether E is a conversion T(x) rather than a call.  */
 
+/* The method NAME with a body of an interface that the interface IFACE
+   embeds, directly or not, which is *OWNER.  */
+
+static FnInfo *
+embedded_iface_method (VType *iface, const std::string &name, VType **owner)
+{
+  resolve_iface (iface);
+  for (VType *emb : iface->iface->embeds)
+    {
+      VType *ue = unalias (emb);
+      if (FnInfo *m = find_method (ue, name, nullptr))
+	if (m->decl && m->decl->body)
+	  {
+	    *owner = ue;
+	    return m;
+	  }
+      if (FnInfo *m = embedded_iface_method (ue, name, owner))
+	return m;
+    }
+  return nullptr;
+}
+
 static bool
 cast_call_p (FnCtx &fc, Expr *e)
 {
@@ -1819,6 +1841,16 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		  args.push_back (v);
 		}
 	      return call_iface_method (fc, obj, mname, args, loc);
+	    }
+	  /* A method with a body of an embedded interface, which takes the
+	     value as that interface.  */
+	  VType *owner = nullptr;
+	  if (FnInfo *em = embedded_iface_method (u, mname, &owner))
+	    {
+	      Value conv = convert_to (fc, obj, owner, loc);
+	      if (!conv.ok ())
+		return conv;
+	      return call_fn (fc, em, &conv, e->args, loc, expected, e);
 	    }
 	}
       /* A field holding a function.  */

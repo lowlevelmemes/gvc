@@ -2081,6 +2081,7 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
 	  et = instantiate_struct (et, args, e->loc);
 	}
       resolve_iface (et);
+      t->iface->embeds.push_back (et);
       for (auto &f : et->iface->fields)
 	t->iface->fields.push_back (f);
       for (auto &m : et->iface->methods)
