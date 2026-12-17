@@ -3096,6 +3096,11 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	{
 	case T_DOT:
 	  {
+	    /* `.name:` on a line of its own is the next key of a map
+	       literal, an enum value, not a method of this one.  */
+	    if (cur ().nl_before && peek_kind () == T_NAME
+		&& peek_kind (2) == T_COLON)
+	      return e;
 	    next ();
 	    if (at (T_DOLLAR))
 	      {
