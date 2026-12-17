@@ -927,9 +927,35 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       else
 	{
 	  std::vector<tree> elems;
+	  /* As in the official compiler, a V function's ...voidptr takes
+	     what is no pointer by its address: that of a copy, where the
+	     integers narrower than int are widened to it and f32 to f64,
+	     as C's default argument promotions have it.  */
+	  bool by_addr = unalias (et)->kind == TK_VOIDPTR && !f->is_c;
 	  for (size_t i = fixed; i < na; i++)
 	    {
 	      Value v = lower_expr (fc, args[i], et);
+	      VType *vu = v.ok () ? unalias (v.type) : nullptr;
+	      if (by_addr && vu && vu->kind != TK_PTR && vu->kind != TK_VOIDPTR
+		  && vu->kind != TK_NIL && !is_error (v.type))
+		{
+		  v = default_literal (v);
+		  vu = unalias (v.type);
+		  VType *st = v.type;
+		  if (vu->kind == TK_FLOAT && vu->bits == 32)
+		    st = bt.f64;
+		  else if ((vu->kind == TK_INT || vu->kind == TK_ENUM)
+			   && TYPE_PRECISION (gcc_type (vu))
+			      < TYPE_PRECISION (gcc_type (bt.int_)))
+		    st = bt.int_;
+		  tree tmp = fc.tmp_for (st);
+		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp,
+				  fold_convert (TREE_TYPE (tmp), v.t)));
+		  v_mark_addressable (tmp);
+		  elems.push_back (fold_convert (ptr_type_node,
+						 build_fold_addr_expr (tmp)));
+		  continue;
+		}
 	      Value c = convert_to (fc, v, et, args[i]->loc, "argument");
 	      if (!c.ok ())
 		{
