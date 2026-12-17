@@ -3532,12 +3532,12 @@ compatible_pointees (VType *a, VType *b)
   return false;
 }
 
-/* Check the conversion of the value V of ARG to TO, a pointer, function or
-   struct type, outside unsafe code and the code that keeps the rules of C:
-   as V's documentation has "conversion to pointer from an incompatible
-   type" need unsafe, a number does not become a reference, nor a voidptr
-   or a reference to another type, an array or a string a reference, a
-   pointer a function, and the memory that a pointer points to a struct.
+/* Check the conversion of the value V of ARG to TO, a pointer or function
+   type, outside unsafe code and the code that keeps the rules of C: as V's
+   documentation has "conversion to pointer from an incompatible type" need
+   unsafe, a number does not become a reference, nor a voidptr or a
+   reference to another type, an array or a string a reference, and a
+   pointer does not become a function.
    Anything becomes a voidptr, as with the official V compiler: nothing is
    read or written through a voidptr without a conversion to a reference,
    which unsafe code does.  Returns false after reporting an error.  */
@@ -3565,9 +3565,6 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
       break;
     case TK_FN:
       bad = uf->kind != TK_FN && uf->kind != TK_NIL;
-      break;
-    case TK_STRUCT:
-      bad = uf->kind == TK_VOIDPTR || uf->kind == TK_PTR;
       break;
     default:
       break;
@@ -3748,32 +3745,32 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 						   "data")), to);
       break;
     case TK_STRUCT:
-      if (uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
+      /* As with the official V compiler, a pointer, or a struct of another
+	 type, does not become a struct, also in unsafe code: *&T(p) reads
+	 the struct that p points to, and T{...x} makes one of the fields of
+	 another.  The code that keeps the rules of C may still do it.  */
+      if ((uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
+	  && !c_interop_code (fc))
 	{
-	  if (!conversion_ok (fc, to, v, arg, loc))
-	    return error_value ();
-	  /* Dereference a raw pointer as a struct value.  */
-	  return Value (build_simple_mem_ref (fold_convert
-					      (build_pointer_type (gt), v.t)),
-			to);
+	  error_at (loc, "cannot cast %qs to struct",
+		    type_name (v.type).c_str ());
+	  return error_value ();
 	}
+      if (uf->kind == TK_STRUCT && uf != ut && !c_interop_code (fc))
+	{
+	  error_at (loc, "cannot convert struct %qs to struct %qs",
+		    type_name (v.type).c_str (), type_name (to).c_str ());
+	  return error_value ();
+	}
+      if (uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
+	/* Dereference a raw pointer as a struct value.  */
+	return Value (build_simple_mem_ref (fold_convert
+					    (build_pointer_type (gt), v.t)),
+		      to);
       if (uf->kind == TK_STRUCT && TYPE_SIZE (gt)
 	  && TYPE_SIZE (TREE_TYPE (v.t))
 	  && tree_int_cst_equal (TYPE_SIZE (gt), TYPE_SIZE (TREE_TYPE (v.t))))
-	{
-	  /* Its bits taken for those of another struct, a value could
-	     become references: the official V compiler deprecates casts to
-	     structs.  */
-	  if (uf != ut && fc.unsafe_depth == 0 && !c_interop_code (fc))
-	    {
-	      std::string tn = type_name (to);
-	      error_at (loc, "cannot cast %qs to the struct %qs outside "
-			"%<unsafe%>, use e.g. %<%s{...expr}%> instead",
-			type_name (v.type).c_str (), tn.c_str (), tn.c_str ());
-	      return error_value ();
-	    }
-	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
-	}
+	return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
       break;
     case TK_ARRAY:
     case TK_MAP:

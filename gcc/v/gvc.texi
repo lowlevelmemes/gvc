@@ -593,8 +593,8 @@ A conversion to a pointer from an incompatible type, which V's
 documentation lists among the operations that need @code{unsafe}: to a
 reference from a number, a @code{voidptr}, a reference to another type
 (references to bytes, such as @code{&u8} and @code{&char}, are
-compatible), an array or a string; to a function from a pointer; and to
-a struct from the memory that a pointer points to.  Passing or assigning
+compatible), an array or a string; and to a function from a pointer.
+Passing or assigning
 a @code{voidptr} where a reference is expected is such a conversion too,
 except for the arguments of C functions.  Anything may become a
 @code{voidptr}, as with the official V compiler, since nothing is read or
@@ -618,9 +618,6 @@ An @code{asm} block, as inline assembly does what it will with memory.
 @item
 Taking the address of the payload of a sum type that may be modified, or
 of a part of it, which a variant assigned to the sum would replace.
-@item
-Casting a struct to another struct type, which the official V compiler
-deprecates: the bits of a value could become references.
 @end itemize
 
 A local that safe code passes by reference without @code{&}, to a
