@@ -1,0 +1,10 @@
+Perm{.read}
+Perm{.read | .exec}
+Perm{}
+Perm{.write} Perm{.write}
+S{
+    p: Perm{.read | .write}
+    q: a
+}
+[Perm{.read}, Perm{.exec}]
+b

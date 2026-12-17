@@ -1069,12 +1069,10 @@ enum_name_fn (VType *t)
 					 build_v_string (t->en->names[i]))),
 			    build_empty_stmt (UNKNOWN_LOCATION)));
 	  }
-	fc.add (build_return (fc, build3 (COND_EXPR, gcc_string_type (),
-					  build2 (EQ_EXPR, boolean_type_node,
-						  str_field (res, "len"),
-						  isize_cst (0)),
-					  build_v_string (t->name + "{}"),
-					  res)));
+	/* As with the official V compiler, Perm{.read | .write}.  */
+	fc.add (build_return (fc, cat (cat (build_v_string (t->name + "{"),
+					    res),
+				       build_v_string ("}"))));
       }
     else
       {
