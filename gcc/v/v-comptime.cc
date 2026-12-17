@@ -137,6 +137,20 @@ lower_at_ident (FnCtx &fc, Expr *e)
 static VType *
 comptime_type_of (FnCtx &fc, Expr *x)
 {
+  /* m.args[i].typ, the type of a parameter of the method m.  */
+  if (x->kind == E_SELECTOR && (x->name == "typ" || x->name == "type")
+      && x->a && x->a->kind == E_INDEX && x->a->b && x->a->b->kind == E_INT
+      && x->a->a && x->a->a->kind == E_SELECTOR && x->a->a->name == "args"
+      && x->a->a->a && x->a->a->a->kind == E_IDENT
+      && fc.ct.count (x->a->a->a->name))
+    {
+      auto &b = fc.ct[x->a->a->a->name];
+      if (!b.method)
+	return nullptr;
+      resolve_fn (b.method);
+      unsigned long i = strtoul (x->a->b->name.c_str (), nullptr, 0);
+      return i < b.method->params.size () ? b.method->params[i] : nullptr;
+    }
   /* field.typ, m.return_type, v.typ, T, a variable.  */
   if (x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT
       && fc.ct.count (x->a->name))
@@ -741,7 +755,11 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	  b.method = kv.second;
 	  b.str = kv.first;
 	  resolve_fn (kv.second);
-	  b.type = kv.second->ret;
+	  /* As with the official V compiler, the type of a method is that of
+	     a function of its parameters, but for its receiver.  */
+	  b.type = fn_type (kv.second->params, kv.second->param_mut,
+			    kv.second->ret, kv.second->variadic,
+			    kv.second->c_variadic);
 	  run (b);
 	}
       return;
