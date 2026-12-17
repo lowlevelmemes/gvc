@@ -288,6 +288,7 @@ bool fixed_array_ref_ok (FnCtx &fc, Expr *x);
 Value lower_ident (FnCtx &fc, Expr *e, VType *expected);
 Value lower_selector (FnCtx &fc, Expr *e, VType *expected);
 Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
+bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc);
 bool expr_path (Expr *e, std::string &out);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);

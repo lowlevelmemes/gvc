@@ -2686,6 +2686,28 @@ lower_lvalue (FnCtx &fc, Expr *e)
     }
 }
 
+/* Whether the place LV, which LHS designates, may be modified: if not,
+   reports an error at LOC.  */
+
+bool
+writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc)
+{
+  if (lv.is_mut || fc.unsafe_depth > 0)
+    return true;
+  std::string n = expr_to_string (lhs);
+  if (lhs->kind == E_IDENT)
+    error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
+		   "mutable", n.c_str ());
+  else if (lv.imm_field)
+    error_at (loc, "field %qs of struct %qs is immutable",
+	      lv.imm_field->name.c_str (),
+	      (lv.imm_owner->decl ? lv.imm_owner->decl->name
+	       : lv.imm_owner->name).c_str ());
+  else
+    error_at (loc, "cannot modify %qs: the value is immutable", n.c_str ());
+  return false;
+}
+
 Value
 lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 {
@@ -2744,22 +2766,8 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
       error_at (loc, "cannot assign to %qs", expr_to_string (lhs).c_str ());
       return error_value ();
     }
-  if (!lv.is_mut && fc.unsafe_depth == 0)
-    {
-      std::string n = expr_to_string (lhs);
-      if (lhs->kind == E_IDENT)
-	error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
-		       "mutable", n.c_str ());
-      else if (lv.imm_field)
-	error_at (loc, "field %qs of struct %qs is immutable",
-		  lv.imm_field->name.c_str (),
-		  (lv.imm_owner->decl ? lv.imm_owner->decl->name
-		   : lv.imm_owner->name).c_str ());
-      else
-	error_at (loc, "cannot modify %qs: the value is immutable",
-		  n.c_str ());
-      return error_value ();
-    }
+  if (!writable_ok (fc, lv, lhs, loc))
+    return error_value ();
   Value v = convert_to (fc, rhs, lv.type, loc, "assignment");
   if (!v.ok ())
     return error_value ();
@@ -3964,18 +3972,8 @@ lower_postfix (FnCtx &fc, Expr *e)
       error_at (e->loc, "%qs needs a variable", tok_kind_name (e->op));
       return error_value ();
     }
-  if (!v.is_mut && fc.unsafe_depth == 0)
-    {
-      if (v.imm_field)
-	error_at (e->loc, "field %qs of struct %qs is immutable",
-		  v.imm_field->name.c_str (),
-		  (v.imm_owner->decl ? v.imm_owner->decl->name
-		   : v.imm_owner->name).c_str ());
-      else
-	error_at (e->loc, "%qs is immutable, declare it with %<mut%> to "
-		  "make it mutable", expr_to_string (e->a).c_str ());
-      return error_value ();
-    }
+  if (!writable_ok (fc, v, e->a, e->loc))
+    return error_value ();
   VType *t = unalias (v.type);
   tree gt = TREE_TYPE (v.t);
   tree addr = save_to_tmp (fc, addr_of (fc, v));

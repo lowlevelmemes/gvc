@@ -2681,10 +2681,8 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
   Value lv = lower_lvalue (fc, le);
   if (!lv.ok ())
     return;
-  if (!lv.is_mut && fc.unsafe_depth == 0)
-    {
-      /* Diagnosed by lower_lvalue for immutable variables.  */
-    }
+  if (!writable_ok (fc, lv, le, s->loc))
+    return;
   tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
   Value cur (build_simple_mem_ref (addr), lv.type);
   cur.lvalue = true;
