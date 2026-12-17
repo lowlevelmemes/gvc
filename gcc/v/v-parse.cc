@@ -176,7 +176,7 @@ private:
   InterfaceDecl *parse_interface (Attrs attrs, bool is_pub);
   void parse_interface_body (InterfaceDecl *id);
   void parse_const (Attrs attrs, bool is_pub, std::vector<Decl *> &out);
-  void parse_global (Attrs attrs, std::vector<Decl *> &out);
+  void parse_global (Attrs attrs, bool is_pub, std::vector<Decl *> &out);
   void parse_generic_params (std::vector<std::string> &names,
 			     std::vector<TypeRef *> *constraints);
   bool eval_comptime_cond (Expr *cond);
@@ -563,7 +563,7 @@ Parser::parse_top_level (std::vector<Decl *> &decls, bool in_comptime)
 	  attrs.clear ();
 	  continue;
 	case K_GLOBAL:
-	  parse_global (attrs, decls);
+	  parse_global (attrs, is_pub, decls);
 	  attrs.clear ();
 	  continue;
 	case T_HASH_LINE:
@@ -1492,14 +1492,14 @@ Parser::parse_const (Attrs attrs, bool is_pub, std::vector<Decl *> &out)
 }
 
 void
-Parser::parse_global (Attrs attrs, std::vector<Decl *> &out)
+Parser::parse_global (Attrs attrs, bool is_pub, std::vector<Decl *> &out)
 {
   next (); /* __global */
   auto one = [&] () {
     GlobalDecl *gd = new GlobalDecl ();
     gd->attrs = attrs;
     gd->file = fu_;
-    gd->is_pub = true;
+    gd->is_pub = is_pub;
     if (accept (K_VOLATILE))
       gd->is_volatile = true;
     if (accept (K_CONST))

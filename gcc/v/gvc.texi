@@ -259,6 +259,18 @@ functions of the modules in a cycle run once each, in import order:
 a module whose initialization is still running when another module of
 the cycle starts using it may have constants that are not computed yet.
 
+@opindex fv-unscoped-globals
+@opindex fno-v-unscoped-globals
+@item -fv-unscoped-globals
+Make the globals of every module visible in all the modules of the
+program, by their names alone, also in the modules that do not import
+the module that declares them, as the official V compiler does, and
+forbid the variables of the program to have the name of any global.  By
+default, a global is visible by its name alone in its own module, and
+in other modules, which import its module, by a name qualified with the
+module's, @code{mod.name}, where it is public, @code{pub __global}, as
+any other symbol of a module is.
+
 @opindex fv-test
 @item -fv-test
 Compile a test file: @code{$if test} is true, and a @code{main} that

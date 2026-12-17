@@ -107,15 +107,18 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
   if (scopes.empty ())
     push_scope ();
   scopes.back ().vars[name] = lv;
-  /* As with the official V compiler, a local variable of the program's
-     code may not have the name of a global, as the name of a global is
-     visible in every module.  The names that the compiler declares
+  /* A local variable of the program's code may not have the name of a
+     global of its module, or with -fv-unscoped-globals, as with the
+     official V compiler, of any module, as the name of a global is
+     visible in every module then.  The names that the compiler declares
      itself are not checked.  */
   if (loc != UNKNOWN_LOCATION && mod && !mod->is_vlib && name != "_"
       && name != "it" && name != "index" && name != "err")
     {
       static std::set<location_t> reported;
-      if (program_declares_global (name) && reported.insert (loc).second)
+      bool shadows = flag_v_unscoped_globals ? program_declares_global (name)
+					     : mod->globals.count (name) != 0;
+      if (shadows && reported.insert (loc).second)
 	error_at (loc, "variable %qs shadows a global variable", name.c_str ());
     }
   return lv;

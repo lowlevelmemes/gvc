@@ -1328,9 +1328,10 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	v.is_mut = true;
 	return apply_smartcast (fc, e, v);
       }
-  /* Globals of other modules are visible everywhere.  */
+  /* With -fv-unscoped-globals, the globals of other modules are visible
+     everywhere, as with the official V compiler.  */
   for (auto *m : comp.module_order)
-    if (m != fc.mod && m->globals.count (n))
+    if (flag_v_unscoped_globals && m != fc.mod && m->globals.count (n))
       {
 	GlobalInfo *g = find_global (m, n);
 	if (g && !is_error (g->type))
@@ -1346,7 +1347,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	  }
       }
   /* Globals of modules that no loaded module imports.  */
-  if (!lookup_fn_in (fc.mod, n))
+  if (flag_v_unscoped_globals && !lookup_fn_in (fc.mod, n))
     if (Module *m = load_module_declaring_global (n, e->loc))
       if (GlobalInfo *g = find_global (m, n))
 	{
@@ -1414,6 +1415,12 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
     }
   if (GlobalInfo *g = find_global (m, name))
     {
+      if (m != fc.mod && g->decl && !g->decl->is_pub)
+	{
+	  error_at (e->loc, "global %qs is private",
+		    (m->path + "." + name).c_str ());
+	  return error_value ();
+	}
       if (is_error (g->type))
 	return error_value ();
       if (!g->decl || !g->decl->is_const)
