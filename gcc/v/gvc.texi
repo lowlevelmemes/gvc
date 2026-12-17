@@ -641,6 +641,15 @@ need an explicit @code{lock} or @code{rlock} block, iterating over the
 map and @code{if} guards on its elements included, and so does a
 statement that uses two shared maps.
 
+A smart cast of a sum type or an interface, and the narrowing of an
+option by @code{!= none}, end where the compiler sees that the value may
+be replaced: after a @code{mut} method of what holds it, or a call that
+takes that, or the value itself as a whole, as a @code{mut} argument, or
+an assignment to what holds it.  Since the value may also be replaced
+where the compiler cannot see it, through another reference or later in
+a loop, each read through a smart cast or narrowing checks that the
+value still is what it relies on, and panics if not.
+
 @section Library
 @cindex standard library
 

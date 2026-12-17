@@ -1066,6 +1066,24 @@ expr_path (Expr *e, std::string &out)
   return false;
 }
 
+/* PLACE, the part of a smart cast value that a read uses, after the check
+   that the value still is what the cast relies on: COND, else a panic with
+   MSG.  The code in the branch of the cast, or what it calls, may have
+   replaced the value through a reference that the compiler cannot follow,
+   so each read checks it.  */
+
+static tree
+rechecked (tree place, tree cond, const std::string &msg)
+{
+  tree p = build_call_n (rt ("__v_panic"), 1, build_v_string (msg));
+  tree check = build3 (COND_EXPR, void_type_node, cond,
+		       build_empty_stmt (UNKNOWN_LOCATION), p);
+  mark_addressable (place);
+  tree addr = build_fold_addr_expr (place);
+  return build_simple_mem_ref (build2 (COMPOUND_EXPR, TREE_TYPE (addr),
+				       check, addr));
+}
+
 Value
 smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
 {
@@ -1080,6 +1098,13 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       tree p = sum_payload (v.t, ut, c.variant);
       if (!p)
 	return Value (build_empty_stmt (UNKNOWN_LOCATION), c.to);
+      /* A place may be replaced; a temporary may not.  */
+      if (v.lvalue && !fc.discard)
+	p = rechecked (p, build2 (EQ_EXPR, boolean_type_node, sum_tag (v.t),
+				  build_int_cst (unsigned_type_node,
+						 c.variant)),
+		       "smart cast to " + c.to->name + " no longer holds: "
+		       "the value was replaced");
       Value r (p, c.to);
       r.lvalue = true;
       r.is_mut = v.is_mut;
@@ -1091,6 +1116,25 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       tree obj = component (v.lvalue ? v.t : save_to_tmp (fc, v.t),
 			    "_object");
       VType *target = c.to;
+      if (v.lvalue && !fc.discard && unalias (target)->kind != TK_IFACE)
+	{
+	  VType *ct = unalias (target)->kind == TK_PTR ? target->elem : target;
+	  tree itab = component (v.t, "_itab");
+	  tree ti = build_simple_mem_ref (fold_convert
+					  (build_pointer_type (ptr_type_node),
+					   itab));
+	  tree cond = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			      build2 (NE_EXPR, boolean_type_node,
+				      fold_convert (ptr_type_node, itab),
+				      null_pointer_node),
+			      build2 (EQ_EXPR, boolean_type_node, ti,
+				      fold_convert (ptr_type_node,
+						    build_fold_addr_expr
+						      (typeinfo_decl (ct)))));
+	  obj = rechecked (obj, cond, "smart cast to " + target->name
+				      + " no longer holds: the value was "
+				      "replaced");
+	}
       if (unalias (target)->kind == TK_PTR)
 	return Value (fold_convert (gcc_type (target), obj), target);
       if (unalias (target)->kind == TK_IFACE)
@@ -1109,7 +1153,12 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
     }
   if (ut->kind == TK_OPTION)
     {
-      Value r (opt_data (v.lvalue ? v.t : save_to_tmp (fc, v.t)), c.to);
+      tree d = opt_data (v.lvalue ? v.t : save_to_tmp (fc, v.t));
+      if (v.lvalue && !fc.discard)
+	d = rechecked (d, build2 (EQ_EXPR, boolean_type_node, opt_state (v.t),
+				  build_int_cst (unsigned_char_type_node, 0)),
+		       "an option narrowed to a value is none now");
+      Value r (d, c.to);
       r.lvalue = v.lvalue;
       r.is_mut = v.is_mut;
       return r;
