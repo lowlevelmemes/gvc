@@ -1705,6 +1705,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		    n.imm_field = f;
 		    n.imm_owner = ct;
 		  }
+		n.union_member = ct->st && ct->st->is_union && !ct->is_c;
 		cur = n;
 	      }
 	    return cur;
@@ -1855,6 +1856,21 @@ typeof_meta_type (FnCtx &fc, Expr *e)
   return t && !is_error (t) ? type_meta (t, e->name) : nullptr;
 }
 
+/* As V's documentation has it, refuse outside unsafe to read the member M
+   of a union, or to take its address.  Returns false after reporting an
+   error.  */
+
+static bool
+union_read_ok (FnCtx &fc, const Value &m, location_t loc)
+{
+  if (!m.union_member || fc.unsafe_depth > 0 || fc.discard
+      || c_interop_code (fc))
+    return true;
+  error_at (loc, "reading a union field (or its address) requires "
+	    "%<unsafe%>");
+  return false;
+}
+
 Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -1967,6 +1983,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
   if (f.ok ())
     {
       report_field_deprecation (fc, obj.type, e->name, e->loc);
+      if (!union_read_ok (fc, f, e->loc))
+	return error_value ();
       return apply_smartcast (fc, e, f);
     }
   /* A method used as a value: bound method closure.  */
@@ -2005,7 +2023,12 @@ expr_static_type (FnCtx &fc, Expr *e)
 	      return c ? c->to : lv->type;
 	    }
 	}
+      /* Only for the type: the checks of what the code does are made
+	 when it is lowered for good.  */
+      bool saved = fc.discard;
+      fc.discard = true;
       v = lower_expr (fc, e);
+      fc.discard = saved;
     }
   fc.pop_stmts ();
   (void) saved_errors;
@@ -2172,6 +2195,21 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
     }
   error_at (loc, "cannot slice a value of type %qs", base.type->name.c_str ());
   return error_value ();
+}
+
+/* As the official V compiler has it, refuse outside unsafe to read a value
+   of the map type MT that is a reference without or {}: the value of a
+   missing key would be null.  Returns false after reporting an error.  */
+
+static bool
+pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
+{
+  if (unalias (mt)->kind != TK_MAP || unalias (mt->elem2)->kind != TK_PTR
+      || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+    return true;
+  error_at (loc, "accessing a pointer map value requires an %<or {}%> "
+	    "block outside %<unsafe%>");
+  return false;
 }
 
 static Value
@@ -2350,6 +2388,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  return error_value ();
 	if (want_lvalue)
 	  return map_lvalue (fc, base, key, e->loc);
+	if (!pointer_map_read_ok (fc, t, e->loc))
+	  return error_value ();
 	bool found;
 	return map_get (fc, base, key, e->loc, &found);
       }
@@ -2389,6 +2429,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 /* ---------------------------------------------------------------------
    Lvalues and assignment.  */
 
+static Value index_base (FnCtx &fc, Expr *ix);
+
 Value
 lower_lvalue (FnCtx &fc, Expr *e)
 {
@@ -2424,6 +2466,15 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	Value obj = lower_lvalue (fc, e->a);
 	if (!obj.ok ())
 	  return obj;
+	if (e->a->kind == E_INDEX && unalias (obj.type)->kind == TK_PTR)
+	  {
+	    Value b = index_base (fc, e->a);
+	    VType *bt0 = b.ok () ? unalias (b.type) : nullptr;
+	    while (bt0 && bt0->kind == TK_PTR)
+	      bt0 = unalias (bt0->elem);
+	    if (bt0 && !pointer_map_read_ok (fc, bt0, e->a->loc))
+	      return error_value ();
+	  }
 	Value f = field_access (fc, obj, e->name, e->loc);
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
@@ -3080,7 +3131,7 @@ fixed_array_ref_ok (FnCtx &fc, Expr *x)
   return false;
 }
 
-/* The base of the index expression IX, lowered to learn its type and
+/* The operand of the index expression IX, lowered to learn its type and
    whether it may be modified.  */
 
 static Value
@@ -3448,7 +3499,20 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
       if (uf->kind == TK_STRUCT && TYPE_SIZE (gt)
 	  && TYPE_SIZE (TREE_TYPE (v.t))
 	  && tree_int_cst_equal (TYPE_SIZE (gt), TYPE_SIZE (TREE_TYPE (v.t))))
-	return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	{
+	  /* Its bits taken for those of another struct, a value could
+	     become references: the official V compiler deprecates casts to
+	     structs.  */
+	  if (uf != ut && fc.unsafe_depth == 0 && !c_interop_code (fc))
+	    {
+	      std::string tn = type_name (to);
+	      error_at (loc, "cannot cast %qs to the struct %qs outside "
+			"%<unsafe%>, use e.g. %<%s{...expr}%> instead",
+			type_name (v.type).c_str (), tn.c_str (), tn.c_str ());
+	      return error_value ();
+	    }
+	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	}
       break;
     case TK_ARRAY:
     case TK_MAP:
@@ -3626,6 +3690,8 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (!v.ok ())
 	  return v;
 	if (!element_address_ok (fc, x))
+	  return error_value ();
+	if (!union_read_ok (fc, v, x->loc))
 	  return error_value ();
 	if (x->kind == E_IDENT)
 	  {

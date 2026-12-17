@@ -42,6 +42,8 @@ struct Value
      be.  */
   const FieldInfo *imm_field = nullptr;
   VType *imm_owner = nullptr;
+  /* A member of a union.  */
+  bool union_member = false;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const
