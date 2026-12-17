@@ -40,8 +40,8 @@ fn main() {
 	println(math.tanh(0.5))
 	println(math.max_i32)
 	println(math.radians(180.0))
-	q, r := math.divide_floored(-10, 7)
-	println('${q} ${r}')
+	div := math.divide_floored(-10, 7)
+	println('${div.quot} ${div.rem}')
 	println(math.modulo_floored(-10, 7))
 	// strings
 	mut sb := strings.new_builder(16)

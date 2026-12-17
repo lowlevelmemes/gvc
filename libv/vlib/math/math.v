@@ -215,13 +215,13 @@ pub fn floor_mod(x f64, y f64) f64 {
 
 // divide_truncated returns the quotient and remainder of `numer` / `denom`,
 // rounding towards zero.
-pub fn divide_truncated[T](numer T, denom T) (T, T) {
-	return numer / denom, numer % denom
+pub fn divide_truncated[T](numer T, denom T) DivResult[T] {
+	return DivResult[T]{numer / denom, numer % denom}
 }
 
 // divide_euclid returns the quotient and remainder of `numer` / `denom`,
 // with a non-negative remainder.
-pub fn divide_euclid[T](numer T, denom T) (T, T) {
+pub fn divide_euclid[T](numer T, denom T) DivResult[T] {
 	mut q := numer / denom
 	mut r := numer % denom
 	if r < 0 {
@@ -233,32 +233,30 @@ pub fn divide_euclid[T](numer T, denom T) (T, T) {
 			r = r - denom
 		}
 	}
-	return q, r
+	return DivResult[T]{q, r}
 }
 
 // divide_floored returns the quotient and remainder of `numer` / `denom`,
 // rounding towards negative infinity: the remainder has the sign of `denom`.
-pub fn divide_floored[T](numer T, denom T) (T, T) {
+pub fn divide_floored[T](numer T, denom T) DivResult[T] {
 	mut q := numer / denom
 	mut r := numer % denom
 	if (r > 0 && denom < 0) || (r < 0 && denom > 0) {
 		q = q - 1
 		r = r + denom
 	}
-	return q, r
+	return DivResult[T]{q, r}
 }
 
 // modulo_euclid returns the non-negative remainder of `numer` / `denom`.
 pub fn modulo_euclid[T](numer T, denom T) T {
-	_, r := divide_euclid(numer, denom)
-	return r
+	return divide_euclid(numer, denom).rem
 }
 
 // modulo_floored returns the remainder of `numer` / `denom` with the sign of
 // `denom`.
 pub fn modulo_floored[T](numer T, denom T) T {
-	_, r := divide_floored(numer, denom)
-	return r
+	return divide_floored(numer, denom).rem
 }
 
 // gcd returns the greatest common divisor of `a` and `b`.
@@ -472,7 +470,11 @@ pub fn count_digits(number i64) int {
 
 // digits returns the digits of `num` in base `base`, least significant
 // first.
-pub fn digits(num i64, base int) []int {
+pub fn digits(num i64, params DigitParams) []int {
+	base := params.base
+	if base < 2 {
+		panic('digits: Cannot find digits of n with base:${base}')
+	}
 	mut n := if num < 0 { -num } else { num }
 	mut res := []int{}
 	if n == 0 {
@@ -486,7 +488,7 @@ pub fn digits(num i64, base int) []int {
 	if num < 0 {
 		res[res.len - 1] = -res[res.len - 1]
 	}
-	return res
+	return if params.reverse { res.reverse() } else { res }
 }
 
 // mix linearly interpolates between `start` and `end`.

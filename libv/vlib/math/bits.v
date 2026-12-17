@@ -75,7 +75,7 @@ pub fn copysign(x f64, y f64) f64 {
 }
 
 // normalize returns a normal number `y` and exponent `exp` with x == y * 2**exp.
-fn normalize(x f64) (f64, int) {
+pub fn normalize(x f64) (f64, int) {
 	smallest_normal := 2.2250738585072014e-308
 	if abs(x) < smallest_normal {
 		return x * f64(u64(1) << 52), -52
