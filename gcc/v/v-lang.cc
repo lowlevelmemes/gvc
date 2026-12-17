@@ -199,6 +199,18 @@ v_define_builtins (void)
   v_def_builtin (BUILT_IN_BSWAP64, "__builtin_bswap64", NULL,
 		 build_function_type_list (u64, u64, NULL_TREE), true);
 
+  /* The frames of the stack, for code that walks or scans it, such as a
+     garbage collector: __builtin_unwind_init saves the registers that a
+     function preserves for its caller in its frame.  */
+  tree vp_ui = build_function_type_list (ptr_type_node, unsigned_type_node,
+					 NULL_TREE);
+  v_def_builtin (BUILT_IN_FRAME_ADDRESS, "__builtin_frame_address", NULL,
+		 vp_ui, false);
+  v_def_builtin (BUILT_IN_RETURN_ADDRESS, "__builtin_return_address", NULL,
+		 vp_ui, false);
+  v_def_builtin (BUILT_IN_UNWIND_INIT, "__builtin_unwind_init", NULL,
+		 build_function_type_list (void_type_node, NULL_TREE), false);
+
   /* The __atomic builtins, for 1, 2, 4, 8 and 16 byte objects.  */
   tree vptr = build_pointer_type (build_qualified_type (void_type_node,
 							 TYPE_QUAL_VOLATILE));
