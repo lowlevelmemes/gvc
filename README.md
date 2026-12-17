@@ -109,6 +109,12 @@ official compiler leaves some of those references dangling.
 - An `os.File` reads and writes its file descriptor, without the C
   library's buffering, so `setvbuf`, `set_buffer` and the like change
   nothing; `os.vfopen` gives a C `FILE` for C functions that want one.
+- `time.load_location` reads the time zones of `ZONEINFO`, of the
+  system's database and of the registered loaders, but has no
+  `zoneinfo.zip` of a V installation to fall back on.
+- `strconv.atof_quick` takes the exponents that are out of its tables of
+  powers of ten for infinities or zeros, where the official one reads past
+  the tables.
 
 ## Strictly conforming mode
 

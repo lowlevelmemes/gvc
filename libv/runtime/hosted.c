@@ -49,6 +49,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <sys/utsname.h>
 #ifdef __linux__
 #include <sys/ptrace.h>
+#include <time.h>
 #endif
 
 extern char **environ;
@@ -468,6 +469,40 @@ void
 __v_os_exit (int code)
 {
   exit (code);
+}
+
+/* The whole file PATH, for the time zone data of the time module; OK says
+   whether it could be read.  */
+
+v_array
+__v_read_file_bytes (v_string path, bool *ok)
+{
+  v_array a = __v_array_new (0, 0, 1, 1);
+  *ok = false;
+  FILE *f = fopen (cstr (path), "rb");
+  if (!f)
+    return a;
+  char buf[4096];
+  size_t n;
+  while ((n = fread (buf, 1, sizeof buf, f)) > 0)
+    __v_array_push_many (&a, buf, (v_int) n, 1);
+  fclose (f);
+  *ok = true;
+  return a;
+}
+
+/* Time.strftime of the time module: the UTC time UNIX_SECONDS in the
+   format FMT of C's strftime.  */
+
+v_string
+__v_strftime (v_string fmt, int64_t unix_seconds)
+{
+  time_t t = (time_t) unix_seconds;
+  struct tm tm;
+  char buf[1024];
+  gmtime_r (&t, &tm);
+  size_t n = strftime (buf, sizeof buf, cstr (fmt), &tm);
+  return __v_string_from_bytes (buf, (v_int) n);
 }
 
 /* at_exit() of the builtin module: FN runs at exit, as C's atexit has

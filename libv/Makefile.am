@@ -108,7 +108,7 @@ v-strconv.lo: $(strconv_v) v-builtin.lo v-strings.lo
 	$(LTVCOMPILE) -c -o $@ $(strconv_v)
 v-os.lo: $(os_v) v-builtin.lo
 	$(LTVCOMPILE) -c -o $@ $(os_v)
-v-time.lo: $(time_v) v-builtin.lo
+v-time.lo: $(time_v) v-builtin.lo v-strconv.lo
 	$(LTVCOMPILE) -c -o $@ $(time_v)
 v-sync.lo: $(sync_v) v-builtin.lo v-time.lo
 	$(LTVCOMPILE) -c -o $@ $(sync_v)

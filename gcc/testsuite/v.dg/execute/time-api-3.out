@@ -1,0 +1,166 @@
+-292277022399 146097 36524 1461 [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365] 29
+rfc3339 2024-07-15T18:30:45.123-05:00: 2024-7-15 18:30:45.123000000 unix=1721086245 local=false zone=-18000 rfc=2024-07-15T23:30:45.123000000Z
+rfc3339 2024-07-15T18:30:45Z: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+rfc3339 2024-07-15 18:30:45+00:00: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+rfc3339 2024-07-15t18:30:45.5z: 2024-7-15 18:30:45.500000000 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.500000000Z
+rfc3339 2024-07-15T18:30:45.123456789+05:30: 2024-7-15 18:30:45.123456789 unix=1721048445 local=false zone=19800 rfc=2024-07-15T13:00:45.123456789Z
+rfc3339 2024-07-15: ERR date-time too short to parse
+rfc3339 2024-07-15T18:30: ERR timezone error: datetime string is too short
+rfc3339 10:20:30: ERR missing date part of RFC 3339
+rfc3339 : ERR Invalid time format code: 0, error: datetime string is empty
+rfc3339 2024-13-01T00:00:00Z: ERR date error: invalid month 13
+rfc3339 2024-02-30T00:00:00Z: ERR invalid time: day must be between 1 and 29 for year 2024, month 2
+rfc3339 2024-07-15T18:30:45.Z: ERR nanoseconds error: expected at least one digit after "."
+rfc3339 2024-07-15T18:30:45+0500: ERR timezone error: expected "Z", "z", "+hh:mm" or "-hh:mm", not "+0500"
+rfc3339 2024-07-15T25:30:45Z: ERR invalid hour: 25
+rfc3339 2024-07-15X18:30:45Z: ERR invalid date-time separator:X
+rfc3339 2024-07-15T18:30:45+24:00: ERR Invalid time format code: 16, error: offset hour must be between 0 and 23
+iso8601 2024-07-15T18:30:45.123-05:00: 2024-7-15 18:30:45.123000000 unix=1721086245 local=false zone=-18000 rfc=2024-07-15T23:30:45.123000000Z
+iso8601 2024-07-15T18:30:45Z: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+iso8601 2024-07-15: 2024-7-15 0:0:0.0 unix=1721001600 local=false zone=nozone rfc=2024-07-15T00:00:00.000000000Z
+iso8601 2024-07-15 18:30:45: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+iso8601 2024-07-15T18:30:45.5: 2024-7-15 18:30:45.500000000 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.500000000Z
+iso8601 2024-07-15T18:30:45+02:00: 2024-7-15 18:30:45.0 unix=1721061045 local=false zone=7200 rfc=2024-07-15T16:30:45.000000000Z
+iso8601 2024-7-5T1:2:3Z: 2024-7-5 1:2:3.0 unix=1720141323 local=false zone=nozone rfc=2024-07-05T01:02:03.000000000Z
+iso8601 20240715: ERR Invalid time format code: 10, error: datetime string must have 3 components, but has 1
+iso8601 2024-07-15x: ERR Invalid time format code: 10, error: datetime string must have 3 components, but has 4
+iso8601 : ERR Invalid time format code: 0, error: datetime string is empty
+iso8601  2024-07-15: ERR Invalid time format code: 10, error: datetime string must have 3 components, but has -1
+iso8601 2024-07-15T18:30:45.123456789Z: 2024-7-15 18:30:45.123456789 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.123456789Z
+iso8601 2024-07-15T18:30:45.1234567891Z: ERR Invalid time format code: 11, error: malformed date
+iso8601 10000-01-01: ERR Invalid time format code: 10, error: datetime string must have 3 components, but has 1
+iso8601 2024-07-15T18:30:45-25:00: ERR Invalid time format code: 16, error: offset hour must be between 0 and 23
+iso8601 2024-07-15 18:30:45 extra: ERR Invalid time format code: 12, error: malformed date
+parse 2024-07-15 18:30:45: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+parse 2024-07-15T18:30:45: ERR Invalid time format code: 1, error: string has no space between date and time
+parse 2024-7-15 1:2:3: 2024-7-15 1:2:3.0 unix=1721005323 local=false zone=nozone rfc=2024-07-15T01:02:03.000000000Z
+parse : ERR Invalid time format code: 0, error: datetime string is empty
+parse x-y-z 1:2:3: ERR Invalid time format code: 0, error: invalid year format: x
+parse 2024-02-30 00:00:00: ERR invalid time: day must be between 1 and 29 for year 2024, month 2
+parse 99999-01-01 00:00:00: ERR Invalid time format code: 3, error: year must be between -10000 and 10000
+parse 2024-07-15 24:00:00: ERR Invalid time format code: 6, error: hours must be between 0 and 24
+format ['2024-07-15 18:30:45', 'YYYY-MM-DD HH:mm:ss']: 2024-7-15 18:30:45.0 unix=1721068245 local=false zone=nozone rfc=2024-07-15T18:30:45.000000000Z
+format ['15 Jul 2024', 'DD MMM YYYY']: 2024-7-15 0:0:0.0 unix=1721001600 local=false zone=nozone rfc=2024-07-15T00:00:00.000000000Z
+format ['July 5, 2024', 'MMMM D, YYYY']: 2024-7-5 0:0:0.0 unix=1720137600 local=false zone=nozone rfc=2024-07-05T00:00:00.000000000Z
+format ['Monday 5 Feb 24', 'dddd D MMM YY']: 2024-2-5 0:0:0.0 unix=1707091200 local=false zone=nozone rfc=2024-02-05T00:00:00.000000000Z
+format ['05:07 PM', 'hh:mm A']: 0-1-1 17:7:0.0 unix=-62167157580 local=false zone=nozone rfc=0000-01-01T17:07:00.000000000Z
+format ['5:7:9 am', 'h:m:s a']: 0-1-1 5:7:9.0 unix=-62167200771 local=false zone=nozone rfc=0000-01-01T05:07:09.000000000Z
+format ['31 Apr 2024', 'DD MMM YYYY']: ERR Invalid time format code: 0, error: April has only 30 days
+format ['29 Feb 2023', 'DD MMM YYYY']: ERR Invalid time format code: 0, error: February has only 28 days in the given year
+format ['2024-07-15x', 'YYYY-MM-DD']: ERR Invalid time format code: 0, error: extra text: x
+format ['2024-7-15', 'YYYY-MM-DD']: ERR Invalid time format code: 0, error: end of string reached before the month was specified
+format ['13:00 PM', 'HH:mm A']: ERR Invalid time format code: 0, error: hour must be between 1 and 12 with AM/PM
+format ['Mo 2024', 'dd YYYY']: 2024-1-1 0:0:0.0 unix=1704067200 local=false zone=nozone rfc=2024-01-01T00:00:00.000000000Z
+format ['Tue', 'ddd']: 0-1-1 0:0:0.0 unix=-62167219200 local=false zone=nozone rfc=0000-01-01T00:00:00.000000000Z
+format ['3 2024', 'd YYYY']: 2024-1-1 0:0:0.0 unix=1704067200 local=false zone=nozone rfc=2024-01-01T00:00:00.000000000Z
+format ['', 'YYYY']: ERR Invalid time format code: 0, error: datetime string is empty
+format ['2024', '']: ERR Invalid time format code: 0, error: extra text: 2024
+rfc2616 Sun, 06 Nov 1994 08:49:37 GMT: 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z
+rfc2616 Sunday, 06-Nov-94 08:49:37 GMT: 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z
+rfc2616 Sun Nov  6 08:49:37 1994: 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z
+rfc2616 Sun, 06 Nov 1994: ERR unable to parse date: "06 Nov 1994"
+rfc2616 : ERR Invalid time format code: 0, error: datetime string is empty
+rfc2616 Wednesday, 29-Feb-00 12:00:00 GMT: 2000-2-29 12:0:0.0 unix=951825600 local=false zone=nozone rfc=2000-02-29T12:00:00.000000000Z 2000-2-29 12:0:0.0 unix=951825600 local=false zone=nozone rfc=2000-02-29T12:00:00.000000000Z
+rfc2822 Sun, 06 Nov 1994 08:49:37 GMT: 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z
+rfc2822 Sun, 06 Nov 1994 08:49:37 +0100: 1994-11-6 8:49:37.0 unix=784108177 local=false zone=3600 rfc=1994-11-06T07:49:37.000000000Z
+rfc2822 6 Nov 94 08:49 EST: 1994-11-6 8:49:0.0 unix=784129740 local=false zone=-18000 rfc=1994-11-06T13:49:00.000000000Z
+rfc2822 Mon, 06 Nov 1994 08:49:37 GMT: ERR Invalid time format code: 12, error: the day of the week does not match the date
+rfc2822 06 Nov 1994 08:49:37 -0230 (comment (nested)): 1994-11-6 8:49:37.0 unix=784120777 local=false zone=-9000 rfc=1994-11-06T11:19:37.000000000Z
+rfc2822 06 Nov 1994 08:49:37 Z: 1994-11-6 8:49:37.0 unix=784111777 local=false zone=nozone rfc=1994-11-06T08:49:37.000000000Z
+rfc2822 06 Nov 1994 08:49:37 J: ERR Invalid time format code: 10, error: invalid time zone: J
+rfc2822 6 Foo 1994 08:49: ERR Invalid time format code: 2, error: invalid month format
+rfc2822 : ERR Invalid time format code: 0, error: datetime string is empty
+rfc2822 06 Nov 1994 08:49:37 GMT extra: ERR Invalid time format code: 11, error: unexpected text after the time zone
+rfc2822 06 Nov 1994 25:49:37: ERR Invalid time format code: 6, error: invalid hour: 25
+rfc2822 Sun, 06 Nov 1899 08:49:37: ERR Invalid time format code: 3, error: the year must be 1900 or later
+rfc2822 06 Nov 1994 08:49:37 (unbalanced: ERR Invalid time format code: 10, error: invalid time zone: (unbalanced
+05.07.24|05.07.2024|07.05.24|07.05.2024|Jul.5|Jul.05|Jul.05.24|Jul.05.2024||2024.07.05|24.07.05|
+05-07-24|05-07-2024|07-05-24|07-05-2024|Jul-5|Jul-05|Jul-05-24|Jul-05-2024||2024-07-05|24-07-05|
+05/07/24|05/07/2024|07/05/24|07/05/2024|Jul/5|Jul/05|Jul/05/24|Jul/05/2024||2024/07/05|24/07/05|
+05 07 24|05 07 2024|07 05 24|07 05 2024|Jul 5|Jul 05|Jul 05 24|Jul 05 2024||2024 07 05|24 07 05|
+050724|05072024|070524|07052024|Jul5|Jul05|Jul0524|Jul052024||20240705|240705|
+1:04 p.m.|2024/07/05 1:04 p.m.|1:04 p.m.
+13:04|2024/07/05 13:04|13:04
+1:04:09 p.m.|2024/07/05 1:04:09 p.m.|1:04:09 p.m.
+13:04:09|2024/07/05 13:04:09|13:04:09
+13:04:09.123|2024/07/05 13:04:09.123|13:04:09.123
+13:04:09.123456|2024/07/05 13:04:09.123456|13:04:09.123456
+13:04:09.123456789|2024/07/05 13:04:09.123456789|13:04:09.123456789
+|2024/07/05|
+Fri, 05 Jul 2024 13:04:09 GMT
+Fri, 05 Jul 2024 00:00:00 GMT
+Fri, 05 Jul 2024 13:04:09 GMT
+time.write_http_header: dst_len must be >= 29
+Fri, 05 Jul 2024 13:04:09 GMT
+Fri, 05 Jul 2024 14:05:20 GMT
+Sat, 06 Jul 2024 13:04:09 GMT
+Time{ year: 2024 month: 07 day: 05 hour: 13 minute: 04 second: 09 nanosecond: 123456789 unix: 1720184649 is_local: false }
+true
+false
+Time{ year: 2024 month: 07 day: 03 hour: 12 minute: 46 second: 40 nanosecond: 000000000 unix: 1720010800 is_local: false }
+true
+load Test/Paris: Test/Paris ['CET/3600/false', 'CET/3600/false', 'CET/3600/false', 'CEST/7200/true', 'CEST/7200/true', 'CET/3600/false']
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 11:46 +2 +0200 +02:00 2024-07-03 11:46:40 CEST +0200 1720000000 %| CEST|+0200|CEST|cest|1720000000|+0200
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 10:46:40.0 unix=1730368000 local=false zone=3600 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 11:46:40.0 unix=1730630800 local=false zone=3600 rfc=2024-11-03T10:46:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720007200
+  2024-7-3 11:46:41.500000000 unix=1720000001 local=false zone=7200 rfc=2024-07-03T09:46:41.500000000Z 3600
+  loc Test/Paris
+load Test/Fixed: Test/Fixed ['CET/3600/false', 'CET/3600/false', 'CET/3600/false', 'CEST/7200/true', 'CET/3600/false', 'CET/3600/false']
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 11:46 +2 +0200 +02:00 2024-07-03 11:46:40 CEST +0200 1720000000 %| CEST|+0200|CEST|cest|1720000000|+0200
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 10:46:40.0 unix=1730368000 local=false zone=3600 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 11:46:40.0 unix=1730630800 local=false zone=3600 rfc=2024-11-03T10:46:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720007200
+  2024-7-3 11:46:41.500000000 unix=1720000001 local=false zone=7200 rfc=2024-07-03T09:46:41.500000000Z 3600
+  loc Test/Fixed
+load Test/Rule: Test/Rule ['CET/3600/false', 'CET/3600/false', 'CET/3600/false', 'CEST/7200/true', '+0530/19800/false', '+0530/19800/false']
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 11:46 +2 +0200 +02:00 2024-07-03 11:46:40 CEST +0200 1720000000 %| CEST|+0200|CEST|cest|1720000000|+0200
+  2024-7-3 11:46:40.0 unix=1720000000 local=false zone=7200 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 15:16:40.0 unix=1730368000 local=false zone=19800 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 11:46:40.0 unix=1730614600 local=false zone=19800 rfc=2024-11-03T06:16:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720007200
+  2024-7-3 11:46:41.500000000 unix=1720000001 local=false zone=7200 rfc=2024-07-03T09:46:41.500000000Z 3600
+  loc Test/Rule
+load Test/Bad: invalid TZif data
+load UTC: UTC ['UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false']
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 09:46 +0 +0000 +00:00 2024-07-03 09:46:40 UTC +0000 1720000000 %|  UTC|+0000|UTC|utc|1720000000|+0000
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 9:46:40.0 unix=1730368000 local=false zone=0 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 9:46:40.0 unix=1730627200 local=false zone=0 rfc=2024-11-03T09:46:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720000000
+  2024-7-3 9:46:41.500000000 unix=1720000001 local=false zone=0 rfc=2024-07-03T09:46:41.500000000Z 0
+  loc UTC
+load GMT: GMT ['GMT/0/false', 'GMT/0/false', 'GMT/0/false', 'GMT/0/false', 'GMT/0/false', 'GMT/0/false']
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 09:46 +0 +0000 +00:00 2024-07-03 09:46:40 GMT +0000 1720000000 %|  GMT|+0000|GMT|gmt|1720000000|+0000
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 9:46:40.0 unix=1730368000 local=false zone=0 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 9:46:40.0 unix=1730627200 local=false zone=0 rfc=2024-11-03T09:46:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720000000
+  2024-7-3 9:46:41.500000000 unix=1720000001 local=false zone=0 rfc=2024-07-03T09:46:41.500000000Z 0
+  loc GMT
+load Etc/UTC: Etc/UTC ['UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false', 'UTC/0/false']
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-07-03 09:46 +0 +0000 +00:00 2024-07-03 09:46:40 UTC +0000 1720000000 %|  UTC|+0000|UTC|utc|1720000000|+0000
+  2024-7-3 9:46:40.0 unix=1720000000 local=false zone=0 rfc=2024-07-03T09:46:40.000000000Z 2024-10-31 9:46:40.0 unix=1730368000 local=false zone=0 rfc=2024-10-31T09:46:40.000000000Z 2024-11-3 9:46:40.0 unix=1730627200 local=false zone=0 rfc=2024-11-03T09:46:40.000000000Z
+  Wed, 03 Jul 2024 09:46:40 GMT 2024-07-03T09:46:40.000Z false true 1720000000
+  2024-7-3 9:46:41.500000000 unix=1720000001 local=false zone=0 rfc=2024-07-03T09:46:41.500000000Z 0
+  loc Etc/UTC
+load Nope/Nowhere/Never: unknown time zone location "Nope/Nowhere/Never"
+load : invalid time zone location ""
+load ../etc/passwd: invalid time zone location "../etc/passwd"
+load /abs: invalid time zone location "/abs"
+true
+time.Zone{
+    name: 'err time has no IANA location'
+    offset: 0
+    is_dst: false
+}
+2024-07-05 13:04:09 187 Fri Jul
+1970 01
+Time{ year: 2024 month: 07 day: 03 hour: 09 minute: 46 second: 40 nanosecond: 000000000 unix: 1720000000 is_local: false }
+json "2024-07-15T18:30:45.123Z": "2024-07-15T18:30:45.123Z" 1721068245
+json 2024-07-15T18:30:45Z: "2024-07-15T18:30:45.000Z" 1721068245
+json "1720000000": "2024-07-03T09:46:40.000Z" 1720000000
+json -5: "1969-12-31T23:59:55.000Z" -5
+json abc: Expected iso8601/rfc3339/unix time but got: abc
+json "": Expected iso8601/rfc3339/unix time but got: ""
+json 99999999999999999999: common_parse_uint: integer overflow 99999999999999999999
+1738717200
+1696464000
+true
+true
+false
+true
+false
+true

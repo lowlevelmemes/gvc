@@ -21,9 +21,13 @@ pub const seconds_per_day = 24 * seconds_per_hour
 pub const seconds_per_week = 7 * seconds_per_day
 pub const days_in_year = 365
 
-// Time is a point in time, broken down into calendar fields.
+// Time is a point in time, broken down into calendar fields.  As in the
+// official module, `unix` holds the seconds since the epoch of the
+// calendar fields: of the wall clock for local times, and the instant for
+// times in a location.
 pub struct Time {
 	unix i64
+	loc  &Location = unsafe { nil }
 pub:
 	year       int
 	month      int
@@ -68,14 +72,15 @@ fn floor_div_i64(a i64, b i64) i64 {
 	return q
 }
 
-// unix_nanos_to_time makes a Time from seconds since the epoch.
+// time_from makes a Time of the instant `secs` seconds after the epoch,
+// in UTC or in local time `offset` seconds east of it.
 fn time_from(secs i64, nsec int, offset int, is_local bool) Time {
 	s := secs + i64(offset)
 	days := floor_div_i64(s, 86400)
 	rem := s - days * 86400
 	y, m, d := civil_from_days(days)
 	return Time{
-		unix:       secs
+		unix:       s
 		year:       y
 		month:      m
 		day:        d
@@ -126,18 +131,75 @@ pub fn unix_nano(ns i64) Time {
 	return time_from(secs, int(ns - secs * 1000000000), 0, false)
 }
 
-// Time.new completes `t`, whose calendar fields are set, with its Unix
-// time.
-pub fn Time.new(t Time) Time {
-	days := days_from_civil(t.year, t.month, t.day)
-	mut secs := days * 86400 + i64(t.hour) * 3600 + i64(t.minute) * 60 + i64(t.second)
-	if t.is_local {
-		secs -= i64(C.__v_glue_utc_offset(secs))
+// check_new_time checks the calendar fields of `t`, where a month or a day
+// of 0 stands for 1.
+fn check_new_time(t Time) ! {
+	month := if t.month == 0 { 1 } else { t.month }
+	day := if t.day == 0 { 1 } else { t.day }
+	if t.year < -9999 || t.year > 9999 {
+		return error('invalid time: year must be between -9999 and 9999')
+	}
+	if month < 1 || month > 12 {
+		return error('invalid time: month must be between 1 and 12')
+	}
+	max_day := month_days[month - 1] + if month == 2 && is_leap_year(t.year) { 1 } else { 0 }
+	if day < 1 || day > max_day {
+		return error('invalid time: day must be between 1 and ${max_day} for year ${t.year}, month ${month}')
+	}
+	if t.hour < 0 || t.hour > 23 {
+		return error('invalid time: hour must be between 0 and 23')
+	}
+	if t.minute < 0 || t.minute > 59 {
+		return error('invalid time: minute must be between 0 and 59')
+	}
+	if t.second < 0 || t.second > 59 {
+		return error('invalid time: second must be between 0 and 59')
+	}
+	if t.nanosecond < 0 || t.nanosecond >= 1_000_000_000 {
+		return error('invalid time: nanosecond must be between 0 and 999999999')
+	}
+}
+
+// fields_unix returns the seconds since the epoch of the calendar fields of
+// `t`, a month or day of 0 standing for 1.
+fn fields_unix(t Time) i64 {
+	month := if t.month == 0 { 1 } else { t.month }
+	day := if t.day == 0 { 1 } else { t.day }
+	return days_from_civil(t.year, month, day) * seconds_per_day + i64(t.hour) * 3600 +
+		i64(t.minute) * 60 + i64(t.second)
+}
+
+// time_with_unix returns `t` with the seconds of its calendar fields, if
+// it has none and no location.
+fn time_with_unix(t Time) Time {
+	if t.has_location() || t.unix != 0 {
+		return t
 	}
 	return Time{
 		...t
-		unix: secs
+		month: if t.month == 0 { 1 } else { t.month }
+		day:   if t.day == 0 { 1 } else { t.day }
+		unix:  fields_unix(t)
 	}
+}
+
+// new_checked is Time.new, but with an error for fields that are not a
+// valid date and time.
+fn new_checked(t Time) !Time {
+	check_new_time(t)!
+	return Time.new(t)
+}
+
+// Time.new completes `t`, whose calendar fields are set, with the seconds
+// since the epoch of them; it panics for fields that are not a valid date
+// and time.
+pub fn Time.new(t Time) Time {
+	check_new_time(t) or { panic(err.msg()) }
+	return time_with_unix(Time{
+		...t
+		month: if t.month == 0 { 1 } else { t.month }
+		day:   if t.day == 0 { 1 } else { t.day }
+	})
 }
 
 // new is Time.new.
@@ -147,11 +209,10 @@ pub fn new(t Time) Time {
 
 // unix returns the Unix time of `t`, in seconds.
 pub fn (t Time) unix() i64 {
-	if t.unix == 0 && (t.year != 1970 || t.month != 1 || t.day != 1 || t.hour != 0
-		|| t.minute != 0 || t.second != 0) && t.year != 0 {
-		return Time.new(t).unix
+	if t.has_location() {
+		return t.unix
 	}
-	return t.unix
+	return time_with_unix(t.local_to_utc()).unix
 }
 
 // unix_milli returns the Unix time of `t`, in milliseconds.
@@ -171,41 +232,75 @@ pub fn (t Time) unix_nano() i64 {
 
 // is_zero reports whether `t` is the zero Time.
 pub fn (t Time) is_zero() bool {
-	return t.unix == 0 && t.year == 0 && t.month == 0 && t.day == 0 && t.nanosecond == 0
+	return t.unix == 0 && t.year == 0 && t.month == 0 && t.day == 0 && t.hour == 0 && t.minute == 0
+		&& t.second == 0 && t.nanosecond == 0 && !t.is_local
 }
 
-// add returns `t` plus the duration `d`.
+// add returns `t` plus the duration `d`: for a local time, the same wall
+// clock time later, whose Unix time is computed again when it is needed.
 pub fn (t Time) add(d Duration) Time {
-	total := t.unix_nano() + i64(d)
-	secs := floor_div_i64(total, 1000000000)
-	nsec := int(total - secs * 1000000000)
-	offset := if t.is_local { int(C.__v_glue_utc_offset(secs)) } else { 0 }
-	return time_from(secs, nsec, offset, t.is_local)
+	mut ns := i64(t.nanosecond) + d.nanoseconds()
+	base := if t.has_location() { t.unix } else { t.local_unix() }
+	mut secs := base + ns / second
+	ns %= second
+	if ns < 0 {
+		secs--
+		ns += second
+	}
+	res := unix_nanosecond(secs, int(ns))
+	if t.has_location() {
+		return t.loc.unix_nanosecond_to_local(res.unix, res.nanosecond) or {
+			Time{
+				...res
+				loc:  t.loc
+				unix: res.unix
+			}
+		}
+	}
+	if t.is_local {
+		return Time{
+			...res
+			is_local: true
+			unix:     0
+		}
+	}
+	return res
 }
 
 // add_seconds returns `t` plus `seconds` seconds.
 pub fn (t Time) add_seconds(seconds int) Time {
-	return t.add(second * seconds)
+	return time_with_unix(t).add(i64(seconds) * second)
 }
 
 // add_days returns `t` plus `days` days.
 pub fn (t Time) add_days(days int) Time {
-	return t.add(hour * 24 * days)
+	return time_with_unix(t).add(i64(days) * 24 * hour)
 }
 
 // - returns the duration between two times.
 pub fn (lhs Time) - (rhs Time) Duration {
-	return Duration(lhs.unix_nano() - rhs.unix_nano())
+	return i64(lhs.unix() - rhs.unix()) * second + lhs.nanosecond - rhs.nanosecond
 }
 
-// == reports whether two times are the same instant.
+// == reports whether two times are the same: two times in locations at the
+// same instant, or two times not in one with the same wall clock time,
+// both local or both UTC.
 pub fn (lhs Time) == (rhs Time) bool {
-	return lhs.unix_nano() == rhs.unix_nano()
+	if lhs.has_location() != rhs.has_location() {
+		return false
+	}
+	if lhs.has_location() {
+		return lhs.nanosecond == rhs.nanosecond && lhs.unix() == rhs.unix()
+	}
+	return lhs.nanosecond == rhs.nanosecond && lhs.is_local == rhs.is_local
+		&& lhs.local_unix() == rhs.local_unix()
 }
 
 // < reports whether `lhs` is before `rhs`.
 pub fn (lhs Time) < (rhs Time) bool {
-	return lhs.unix_nano() < rhs.unix_nano()
+	l := lhs.unix()
+	r := rhs.unix()
+	return l < r || (l == r && lhs.nanosecond < rhs.nanosecond)
 }
 
 // since returns the time elapsed since `t`.
@@ -229,10 +324,7 @@ pub fn (t Time) local() Time {
 
 // utc returns `t` in UTC.
 pub fn (t Time) utc() Time {
-	if !t.is_local {
-		return t
-	}
-	return time_from(t.unix(), t.nanosecond, 0, false)
+	return t.local_to_utc()
 }
 
 // offset returns the offset of local time from UTC, in seconds.
@@ -316,5 +408,5 @@ pub fn sleep(d Duration) {
 
 // debug returns a detailed description of `t`.
 pub fn (t Time) debug() string {
-	return 'Time{ year: ${t.year:04} month: ${t.month:02} day: ${t.day:02} hour: ${t.hour:02} minute: ${t.minute:02} second: ${t.second:02} nanosecond: ${t.nanosecond:09} unix: ${t.unix:07} }'
+	return 'Time{ year: ${t.year:04} month: ${t.month:02} day: ${t.day:02} hour: ${t.hour:02} minute: ${t.minute:02} second: ${t.second:02} nanosecond: ${t.nanosecond:09} unix: ${t.unix:07} is_local: ${t.is_local} }'
 }

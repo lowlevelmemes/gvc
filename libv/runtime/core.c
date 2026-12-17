@@ -650,6 +650,49 @@ __v_input_char (void)
 /* A freestanding program has no process, error strings or garbage
    collector of the run time's.  */
 
+/* What the time module asks of the files and of the environment of a
+   hosted program: a freestanding one has none.  */
+
+v_string
+__v_os_getenv (v_string key, bool *found)
+{
+  (void) key;
+  *found = false;
+  return V_LIT ("");
+}
+
+v_int
+__v_os_access (v_string path, int mode)
+{
+  (void) path;
+  (void) mode;
+  return -1;
+}
+
+v_string
+__v_os_readlink (v_string path, v_int *err)
+{
+  (void) path;
+  *err = 2;
+  return V_LIT ("");
+}
+
+v_array
+__v_read_file_bytes (v_string path, bool *ok)
+{
+  (void) path;
+  *ok = false;
+  return __v_array_new (0, 0, 1, 1);
+}
+
+v_string
+__v_strftime (v_string fmt, int64_t unix_seconds)
+{
+  (void) fmt;
+  (void) unix_seconds;
+  return V_LIT ("");
+}
+
 /* at_exit() of the builtin module, which needs a C library.  */
 
 int

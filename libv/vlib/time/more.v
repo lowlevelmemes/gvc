@@ -58,7 +58,7 @@ pub fn (t Time) add_date(years int, months int, days int) Time {
 	dim := days_in_month(month, year) or { 0 }
 	day := if t.day > dim { dim } else { t.day }
 	y, m, d := civil_from_days(days_from_civil(year, month, day) + i64(days))
-	return new(Time{
+	cal := new(Time{
 		year:       y
 		month:      m
 		day:        d
@@ -68,6 +68,22 @@ pub fn (t Time) add_date(years int, months int, days int) Time {
 		nanosecond: t.nanosecond
 		is_local:   t.is_local
 	})
+	if loc := t.location() {
+		// The same wall clock time on the new date, with the offset of the
+		// location then, but in the hour that a change of offset skips.
+		wall := cal.local_unix()
+		before := loc.offset_at(t.unix()) or { panic(err.msg()) }
+		mut instant := wall - i64(before)
+		after := loc.offset_at(instant) or { panic(err.msg()) }
+		if after != before {
+			adjusted := wall - i64(after)
+			if (loc.offset_at(adjusted) or { panic(err.msg()) }) == after {
+				instant = adjusted
+			}
+		}
+		return loc.unix_nanosecond_to_local(instant, t.nanosecond) or { panic(err.msg()) }
+	}
+	return cal
 }
 
 // week_of_year returns the ISO 8601 week number of `t`, from 1 to 53.
@@ -102,15 +118,20 @@ pub fn unix_microsecond(epoch i64, microsecond int) Time {
 }
 
 // local_unix returns the seconds since 1970-01-01 of the wall clock time
-// of `t`, which is the time in UTC for a local time.
+// of `t`: for a time in a location, its instant plus the offset there.
 pub fn (t Time) local_unix() i64 {
-	return days_from_civil(t.year, t.month, t.day) * seconds_per_day + i64(t.hour) * 3600 +
-		i64(t.minute) * 60 + i64(t.second)
+	if t.has_location() {
+		off := t.loc.offset_at(t.unix) or {
+			if t.loc.zones.len > 0 { t.loc.zones[0].offset } else { 0 }
+		}
+		return t.unix + i64(off)
+	}
+	return time_with_unix(t).unix
 }
 
-// is_utc returns whether `t` is in UTC.
+// is_utc returns whether `t` is in UTC: neither local nor in a location.
 pub fn (t Time) is_utc() bool {
-	return !t.is_local
+	return !t.is_local && !t.has_location()
 }
 
 // as_utc returns `t` taken as UTC, without changing its wall clock time.
@@ -130,9 +151,12 @@ pub fn (t Time) as_local() Time {
 	}
 }
 
-// local_to_utc returns the local time `t` in UTC, or `t` if it is not
-// local.
+// local_to_utc returns the local time `t` in UTC, with the offset of local
+// time now, or `t` if it is not local; a time in a location becomes UTC.
 pub fn (t Time) local_to_utc() Time {
+	if t.has_location() {
+		return unix_nanosecond(t.unix, t.nanosecond)
+	}
 	if !t.is_local {
 		return t
 	}
@@ -142,10 +166,10 @@ pub fn (t Time) local_to_utc() Time {
 	}
 }
 
-// utc_to_local returns the UTC time `u` as a local time, or `u` if it is
-// already local.
+// utc_to_local returns the UTC time `u` as a local time, with the offset
+// of local time now, or `u` if it is local or in a location.
 pub fn (u Time) utc_to_local() Time {
-	if u.is_local {
+	if u.has_location() || u.is_local {
 		return u
 	}
 	return Time{
@@ -164,19 +188,6 @@ pub fn (d Duration) sys_milliseconds() int {
 		return 0
 	}
 	return int(d / millisecond)
-}
-
-// clean12 returns `t` as its 12 hour time if it is today, as its month,
-// day and 12 hour time if it is this year, or else as format does.
-pub fn (t Time) clean12() string {
-	n := now()
-	if t.month == n.month && t.year == n.year && t.day == n.day {
-		return t.hhmm12()
-	}
-	if t.year == n.year {
-		return '${t.smonth()} ${t.day} ${t.hhmm12()}'
-	}
-	return t.format()
 }
 
 // relative_parts returns the seconds between `t` and now, and the

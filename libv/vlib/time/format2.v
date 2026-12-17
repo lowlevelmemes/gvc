@@ -22,10 +22,11 @@ const format_tokens_2 = ['MM', 'Mo', 'DD', 'Do', 'YY', 'ss', 'kk', 'NN', 'mm', '
 const format_tokens_3 = ['MMM', 'DDD', 'ZZZ', 'ddd']
 const format_tokens_4 = ['MMMM', 'DDDD', 'DDDo', 'dddd', 'YYYY']
 
-// zone_offset_str returns the offset of the local time zone from UTC as
-// the token Z (+1), ZZ (+0100) or ZZZ (+01:00) of custom_format has it.
-fn zone_offset_str(token string) string {
-	off := offset()
+// zone_offset_str returns the offset from UTC of the zone of `t`, or of
+// local time, as the token Z (+1), ZZ (+0100) or ZZZ (+01:00) of
+// custom_format has it.
+fn (t Time) zone_offset_str(token string) string {
+	off := if t.has_location() { (t.zone() or { Zone{} }).offset } else { offset() }
 	sign := if off < 0 { '-' } else { '+' }
 	a := if off < 0 { -off } else { off }
 	hours := a / seconds_per_hour
@@ -106,7 +107,7 @@ pub fn (t Time) custom_format(s string) string {
 			'Qo' { ordinal(quarter) }
 			'N' { 'AD' }
 			'NN' { 'Anno Domini' }
-			'Z', 'ZZ', 'ZZZ' { zone_offset_str(tok) }
+			'Z', 'ZZ', 'ZZZ' { t.zone_offset_str(tok) }
 			'a' { if t.hour < 12 { 'am' } else { 'pm' } }
 			'A' { if t.hour < 12 { 'AM' } else { 'PM' } }
 			else { tok }
