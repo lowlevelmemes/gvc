@@ -626,6 +626,42 @@ is_void (VType *t)
 static std::vector<VType *> pending_structs;
 static int gcc_type_depth;
 
+/* The array types made of a struct that was not laid out yet, as the
+   parameter of a function type that a field of the struct has: they are
+   laid out with the struct.  */
+
+static std::vector<tree> incomplete_arrays;
+
+static void
+lay_out_incomplete_arrays ()
+{
+  bool changed = true;
+  while (changed)
+    {
+      changed = false;
+      for (size_t i = 0; i < incomplete_arrays.size ();)
+	{
+	  tree a = incomplete_arrays[i];
+	  if (!COMPLETE_TYPE_P (TREE_TYPE (a)))
+	    {
+	      i++;
+	      continue;
+	    }
+	  layout_type (a);
+	  for (tree v = TYPE_MAIN_VARIANT (a); v; v = TYPE_NEXT_VARIANT (v))
+	    if (v != a)
+	      {
+		TYPE_SIZE (v) = TYPE_SIZE (a);
+		TYPE_SIZE_UNIT (v) = TYPE_SIZE_UNIT (a);
+		SET_TYPE_MODE (v, TYPE_MODE (a));
+		SET_TYPE_ALIGN (v, TYPE_ALIGN (a));
+	      }
+	  incomplete_arrays.erase (incomplete_arrays.begin () + i);
+	  changed = true;
+	}
+    }
+}
+
 static void
 lay_out_pending_structs ()
 {
@@ -748,6 +784,8 @@ gcc_type_1 (VType *t)
 							size_zero_node,
 							size_int (-1)));
 	  }
+	if (!COMPLETE_TYPE_P (r))
+	  incomplete_arrays.push_back (r);
 	break;
       }
     case TK_ALIAS:
@@ -944,6 +982,8 @@ complete_struct (VType *t)
   finish_record (rec, fields, t->cname);
   t->laying_out = false;
   rest_of_type_compilation (rec, 1);
+  if (!incomplete_arrays.empty ())
+    lay_out_incomplete_arrays ();
   if (--gcc_type_depth == 0)
     lay_out_pending_structs ();
 }
