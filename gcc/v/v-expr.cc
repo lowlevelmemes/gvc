@@ -3056,6 +3056,83 @@ fixed_array_ref_ok (FnCtx &fc, Expr *x)
   return false;
 }
 
+/* The base of the index expression IX, lowered to learn its type and
+   whether it may be modified.  */
+
+static Value
+index_base (FnCtx &fc, Expr *ix)
+{
+  fc.push_stmts ();
+  bool saved = fc.discard;
+  fc.discard = true;
+  Value b = lower_lvalue (fc, ix->a);
+  fc.discard = saved;
+  fc.pop_stmts ();
+  return b;
+}
+
+/* As the official V compiler does, refuse outside unsafe to take the
+   address X of a map value or of what one holds, and that of an element
+   of a mutable dynamic array or of a field of one: the map or the array
+   moves them when it grows.  */
+
+static bool
+element_address_ok (FnCtx &fc, Expr *x)
+{
+  if (fc.unsafe_depth > 0)
+    return true;
+  bool field = false, element = false;
+  for (Expr *p = x; p; p = p->a)
+    {
+      if (p->kind == E_SELECTOR)
+	{
+	  if (!element)
+	    field = true;
+	  continue;
+	}
+      if (p->kind != E_INDEX)
+	{
+	  if (p->kind == E_PAREN)
+	    continue;
+	  break;
+	}
+      if (p->b && p->b->kind == E_RANGE)
+	continue;
+      Value b = index_base (fc, p);
+      if (!b.ok ())
+	return true;
+      VType *raw = b.type, *t = raw;
+      int depth = 0;
+      while (unalias (t)->kind == TK_PTR)
+	{
+	  t = unalias (t)->elem;
+	  depth++;
+	}
+      VType *u = unalias (t);
+      if (u->kind == TK_MAP)
+	{
+	  error_at (p->loc, "cannot take the address of map values outside "
+		    "%<unsafe%>");
+	  return false;
+	}
+      if (element)
+	continue;
+      element = true;
+      Expr *base = p->a;
+      while (base->kind == E_PAREN)
+	base = base->a;
+      if (u->kind == TK_ARRAY
+	  && (field || (raw == unalias (raw) && base->kind == E_IDENT))
+	  && unalias (u->elem)->kind != TK_PTR && (depth > 0 || b.is_mut))
+	{
+	  error_at (p->loc, "cannot take the address of mutable array elements "
+		    "outside unsafe blocks");
+	  return false;
+	}
+    }
+  return true;
+}
+
 /* Warn, like V, when the constant value of ARG, cast to the enum E in
    unsafe code, names no member of E (for a flag enum, sets a bit that no
    member has).  */
@@ -3464,6 +3541,8 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Value v = lower_lvalue (fc, x);
 	if (!v.ok ())
 	  return v;
+	if (!element_address_ok (fc, x))
+	  return error_value ();
 	if (x->kind == E_IDENT)
 	  {
 	    LocalVar *lv = fc.lookup_var (x->name);
