@@ -6,7 +6,7 @@ module time
 fn C.__v_glue_time_ns() i64
 fn C.__v_glue_wall_time_ns() i64
 fn C.__v_glue_sleep_ns(ns i64)
-fn C.__v_glue_utc_offset(unix i64) int
+fn C.__v_glue_utc_offset(unix i64) i32
 
 pub const days_string = 'MonTueWedThuFriSatSun'
 pub const long_days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
@@ -92,7 +92,7 @@ pub fn now() Time {
 	ns := C.__v_glue_wall_time_ns()
 	secs := floor_div_i64(ns, 1000000000)
 	nsec := int(ns - secs * 1000000000)
-	return time_from(secs, nsec, C.__v_glue_utc_offset(secs), true)
+	return time_from(secs, nsec, int(C.__v_glue_utc_offset(secs)), true)
 }
 
 // utc returns the current UTC time.
@@ -179,7 +179,7 @@ pub fn (t Time) add(d Duration) Time {
 	total := t.unix_nano() + i64(d)
 	secs := floor_div_i64(total, 1000000000)
 	nsec := int(total - secs * 1000000000)
-	offset := if t.is_local { C.__v_glue_utc_offset(secs) } else { 0 }
+	offset := if t.is_local { int(C.__v_glue_utc_offset(secs)) } else { 0 }
 	return time_from(secs, nsec, offset, t.is_local)
 }
 
@@ -224,7 +224,7 @@ pub fn (t Time) local() Time {
 		return t
 	}
 	secs := t.unix()
-	return time_from(secs, t.nanosecond, C.__v_glue_utc_offset(secs), true)
+	return time_from(secs, t.nanosecond, int(C.__v_glue_utc_offset(secs)), true)
 }
 
 // utc returns `t` in UTC.
@@ -237,7 +237,7 @@ pub fn (t Time) utc() Time {
 
 // offset returns the offset of local time from UTC, in seconds.
 pub fn offset() int {
-	return C.__v_glue_utc_offset(C.__v_glue_wall_time_ns() / 1000000000)
+	return int(C.__v_glue_utc_offset(C.__v_glue_wall_time_ns() / 1000000000))
 }
 
 // is_leap_year reports whether `year` is a leap year.

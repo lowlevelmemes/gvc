@@ -91,13 +91,13 @@ __v_os_getenv (v_string key, bool *found)
   return v ? vstr (v) : V_LIT ("");
 }
 
-int
+v_int
 __v_os_setenv (v_string name, v_string value, int overwrite)
 {
   return setenv (cstr (name), cstr (value), overwrite);
 }
 
-int
+v_int
 __v_os_unsetenv (v_string name)
 {
   return unsetenv (cstr (name));
@@ -112,7 +112,7 @@ __v_os_environ (void)
   return a;
 }
 
-int
+v_int
 __v_os_errno (void)
 {
   return errno;
@@ -126,9 +126,9 @@ __v_os_strerror (int err)
 
 /* Returns 0 and the file type (S_IFMT bits), size and modification time,
    or -1.  */
-int
-__v_os_stat (v_string path, int follow, int *type, int64_t *size,
-	     int64_t *mtime, int *mode)
+v_int
+__v_os_stat (v_string path, int follow, v_int *type, int64_t *size,
+	     int64_t *mtime, v_int *mode)
 {
   struct stat st;
   int r = follow ? stat (cstr (path), &st) : lstat (cstr (path), &st);
@@ -141,25 +141,25 @@ __v_os_stat (v_string path, int follow, int *type, int64_t *size,
   return 0;
 }
 
-int
+v_int
 __v_os_s_ifdir (void)
 {
   return S_IFDIR;
 }
 
-int
+v_int
 __v_os_s_ifreg (void)
 {
   return S_IFREG;
 }
 
-int
+v_int
 __v_os_s_iflnk (void)
 {
   return S_IFLNK;
 }
 
-int
+v_int
 __v_os_access (v_string path, int mode)
 {
   int m = 0;
@@ -174,7 +174,7 @@ __v_os_access (v_string path, int mode)
 
 /* Open flags, from V's os module: 1 read, 2 write, 4 append, 8 create,
    16 truncate, 32 exclusive.  Returns the descriptor or -1.  */
-int
+v_int
 __v_os_open (v_string path, int vflags, int perm)
 {
   int flags = 0;
@@ -230,7 +230,7 @@ __v_os_write (int fd, const void *buf, int64_t n)
   return done;
 }
 
-int
+v_int
 __v_os_close (int fd)
 {
   return close (fd);
@@ -244,62 +244,62 @@ __v_os_lseek (int fd, int64_t offset, int whence)
 			  : SEEK_END);
 }
 
-int
+v_int
 __v_os_fsync (int fd)
 {
   return fsync (fd);
 }
 
-int
+v_int
 __v_os_unlink (v_string path)
 {
   return unlink (cstr (path));
 }
 
-int
+v_int
 __v_os_rmdir (v_string path)
 {
   return rmdir (cstr (path));
 }
 
-int
+v_int
 __v_os_mkdir (v_string path, int mode)
 {
   return mkdir (cstr (path), (mode_t) mode);
 }
 
-int
+v_int
 __v_os_rename (v_string from, v_string to)
 {
   return rename (cstr (from), cstr (to));
 }
 
-int
+v_int
 __v_os_chdir (v_string path)
 {
   return chdir (cstr (path));
 }
 
-int
+v_int
 __v_os_chmod (v_string path, int mode)
 {
   return chmod (cstr (path), (mode_t) mode);
 }
 
-int
+v_int
 __v_os_symlink (v_string target, v_string name)
 {
   return symlink (cstr (target), cstr (name));
 }
 
-int
+v_int
 __v_os_link (v_string target, v_string name)
 {
   return link (cstr (target), cstr (name));
 }
 
 v_string
-__v_os_readlink (v_string path, int *err)
+__v_os_readlink (v_string path, v_int *err)
 {
   char buf[PATH_MAX];
   ssize_t n = readlink (cstr (path), buf, sizeof buf - 1);
@@ -346,7 +346,7 @@ __v_os_executable (void)
 
 /* The names in directory PATH, without . and .., or errno in *ERR.  */
 v_array
-__v_os_listdir (v_string path, int *err)
+__v_os_listdir (v_string path, v_int *err)
 {
   v_array a = string_array ();
   DIR *d = opendir (cstr (path));
@@ -385,31 +385,31 @@ __v_strerror (int errnum)
   return strerror (errnum);
 }
 
-int
+v_int
 __v_os_getpid (void)
 {
   return (int) getpid ();
 }
 
-int
+v_int
 __v_os_getppid (void)
 {
   return (int) getppid ();
 }
 
-int
+v_int
 __v_os_getuid (void)
 {
   return (int) getuid ();
 }
 
-int
+v_int
 __v_os_geteuid (void)
 {
   return (int) geteuid ();
 }
 
-int
+v_int
 __v_os_isatty (int fd)
 {
   return isatty (fd);
@@ -427,7 +427,7 @@ __v_os_hostname (void)
 
 /* Runs CMD with the shell; returns the wait status decoded as an exit
    code, or -1.  */
-int
+v_int
 __v_os_system (v_string cmd)
 {
   int r = system (cstr (cmd));
@@ -441,7 +441,7 @@ __v_os_system (v_string cmd)
 /* Runs CMD with the shell and returns its standard output (and error, if
    the command redirects it), and its exit code in *CODE.  */
 v_string
-__v_os_execute (v_string cmd, int *code)
+__v_os_execute (v_string cmd, v_int *code)
 {
   FILE *f = popen (cstr (cmd), "r");
   if (!f)

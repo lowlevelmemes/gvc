@@ -877,7 +877,7 @@ static uint64_t tls_last_key;
 static volatile int tls_lock;
 #endif
 
-int
+v_int
 __v_tls_create (uint64_t *key)
 {
 #ifdef LIBV_CORE
@@ -892,7 +892,7 @@ __v_tls_create (uint64_t *key)
   return __v_glue_tls_create (key);
 }
 
-int
+v_int
 __v_tls_delete (uint64_t key)
 {
 #ifdef LIBV_CORE
@@ -911,7 +911,7 @@ __v_tls_delete (uint64_t key)
   return __v_glue_tls_delete (key);
 }
 
-int
+v_int
 __v_tls_set (uint64_t key, void *value)
 {
 #ifdef LIBV_CORE

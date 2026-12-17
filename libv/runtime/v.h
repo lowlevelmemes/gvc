@@ -307,9 +307,9 @@ v_int __v_chan_select_mode (v_int n, void **chans, int *is_push,
 			    void **ptrs, int64_t timeout_ns, int mode);
 uint64_t __v_thread_id (void);
 void __v_thread_yield (void);
-int __v_tls_create (uint64_t *key);
-int __v_tls_delete (uint64_t key);
-int __v_tls_set (uint64_t key, void *value);
+v_int __v_tls_create (uint64_t *key);
+v_int __v_tls_delete (uint64_t key);
+v_int __v_tls_set (uint64_t key, void *value);
 void *__v_tls_get (uint64_t key);
 
 /* Arithmetic.  */
