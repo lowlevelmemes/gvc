@@ -3176,7 +3176,15 @@ type_implements (VType *t, VType *iface, std::string *why)
 	}
       for (size_t i = 0; i < m.params.size (); i++)
 	if (!same_type (f->params[i], m.params[i])
-	    && m.params[i]->kind != TK_GENERIC)
+	    && m.params[i]->kind != TK_GENERIC
+	    /* As with the official compiler, a parameter may be of an
+	       interface that implements the interface of the method's,
+	       which method tables then convert arguments to.  */
+	    && !(i < f->param_mut.size () && !f->param_mut[i]
+		 && !m.param_mut[i]
+		 && unalias (f->params[i])->kind == TK_IFACE
+		 && unalias (m.params[i])->kind == TK_IFACE
+		 && type_implements (f->params[i], m.params[i])))
 	  {
 	    if (why)
 	      *why = "method `" + m.name + "` has different parameter types";

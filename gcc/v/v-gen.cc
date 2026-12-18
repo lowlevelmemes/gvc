@@ -149,14 +149,36 @@ typeinfo_type ()
 static std::map<VType *, tree> typeinfos;
 static std::map<std::string, tree> thunks;
 
-/* A thunk calling method F of concrete type C with `void *self`.  */
+/* A thunk calling method F of concrete type C with `void *self`, for the
+   method table of interface IFACE, or with DYN, for the method tables
+   made at run time.  The arguments of the parameters of F of another
+   interface than the method of IFACE declares, which implements it, and
+   with DYN of any interface, are converted to it.  */
 
 static tree
-method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path)
+method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
+	      VType *iface = nullptr, bool dyn = false)
 {
   resolve_fn (f);
   std::string name = "__v_thunk_" + sanitize (c->cname) + "__"
 		     + sanitize (f->symbol);
+  const IfaceMethod *im = nullptr;
+  if (iface && unalias (iface)->iface)
+    for (auto &m : unalias (iface)->iface->methods)
+      if (m.name == f->name)
+	im = &m;
+  std::vector<bool> conv (f->params.size (), false);
+  bool any = false;
+  for (size_t i = 0; i < f->params.size (); i++)
+    {
+      if (f->param_mut[i] || unalias (f->params[i])->kind != TK_IFACE)
+	continue;
+      conv[i] = dyn || (im && i < im->params.size ()
+			&& unalias (im->params[i]) != unalias (f->params[i]));
+      any |= conv[i];
+    }
+  if (any)
+    name += dyn ? "__dyn" : "__" + sanitize (unalias (iface)->cname);
   auto it = thunks.find (name);
   if (it != thunks.end ())
     return it->second;
@@ -218,7 +240,9 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path)
 	vec_safe_push (av, s);
       }
     for (size_t i = 1; i < pds.size (); i++)
-      vec_safe_push (av, pds[i]);
+      vec_safe_push (av, conv[i - 1]
+			 ? recast_iface (fc, pds[i], f->params[i - 1])
+			 : pds[i]);
     tree call = build_call_vec_v (get_fn_decl (f), av);
     if (f->ret->kind == TK_VOID)
       fc.add (call);
@@ -406,7 +430,8 @@ typeinfo_decl (VType *t)
 	      vec<constructor_elt, va_gc> *ee = NULL;
 	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (method_entry_type ()),
 				      string_entry (ms[i].first->name));
-	      tree th = method_thunk (t, ms[i].first, ms[i].second);
+	      tree th = method_thunk (t, ms[i].first, ms[i].second, nullptr,
+				      true);
 	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
 						      (method_entry_type ())),
 				      fold_convert (ptr_type_node,
@@ -702,7 +727,7 @@ itab_decl (VType *concrete, VType *iface)
       if (f)
 	v = fold_convert (ptr_type_node,
 			  build_fold_addr_expr (method_thunk (concrete, f,
-							      path)));
+							      path, ui)));
       else if (ui->iface->methods[i].name == "str"
 	       && ui->iface->methods[i].params.empty ()
 	       && concrete->kind != TK_IFACE)

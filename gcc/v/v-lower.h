@@ -353,6 +353,11 @@ Value wrap_option (FnCtx &fc, Value v, VType *opt, location_t loc);
 Value option_none (VType *opt);
 Value result_error (FnCtx &fc, Value err, VType *res, location_t loc);
 Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
+
+/* The interface value V, of any interface, as one of IFACE, whose method
+   table is looked up at run time from the type that V holds.  */
+tree recast_iface (FnCtx &fc, tree v, VType *iface);
+
 Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);

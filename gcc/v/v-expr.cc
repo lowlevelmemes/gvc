@@ -793,6 +793,23 @@ iface_refers (const Value &v, VType *ui, location_t loc)
 	   && !TREE_STATIC (b) && !DECL_EXTERNAL (b));
 }
 
+tree
+recast_iface (FnCtx &fc, tree v, VType *iface)
+{
+  VType *ui = unalias (iface);
+  tree src = save_to_tmp (fc, v);
+  tree itab = build_call_n (rt ("__v_iface_cast"), 2,
+			    build_fold_addr_expr (src),
+			    build_fold_addr_expr (typeinfo_decl (ui)));
+  tree gt = gcc_iface_type ();
+  vec<constructor_elt, va_gc> *ce = NULL;
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_object"),
+			  component (src, "_object"));
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_itab"), itab);
+  v_mark_addressable (src);
+  return build_constructor (gt, ce);
+}
+
 Value
 to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 {
@@ -820,21 +837,9 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
     return to_iface (fc, Value (build_simple_mem_ref (v.t), vt->elem),
 		     iface, loc);
   if (vt->kind == TK_IFACE)
-    {
-      /* Interface to interface: look up a new method table at run time
-	 from the dynamic type.  */
-      tree src = save_to_tmp (fc, v.t);
-      tree itab = build_call_n (rt ("__v_iface_cast"), 2,
-				build_fold_addr_expr (src),
-				build_fold_addr_expr (typeinfo_decl (ui)));
-      tree gt = gcc_iface_type ();
-      vec<constructor_elt, va_gc> *ce = NULL;
-      CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_object"),
-			      component (src, "_object"));
-      CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_itab"), itab);
-      v_mark_addressable (src);
-      return Value (build_constructor (gt, ce), iface);
-    }
+    /* Interface to interface: look up a new method table at run time
+       from the dynamic type.  */
+    return Value (recast_iface (fc, v.t, ui), iface);
   VType *concrete = vt;
   bool is_ptr = false;
   if (vt->kind == TK_PTR)
