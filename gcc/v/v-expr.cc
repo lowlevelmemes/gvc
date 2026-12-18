@@ -5304,6 +5304,15 @@ lower_is (FnCtx &fc, Expr *e)
       else
 	{
 	  VType *ct = unalias (t)->kind == TK_PTR ? t->elem : t;
+	  /* As with the official compiler, only a type that implements the
+	     interface may be what it holds.  */
+	  std::string why;
+	  if (!is_none && !type_implements (ct, vt, &why))
+	    {
+	      error_at (e->loc, "%qs does not implement interface %qs: %s",
+			t->name.c_str (), v.type->name.c_str (), why.c_str ());
+	      return error_value ();
+	    }
 	  tree itab = fold_convert (build_pointer_type (ptr_type_node),
 				    component (o, "_itab"));
 	  tree ti = build_simple_mem_ref (itab);

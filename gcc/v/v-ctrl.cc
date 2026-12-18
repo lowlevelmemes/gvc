@@ -896,6 +896,17 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	    else
 	      {
 		VType *ct = unalias (t)->kind == TK_PTR ? t->elem : t;
+		/* As with the official compiler, only a type that implements
+		   the interface may be what it holds.  */
+		std::string why;
+		if (unalias (ct)->kind != TK_IFACE && unalias (ct)->kind != TK_NONE
+		    && !type_implements (ct, st, &why))
+		  {
+		    error_at (p->loc, "%qs does not implement interface %qs: %s",
+			      t->name.c_str (), subj.type->name.c_str (),
+			      why.c_str ());
+		    continue;
+		  }
 		if (unalias (ct)->kind == TK_IFACE)
 		  c = build_call_n (rt ("__v_iface_is"), 2,
 				    build_fold_addr_expr (s),
