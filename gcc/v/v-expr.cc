@@ -6106,9 +6106,17 @@ lower_as (FnCtx &fc, Expr *e)
 		    v.type->name.c_str ());
 	  return error_value ();
 	}
-      tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
+      /* Evaluated once, also a place that a call gives.  */
+      tree s;
       if (!v.lvalue)
-	v_mark_addressable (s);
+	{
+	  s = save_to_tmp (fc, v.t);
+	  v_mark_addressable (s);
+	}
+      else if (TREE_SIDE_EFFECTS (v.t))
+	s = build_simple_mem_ref (save_to_tmp (fc, addr_of (fc, v)));
+      else
+	s = v.t;
       /* Name the variant the sum holds, as V does.  */
       const std::vector<VType *> &vs = sum_variants (vt);
       tree held = build_v_string (v.type->name);
