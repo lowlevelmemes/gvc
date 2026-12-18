@@ -1208,6 +1208,160 @@ collect_addr_taken_block (Block *b, std::set<std::string> &out)
     collect_addr_taken_stmt (s, out);
 }
 
+/* Whether NAME is the name of a method with a `mut` receiver in the
+   program, and with NO_FIELD, of no field of a struct, which `x.name`
+   would read.  */
+
+static bool
+mut_method_name_p (const std::string &name, bool no_field = true)
+{
+  static std::set<std::string> names, fields;
+  static size_t indexed = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->types.size () + m->all_fns.size ();
+  if (n != indexed)
+    {
+      names.clear ();
+      fields.clear ();
+      for (Module *m : comp.module_order)
+	{
+	  /* The methods of generic structs are those of their instances,
+	     which no module lists, but all of them are its functions.  */
+	  for (FnInfo *f : m->all_fns)
+	    if (f && f->recv && f->decl && f->decl->receiver.is_mut)
+	      names.insert (f->decl->name);
+	  for (auto &kv : m->types)
+	    if (kv.second && kv.second->kind == TK_STRUCT && kv.second->st
+		&& !kv.second->is_generic_template)
+	      {
+		resolve_struct (kv.second);
+		for (auto &f : kv.second->st->fields)
+		  fields.insert (f.name);
+	      }
+	}
+      indexed = n;
+    }
+  return names.count (name) > 0 && (!no_field || !fields.count (name));
+}
+
+/* The method values of a `mut` receiver that refer to the variable that
+   they are taken of rather than to a copy of it, as with the official
+   compiler: those of `x := v.method` (or a field of v), X being called
+   and used in no other way in the function.  */
+std::set<Expr *> bound_mut_ref_sites;
+
+/* Find those in the body of F, adding the local variables that they are
+   taken of to HEAP, which then live on the heap; a `mut` parameter
+   refers to its variable already.  */
+
+static void
+collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
+{
+  Block *body = f->decl->body;
+  std::set<std::string> params;
+  for (const Param &pd : f->decl->sig.params)
+    params.insert (pd.name);
+  if (f->recv)
+    params.insert (f->decl->receiver.name);
+  struct Site
+  {
+    std::string var;
+    Expr *sel;
+    std::string root;
+  };
+  std::vector<Site> sites;
+  std::map<std::string, int> uses, calls;
+  std::set<std::string> captured;
+  std::function<void (Expr *)> ex;
+  std::function<void (Stmt *)> st;
+  std::function<void (Block *)> bl = [&] (Block *b) {
+    if (b)
+      for (auto *x : b->stmts)
+	st (x);
+  };
+  ex = [&] (Expr *e) {
+    if (!e)
+      return;
+    if (e->kind == E_IDENT)
+      uses[e->name]++;
+    if (e->kind == E_CALL && e->a && e->a->kind == E_IDENT)
+      calls[e->a->name]++;
+    if (e->kind == E_FN_LIT && e->fn)
+      {
+	for (auto &c : e->fn->captures)
+	  captured.insert (c.name);
+	bl (e->fn->body);
+      }
+    ex (e->a);
+    ex (e->b);
+    ex (e->c);
+    for (auto *x : e->args)
+      ex (x);
+    for (auto *x : e->rargs)
+      ex (x);
+    for (auto &br : e->ifs)
+      {
+	ex (br.cond);
+	bl (br.body);
+      }
+    for (auto &mb : e->matches)
+      {
+	for (auto *p : mb.patterns)
+	  ex (p);
+	bl (mb.body);
+      }
+    for (auto &sb : e->selects)
+      {
+	st (sb.stmt);
+	bl (sb.body);
+      }
+    bl (e->block);
+  };
+  st = [&] (Stmt *x) {
+    if (!x)
+      return;
+    if (x->kind == S_DECL && x->lhs.size () == 1 && x->rhs.size () == 1
+	&& x->lhs[0] && x->lhs[0]->kind == E_IDENT)
+      {
+	Expr *r = strip_parens (x->rhs[0]);
+	if (r && r->kind == E_UNSAFE && r->block
+	    && r->block->stmts.size () == 1
+	    && r->block->stmts[0]->kind == S_EXPR)
+	  r = strip_parens (r->block->stmts[0]->expr);
+	if (r && r->kind == E_SELECTOR && r->a
+	    && mut_method_name_p (r->name, false))
+	  {
+	    Expr *root = r->a;
+	    while (root && (root->kind == E_SELECTOR || root->kind == E_PAREN))
+	      root = root->a;
+	    if (root && root->kind == E_IDENT)
+	      sites.push_back ({ x->lhs[0]->name, r, root->name });
+	  }
+      }
+    for (auto *y : x->lhs)
+      if (!(x->kind == S_DECL && y && y->kind == E_IDENT))
+	ex (y);
+    for (auto *y : x->rhs)
+      ex (y);
+    ex (x->expr);
+    ex (x->msg);
+    st (x->init);
+    st (x->post);
+    bl (x->body);
+    st (x->else_stmt);
+  };
+  bl (body);
+  for (const Site &site : sites)
+    if (uses[site.var] > 0 && uses[site.var] == calls[site.var]
+	&& !captured.count (site.var))
+      {
+	if (!params.count (site.root))
+	  heap.insert (site.root);
+	bound_mut_ref_sites.insert (site.sel);
+      }
+}
+
 static void
 collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
 {
@@ -2416,6 +2570,7 @@ emit_fn_body (FnInfo *f)
   std::set<std::string> heap;
   BorrowMap borrowed;
   collect_addr_taken_block (f->decl->body, heap);
+  collect_bound_mut_refs (f, heap);
   collect_borrowed_heap (f, heap, borrowed);
   std::set<std::string> *saved_heap = heap_locals;
   BorrowMap *saved_borrowed = borrowed_locals;
@@ -3970,6 +4125,42 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	  {
 	    error_at (s->loc, "%<return%> is not allowed inside %<defer%>");
 	    break;
+	  }
+	/* As with the official compiler, a method with a `mut` receiver of
+	   a local variable or parameter taken as a value is not returned.  */
+	for (Expr *x : s->rhs)
+	  {
+	    Expr *sx = strip_parens (x);
+	    if (!sx || sx->kind != E_SELECTOR || !sx->a
+		|| !mut_method_name_p (sx->name, false))
+	      continue;
+	    Expr *root = sx->a;
+	    while (root && (root->kind == E_SELECTOR || root->kind == E_PAREN))
+	      root = root->a;
+	    LocalVar *lv = root && root->kind == E_IDENT
+			   ? fc.lookup_var (root->name) : nullptr;
+	    if (!lv || lv->captured)
+	      continue;
+	    VType *ot = expr_type_quiet (fc, sx->a);
+	    while (ot && unalias (ot)->kind == TK_PTR)
+	      ot = unalias (ot)->elem;
+	    /* A field of the name is read instead.  */
+	    VType *ou = ot ? unalias (ot) : nullptr;
+	    bool field = false;
+	    if (ou && ou->kind == TK_STRUCT)
+	      {
+		resolve_struct (ou);
+		for (auto &f : ou->st->fields)
+		  if (f.name == sx->name)
+		    field = true;
+	      }
+	    if (field)
+	      continue;
+	    VType *found = nullptr;
+	    FnInfo *mm = ot ? find_method (ot, sx->name, &found) : nullptr;
+	    if (mm && mm->recv_mut)
+	      error_at (sx->loc, "a method value with a mutable local receiver "
+			"cannot escape its call site");
 	  }
 	if (s->rhs.empty ())
 	  {

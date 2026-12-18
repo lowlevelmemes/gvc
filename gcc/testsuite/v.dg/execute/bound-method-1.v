@@ -1,7 +1,8 @@
 // As with the official V compiler, obj.method is a closure over a copy of
-// the receiver, or over a reference to it for reference receivers, which
-// is only for unsafe code and @[heap] structs; also for the methods of
-// embedded structs and of interfaces.
+// the receiver, but for a mut method that a local only calls, or over a
+// reference to it for reference receivers, which is only for unsafe code
+// and @[heap] structs; also for the methods of embedded structs and of
+// interfaces.
 struct Counter {
 mut:
 	n int
