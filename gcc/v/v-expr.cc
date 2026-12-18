@@ -845,6 +845,11 @@ may_back_iface (VType *t)
    outlive their function, are copied too: the variables that may be
    referred to live on the heap (see may_back_iface).  */
 
+/* Whether the value converted to an interface is an argument, which the
+   interface holds a copy of where it may not be modified, as the official
+   compiler accepts it (it then modifies the immutable value).  */
+static bool iface_arg_copy = false;
+
 static bool
 iface_refers (const Value &v, VType *ui, location_t loc)
 {
@@ -862,6 +867,8 @@ iface_refers (const Value &v, VType *ui, location_t loc)
     root = root->a;
   if (!v.is_mut)
     {
+      if (iface_arg_copy)
+	return false;
       error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
 		"mutable", root && root->kind == E_IDENT
 			   ? root->name.c_str () : expr_to_string (s).c_str ());
@@ -1773,7 +1780,14 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return result_error (fc, v, to, loc);
       return wrap_option (fc, v, to, loc);
     case TK_IFACE:
-      return to_iface (fc, v, to, loc);
+      {
+	/* An immutable argument is held as a copy (see iface_refers).  */
+	bool saved = iface_arg_copy;
+	iface_arg_copy = ctx && !strcmp (ctx, "argument");
+	Value r = to_iface (fc, v, to, loc);
+	iface_arg_copy = saved;
+	return r;
+      }
     case TK_SUM:
       return to_sum (fc, v, to, loc);
     case TK_FIXED:

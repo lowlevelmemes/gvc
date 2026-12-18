@@ -5260,8 +5260,11 @@ lower_for_in (FnCtx &fc, Stmt *s)
       need_lvalue = true;
     }
   /* As V's documentation has it, changing the elements while looping needs
-     a mutable collection.  */
-  if (s->val_mut && fc.unsafe_depth == 0 && !fc.discard)
+     a mutable collection; not an iterator, which is copied.  */
+  if (s->val_mut && fc.unsafe_depth == 0 && !fc.discard
+      && (ct->kind == TK_ARRAY || ct->kind == TK_FIXED || ct->kind == TK_MAP
+	  || ct->kind == TK_STRING || !find_method (coll.type, "next",
+						    nullptr)))
     {
       if (coll.lvalue && !coll.is_mut)
 	error_at (src->loc, "%qs is immutable, it cannot be changed",
@@ -5434,12 +5437,27 @@ lower_for_in (FnCtx &fc, Stmt *s)
       fc.pop_scope ();
       return;
     }
-  /* Custom iterators: a type with a `next() ?T` method.  */
+  /* Custom iterators: a type with a `next() ?T` method, an interface
+     that declares one included.  */
   FnInfo *next = find_method (coll.type, "next", nullptr);
-  if (next)
+  const IfaceMethod *inext = nullptr;
+  if (!next && ct->kind == TK_IFACE)
     {
-      resolve_fn (next);
-      if (next->ret->kind != TK_OPTION)
+      resolve_iface (ct);
+      for (auto &m : ct->iface->methods)
+	if (m.name == "next" && m.params.empty () && m.ret
+	    && unalias (m.ret)->kind == TK_OPTION)
+	  inext = &m;
+    }
+  if (next || inext)
+    {
+      VType *nret = inext ? unalias (inext->ret) : nullptr;
+      if (next)
+	{
+	  resolve_fn (next);
+	  nret = next->ret;
+	}
+      if (nret->kind != TK_OPTION)
 	{
 	  error_at (it->loc, "the %<next%> method of %qs must return an "
 			     "option", coll.type->name.c_str ());
@@ -5461,8 +5479,10 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	}
       for_loop_frame (fc, s, top, brk, cont);
       fc.add (label_stmt (top));
-      Value r = call_method_value (fc, next, iv, std::vector<Value> (),
-				   it->loc);
+      Value r = next ? call_method_value (fc, next, iv, std::vector<Value> (),
+					  it->loc)
+		     : call_iface_method (fc, iv, "next", std::vector<Value> (),
+					  it->loc);
       if (!r.ok ())
 	{
 	  fc.loops.pop_back ();
@@ -5479,8 +5499,8 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	declare_local (fc, s->key_var, bt.int_, idx, false,
 		       loop_var (fc, s, true, bt.int_));
       if (!s->val_var.empty () && s->val_var != "_")
-	declare_local (fc, s->val_var, next->ret->elem, opt_data (opt),
-		       s->val_mut, loop_var (fc, s, false, next->ret->elem));
+	declare_local (fc, s->val_var, nret->elem, opt_data (opt),
+		       s->val_mut, loop_var (fc, s, false, nret->elem));
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
