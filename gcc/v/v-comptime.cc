@@ -800,6 +800,33 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	}
       return;
     }
+  /* `$for attr in method.attributes` and `field.attributes`: the
+     attributes of the method or of the field that an outer `$for`
+     binds, as with the official compiler.  */
+  if (what == "attributes" && src->a->kind == E_IDENT
+      && fc.ct.count (src->a->name)
+      && (fc.ct[src->a->name].method || fc.ct[src->a->name].field))
+    {
+      const FnCtx::ComptimeBinding &ob = fc.ct[src->a->name];
+      const Attrs *as = nullptr;
+      if (ob.method && ob.method->decl)
+	as = &ob.method->decl->attrs;
+      else if (ob.field && ob.field->attrs)
+	as = ob.field->attrs;
+      if (!as)
+	return;
+      Attrs copy = *as;
+      for (auto &a : copy)
+	{
+	  FnCtx::ComptimeBinding b;
+	  b.kind = "attr";
+	  b.owner = ob.owner;
+	  b.attr = &a;
+	  b.str = a.name;
+	  run (b);
+	}
+      return;
+    }
   VType *t = comptime_subject_type (fc, src->a);
   if (!t || is_error (t))
     {
@@ -1190,6 +1217,20 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	    }
 	  return make_array_from (fc, array_of (pt), elems);
 	}
+    }
+  /* The variable of `$for attr in x.attributes`, as a VAttribute.  */
+  if (b.kind == "attr" && b.attr
+      && (n == "has_arg" || n == "arg" || n == "kind"))
+    {
+      Value r = reflected_attribute (fc, b.attr, loc);
+      if (!r.ok ())
+	return r;
+      VType *u = unalias (r.type);
+      for (auto &f : u->st->fields)
+	if (f.name == n)
+	  return Value (build3 (COMPONENT_REF, TREE_TYPE (f.field),
+				save_to_tmp (fc, r.t), f.field, NULL_TREE),
+			f.type);
     }
   if (n == "typ" || n == "type")
     return Value (type_index_cst (b.type), bt.int_);

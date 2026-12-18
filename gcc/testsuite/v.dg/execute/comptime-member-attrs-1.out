@@ -1,0 +1,6 @@
+get_user GET /users/:id
+post_user POST /users
+['get_user']
+id: primary false 
+name: json true n
+name: required false 
