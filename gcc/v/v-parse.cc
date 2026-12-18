@@ -1194,6 +1194,12 @@ Parser::parse_struct_body (StructDecl *sd)
 	  next ();
 	  extra.push_back (take_name ());
 	}
+      /* As the official compiler has it.  */
+      if (at (T_AMP) && peek_kind () == T_LBRACKET
+	  && peek_kind (2) == T_RBRACKET)
+	error (peek ().loc, "V arrays are already references behind the "
+	       "scenes, there is no need to use a reference to an array (e.g. "
+	       "use '[]string' instead of '&[]string')");
       f.type = parse_type ();
       if (accept (T_ASSIGN))
 	f.def = parse_expr ();
