@@ -5725,6 +5725,11 @@ array_cast_converts (VType *from, VType *to)
 Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
+  /* `?M(x)` of an alias M of an option is that option, as with the
+     official compiler, rather than an option of one.  */
+  if (to && to->kind == TK_OPTION && to->elem
+      && to->elem->kind == TK_ALIAS && unalias (to->elem)->kind == TK_OPTION)
+    to = unalias (to->elem);
   VType *ut = unalias (to);
   /* Sum(v) of the variable of `$for v in Sum.variants`: the sum holding
      the default of that variant, as with the official compiler.  */
