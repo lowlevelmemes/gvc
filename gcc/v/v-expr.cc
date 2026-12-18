@@ -559,6 +559,10 @@ common_type (VType *a, VType *b)
       VType *u = ua->is_signed ? b : a;
       if (unalias (s)->bits > unalias (u)->bits)
 	return s;
+      /* As V's documentation has it, a 128-bit operand takes a narrower
+	 one, widened by its own sign: u128(0) + i64(-1) is a u128.  */
+      if (unalias (u)->bits == 128 && unalias (s)->bits < 128)
+	return u;
       return nullptr;
     }
   if (ua->kind == TK_FLOAT && ub->kind == TK_FLOAT)
