@@ -1662,6 +1662,10 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	}
       if (n == "attributes")
 	return attribute_array (fc, &b.method->decl->attrs, loc);
+      /* Whether the method is public, as with the official compiler.  */
+      if (n == "is_pub")
+	return Value (b.method->decl->is_pub ? boolean_true_node
+		      : boolean_false_node, bt.bool_);
       if (n == "return_type")
 	{
 	  resolve_fn (b.method);
