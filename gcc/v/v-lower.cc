@@ -1182,11 +1182,55 @@ static void collect_addr_taken_expr (Expr *e, std::set<std::string> &out);
 static void
 collect_addr_taken_block (Block *b, std::set<std::string> &out);
 
+/* The variable whose element or field V, `&a[i]` or `&a.f`, maybe in
+   unsafe code, refers to, or null.  */
+
+static Expr *
+part_address_root (Expr *v)
+{
+  while (v && (v->kind == E_PAREN
+	       || (v->kind == E_UNSAFE && v->block
+		   && v->block->stmts.size () == 1
+		   && v->block->stmts[0]->kind == S_EXPR)))
+    v = v->kind == E_PAREN ? v->a : v->block->stmts[0]->expr;
+  if (!v || v->kind != E_PREFIX || v->op != T_AMP || !v->a)
+    return nullptr;
+  Expr *x = strip_parens (v->a);
+  if (x->kind != E_INDEX && x->kind != E_SELECTOR)
+    return nullptr;
+  while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
+	       || x->kind == E_PAREN))
+    x = x->a;
+  return x && x->kind == E_IDENT && x->targs.empty () ? x : nullptr;
+}
+
+/* As with the official compiler, a variable an address into which is
+   stored, appended to an array, assigned to anything but a variable,
+   returned, or put in a literal, lives on the heap.  */
+
+static void
+note_stored_part (Expr *v, std::set<std::string> &out)
+{
+  if (Expr *r = part_address_root (v))
+    out.insert (r->name);
+}
+
 static void
 collect_addr_taken_stmt (Stmt *s, std::set<std::string> &out)
 {
   if (!s)
     return;
+  if (s->kind == S_RETURN)
+    {
+      for (auto *e : s->lhs)
+	note_stored_part (e, out);
+      for (auto *e : s->rhs)
+	note_stored_part (e, out);
+    }
+  if (s->kind == S_ASSIGN)
+    for (size_t i = 0; i < s->lhs.size () && i < s->rhs.size (); i++)
+      if (strip_parens (s->lhs[i])->kind != E_IDENT)
+	note_stored_part (s->rhs[i], out);
   for (auto *e : s->lhs)
     collect_addr_taken_expr (e, out);
   for (auto *e : s->rhs)
@@ -1474,6 +1518,16 @@ collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
 	x = x->a;
       if (x && x->kind == E_IDENT && x->targs.empty ())
 	out.insert (x->name);
+    }
+  if (e->kind == E_INFIX && e->op == T_SHL)
+    note_stored_part (e->b, out);
+  if (e->kind == E_STRUCT_INIT || e->kind == E_ARRAY_LIT
+      || e->kind == E_MAP_LIT)
+    {
+      for (auto *x : e->args)
+	note_stored_part (x, out);
+      for (auto *x : e->rargs)
+	note_stored_part (x, out);
     }
   collect_addr_taken_expr (e->a, out);
   collect_addr_taken_expr (e->b, out);
