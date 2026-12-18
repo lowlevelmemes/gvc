@@ -27,6 +27,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "varasm.h"
 #include "builtins.h"
 #include "v-lower.h"
+#include "diagnostics/buffering.h"
 
 namespace vfe {
 
@@ -140,7 +141,8 @@ typeinfo_type ()
 			{ "fields", build_pointer_type (field_entry_type ()) },
 			{ "is_iface", v_int_type () },
 			{ "str", ptr_type_node },
-			{ "qname", gcc_string_type () } });
+			{ "qname", gcc_string_type () },
+			{ "eq", ptr_type_node } });
   return t;
 }
 
@@ -500,6 +502,63 @@ typeinfo_decl (VType *t)
       });
       strfn = fold_convert (ptr_type_node, build_fold_addr_expr (d));
     }
+  /* An equality thunk: bool (*) (void *a, void *b), through which two
+     interface values that hold this type compare what they hold, as with
+     the official compiler.  */
+  tree eqfn = null_pointer_node;
+  switch (is_iface ? TK_VOID : u->kind)
+    {
+    case TK_INT: case TK_FLOAT: case TK_BOOL: case TK_STRING: case TK_ENUM:
+    case TK_ARRAY: case TK_FIXED: case TK_MAP: case TK_SUM: case TK_PTR:
+    case TK_VOIDPTR: case TK_OPTION:
+    case TK_STRUCT:
+      if (u->kind == TK_STRUCT && u->is_c)
+	break;
+      {
+	std::string ename = "__v_eqthunk_" + sanitize (t->cname);
+	tree ft = build_function_type_list (boolean_type_node, ptr_type_node,
+					    ptr_type_node, NULL_TREE);
+	tree d = new_function (ename, ft, true);
+	VType *tt = t;
+	queue_job ([=] () {
+	  current_function_decl = d;
+	  allocate_struct_function (d, false);
+	  tree pa = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+				get_identifier ("a"), ptr_type_node);
+	  tree pb = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+				get_identifier ("b"), ptr_type_node);
+	  DECL_ARG_TYPE (pa) = ptr_type_node;
+	  DECL_ARG_TYPE (pb) = ptr_type_node;
+	  DECL_CONTEXT (pa) = d;
+	  DECL_CONTEXT (pb) = d;
+	  DECL_CHAIN (pa) = pb;
+	  DECL_ARGUMENTS (d) = pa;
+	  FnCtx fc;
+	  fc.fndecl = d;
+	  fc.push_scope ();
+	  fc.push_stmts ();
+	  tree pt = build_pointer_type (gcc_type (tt));
+	  Value x (build_simple_mem_ref (fold_convert (pt, pa)), tt);
+	  Value y (build_simple_mem_ref (fold_convert (pt, pb)), tt);
+	  x.lvalue = y.lvalue = true;
+	  /* A type that cannot be compared holds values that are never
+	     equal.  */
+	  diagnostics::buffer quiet (*global_dc);
+	  diagnostics::buffer *saved = global_dc->get_diagnostic_buffer ();
+	  global_dc->set_diagnostic_buffer (&quiet);
+	  Value e = build_eq (fc, x, y, UNKNOWN_LOCATION, false);
+	  global_dc->clear_diagnostic_buffer (quiet);
+	  global_dc->set_diagnostic_buffer (saved);
+	  fc.add (build_return (fc, e.ok () ? e.t : boolean_false_node));
+	  tree body = fc.pop_stmts ();
+	  finish_function (d, body, fc.vars);
+	});
+	eqfn = fold_convert (ptr_type_node, build_fold_addr_expr (d));
+      }
+      break;
+    default:
+      break;
+    }
   tree gt = gcc_type (t);
   tree size = gt == void_type_node || !TYPE_SIZE_UNIT (gt) ? size_zero_node
 	      : TYPE_SIZE_UNIT (gt);
@@ -522,6 +581,8 @@ typeinfo_decl (VType *t)
   CONSTRUCTOR_APPEND_ELT (ce, f, strfn);
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ce, f, string_entry (qualified_type_name (t)));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, eqfn);
   DECL_INITIAL (var) = build_constructor (ti_t, ce);
   add_global_decl (var);
   return var;
@@ -1650,8 +1711,33 @@ gen_eq_body (tree decl, VType *t)
 	break;
       }
     case TK_IFACE:
-      require (build2 (EQ_EXPR, boolean_type_node, component (pa, "_object"),
-		       component (pb, "_object")));
+      {
+	/* As with the official compiler, what the two hold: values of the
+	   same type that are equal, or the same object, or nothing.  */
+	tree oa = component (pa, "_object"), ob = component (pb, "_object");
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (EQ_EXPR, boolean_type_node, oa, ob),
+			build_return (fc, boolean_true_node),
+			build_empty_stmt (UNKNOWN_LOCATION)));
+	tree ia = fold_convert (ptr_type_node, component (pa, "_itab"));
+	tree ib = fold_convert (ptr_type_node, component (pb, "_itab"));
+	require (build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			 build2 (NE_EXPR, boolean_type_node, ia,
+				 null_pointer_node),
+			 build2 (NE_EXPR, boolean_type_node, ib,
+				 null_pointer_node)));
+	tree tpp = build_pointer_type (build_pointer_type (typeinfo_type ()));
+	tree ta = build_simple_mem_ref (fold_convert (tpp, ia));
+	tree tb = build_simple_mem_ref (fold_convert (tpp, ib));
+	require (build2 (EQ_EXPR, boolean_type_node, ta, tb));
+	tree eqp = component (build_simple_mem_ref (ta), "eq");
+	require (build2 (NE_EXPR, boolean_type_node, eqp, null_pointer_node));
+	tree eft = build_function_type_list (boolean_type_node, ptr_type_node,
+					     ptr_type_node, NULL_TREE);
+	fc.add (build_return (fc, build_call_n (fold_convert
+						(build_pointer_type (eft),
+						 eqp), 2, oa, ob)));
+      }
       break;
     default:
       require (eq_of (Value (pa, t), Value (pb, t)));

@@ -94,6 +94,7 @@ typedef struct v_typeinfo
   v_int is_iface;
   void *str;
   v_string qname;		/* With its module, for messages.  */
+  void *eq;			/* bool (*) (void *, void *), or null.  */
 } v_typeinfo;
 
 #define V_NORETURN __attribute__ ((__noreturn__))
