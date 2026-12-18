@@ -771,7 +771,24 @@ fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
     if (rf == rt)
       return true;
     if (rf && rt)
-      return false;
+      {
+	/* As with the official compiler, a reference to a voidptr and one
+	   to a reference or a function: both refer to an address.  FROM
+	   reading such an address that is a voidptr as a reference or a
+	   function is what only unsafe code may do.  */
+	auto address = [] (VType *x) {
+	  return x->kind == TK_PTR || x->kind == TK_FN
+		 || x->kind == TK_VOIDPTR;
+	};
+	if (rf->kind == TK_VOIDPTR && address (rt))
+	  return true;
+	if (rt->kind == TK_VOIDPTR && address (rf))
+	  {
+	    *needs_unsafe = true;
+	    return true;
+	  }
+	return false;
+      }
     if (rf)
       *needs_unsafe = true;
     return true;
