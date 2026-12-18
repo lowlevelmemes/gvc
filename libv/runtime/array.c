@@ -27,11 +27,14 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 /* Element sizes are passed by the compiler with every call, so a zero
    initialized array header is a valid empty array.  The flags are the
    bits of the builtin module's ArrayFlags, as in the official one:
-   F_NOGROW arrays never grow, F_NOFREE ones keep their elements when they
-   are freed, F_NOSCAN marks elements that contain no pointers, and
-   F_SLICE slices, whose elements belong to the array that they were taken
-   from until they grow.  */
+   F_NOSLICES arrays, which no slice shares, free their storage when they
+   grow, F_NOGROW arrays never grow, F_NOFREE ones keep their elements
+   when they are freed, F_NOSCAN marks elements that contain no pointers,
+   and F_SLICE slices, whose elements belong to the array that they were
+   taken from until they grow.  OFFSET is the number of bytes before DATA
+   that drop() and pop_left() took from the storage.  */
 
+#define F_NOSLICES 1
 #define F_NOGROW 4
 #define F_NOFREE 8
 #define F_NOSCAN 32
@@ -101,7 +104,7 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
     ncap *= 2;
   void *nd;
   if (__v_gc_mode == 1 && __v_free_on_growth && a->data && a->cap > 0
-      && !(a->flags & F_SLICE))
+      && !(a->flags & F_SLICE) && a->offset == 0)
     {
       /* As with the official V compiler's -gc none, the elements move,
 	 and copies of the array, which share the old storage, are left
@@ -117,8 +120,13 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
       nd = alloc_elems (ncap, esize, a->flags & F_NOSCAN);
       if (a->len > 0)
 	__builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
+      /* As with the official compiler, an array that no slice shares
+	 frees its old storage.  */
+      if (a->data && (a->flags & F_NOSLICES) && !(a->flags & F_SLICE))
+	__v_free ((uint8_t *) a->data - a->offset);
     }
   a->data = nd;
+  a->offset = 0;
   a->cap = ncap;
   a->flags &= ~F_SLICE;
   a->element_size = esize;
@@ -136,7 +144,7 @@ __v_array_free (v_array *a)
   if (a->flags & (F_NOFREE | F_SLICE))
     return;
   if (a->data)
-    __v_free (a->data);
+    __v_free ((uint8_t *) a->data - a->offset);
   a->data = 0;
   a->offset = 0;
   a->len = 0;
@@ -204,17 +212,26 @@ __v_array_pop_left (v_array *a, void *out, v_int esize)
   if (a->len == 0)
     __v_panic_cstr ("array.pop_left: array is empty");
   __builtin_memcpy (out, a->data, (size_t) esize);
-  __v_array_delete (a, 0, 1, esize);
+  __v_array_drop (a, 1, esize);
 }
 
-/* a.drop(n): remove the first N elements, or all of them.  */
+/* a.drop(n): remove the first N elements, or all of them.  As with the
+   official compiler, the array then starts at the element after them, in
+   the same storage, without moving the others.  */
 
 void
 __v_array_drop (v_array *a, v_int n, v_int esize)
 {
   if (n <= 0)
     return;
-  __v_array_delete (a, 0, n < a->len ? n : a->len, esize);
+  if (n > a->len)
+    n = a->len;
+  if (n == 0)
+    return;
+  a->data = (uint8_t *) a->data + n * esize;
+  a->offset += n * esize;
+  a->len -= n;
+  a->cap -= n;
 }
 
 void

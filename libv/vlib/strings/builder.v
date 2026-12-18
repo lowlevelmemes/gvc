@@ -10,7 +10,10 @@ pub type Builder = []u8
 
 // new_builder returns a new Builder with room for `initial_size` bytes.
 pub fn new_builder(initial_size int) Builder {
-	return Builder([]u8{cap: initial_size})
+	mut res := Builder([]u8{cap: initial_size})
+	// No slice shares its storage, which it frees when it grows.
+	unsafe { res.flags.set(.noslices) }
+	return res
 }
 
 // write_u8 appends the byte `data`.
@@ -333,11 +336,12 @@ pub fn (mut b Builder) str() string {
 	return s
 }
 
-// reuse_as_plain_u8_array returns the builder as a []u8, and empties it.
+// reuse_as_plain_u8_array returns the builder as a []u8, which shares its
+// storage: the builder must not be used after it.
+@[unsafe]
 pub fn (mut b Builder) reuse_as_plain_u8_array() []u8 {
-	res := []u8(b).clone()
-	b.trim(0)
-	return res
+	unsafe { b.flags.clear(.noslices) }
+	return *b
 }
 
 // free frees the memory of the builder.
