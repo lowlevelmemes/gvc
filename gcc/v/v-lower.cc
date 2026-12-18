@@ -1293,6 +1293,22 @@ param_by_ref (const Param &p)
    value that it refers to, as that of `mut p T` does, rather than the
    reference, as that of `p &T` does.  */
 
+/* Whether the parameter IDX of F, -1 for the receiver, borrows what is
+   passed to it by reference: one passed by reference, and a voidptr of
+   a V function, which, as with the official compiler, takes a variable
+   by its address.  */
+
+static bool
+param_borrows (FnInfo *f, const Param &p, int idx)
+{
+  if (param_by_ref (p))
+    return true;
+  if (f->is_c || idx < 0)
+    return false;
+  VType *pt = (size_t) idx < f->params.size () ? f->params[idx] : nullptr;
+  return pt && unalias (pt)->kind == TK_VOIDPTR;
+}
+
 static bool
 param_names_value (const Param &p)
 {
@@ -1850,7 +1866,7 @@ callee_keeps (EscapeScan &sc, Expr *call, int idx, bool need_by_ref)
       const Param *p = fn_param (f, idx);
       if (!p)
 	continue;
-      if ((need_by_ref || idx < 0) && !param_by_ref (*p))
+      if ((need_by_ref || idx < 0) && !param_borrows (f, *p, idx))
 	continue;
       if (fn_keeps_param (f, idx))
 	return true;
@@ -1995,7 +2011,8 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 	    for (FnInfo *cf : cands)
 	      {
 		const Param *p = fn_param (cf, (int) i);
-		if (!p || !param_by_ref (*p) || !fn_keeps_param (cf, (int) i))
+		if (!p || !param_borrows (cf, *p, (int) i)
+		    || !fn_keeps_param (cf, (int) i))
 		  continue;
 		if (!param_names_value (*p) && p->is_mut && b.direct)
 		  /* `mut p &T` takes the local's own storage.  */
@@ -2063,7 +2080,7 @@ type_fits (VType *p, VType *t, int depth = 0)
       pu = unalias (p);
     }
   if (has_type_param (pu) || pu->kind == TK_IFACE || pu->kind == TK_SUM
-      || pu->kind == TK_ERROR)
+      || pu->kind == TK_ERROR || pu->kind == TK_VOIDPTR)
     return true;
   if (p == t || pu == tu
       || (!pu->cname.empty () && pu->cname == tu->cname))

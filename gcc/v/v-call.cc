@@ -1119,6 +1119,47 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  ok = false;
 	  continue;
 	}
+      /* As with the official compiler, a V function's voidptr takes a
+	 variable, or a part of one, that is no reference by its address,
+	 as it does an array literal, and, in a generic function, a struct
+	 literal; for a struct, that is deprecated.  The push method of a
+	 Channel takes a literal too.  */
+      if (!f->is_c && unalias (pt)->kind == TK_VOIDPTR)
+	{
+	  Expr *x = strip_parens (a);
+	  bool push_lit = f->name == "push" && f->recv
+			  && unalias (f->recv)->name.size () >= 7
+			  && unalias (f->recv)->name.compare
+			       (unalias (f->recv)->name.size () - 7, 7,
+				"Channel") == 0
+			  && (x->kind == E_INT || x->kind == E_FLOAT
+			      || x->kind == E_BOOL || x->kind == E_CHAR
+			      || x->kind == E_STRING || x->kind == E_INTERP);
+	  if (push_lit)
+	    v = default_literal (v);
+	  VType *vu = unalias (v.type);
+	  bool val = vu->kind != TK_PTR && vu->kind != TK_VOIDPTR
+		     && vu->kind != TK_NIL && vu->kind != TK_FN
+		     && vu->kind != TK_CHAN && vu->kind != TK_THREAD
+		     && vu->kind != TK_INT_LIT && vu->kind != TK_FLOAT_LIT
+		     && !is_error (v.type);
+	  bool place = v.lvalue && (x->kind == E_IDENT
+				    || x->kind == E_SELECTOR
+				    || x->kind == E_INDEX);
+	  bool temp = (x->kind == E_ARRAY_LIT && vu->kind == TK_ARRAY)
+		      || (x->kind == E_STRUCT_INIT && !fc.subst.empty ())
+		      || push_lit;
+	  if (val && (place || temp))
+	    {
+	      if (vu->kind == TK_STRUCT && !fc.discard)
+		warning_at (a->loc, 0, "automatic %qs referencing into "
+			    "%<voidptr%> is deprecated; use %<foo(&x)%> "
+			    "instead of %<foo(x)%>", v.type->name.c_str ());
+	      tree pa = place ? addr_of (fc, v) : heap_box (fc, v).t;
+	      vec_safe_push (av, fold_convert (gcc_type (pt), pa));
+	      continue;
+	    }
+	}
       Value c = convert_to (fc, v, pt, a->loc,
 			    f->is_c ? "C argument" : "argument");
       if (!c.ok ())
