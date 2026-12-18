@@ -5562,6 +5562,17 @@ Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
   VType *ut = unalias (to);
+  /* Sum(v) of the variable of `$for v in Sum.variants`: the sum holding
+     the default of that variant, as with the official compiler.  */
+  if (arg->kind == E_IDENT && fc.ct.count (arg->name)
+      && fc.ct[arg->name].kind == "variant" && fc.ct[arg->name].type
+      && ut->kind == TK_SUM)
+    {
+      Value d = default_value (fc, fc.ct[arg->name].type, loc);
+      if (!d.ok ())
+	return d;
+      return convert_to (fc, d, to, loc);
+    }
   /* As with V's C back end, arithmetic on integers narrower than 32 bits
      is done in 32 bits: int(a + b) of two u8 does not wrap.  */
   if (ut->kind == TK_INT && arg->kind == E_INFIX
