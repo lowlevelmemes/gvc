@@ -2663,7 +2663,10 @@ lower_string_interp (FnCtx &fc, Expr *e)
 		    : format_value (fc, v, fmt, e->args[i]->loc);
 	  if (!s.ok ())
 	    return error_value ();
-	  parts.push_back (s.t);
+	  /* As with the official compiler, the parts are evaluated in
+	     order.  */
+	  parts.push_back (TREE_SIDE_EFFECTS (s.t) && !fc.discard
+			   ? save_to_tmp (fc, s.t) : s.t);
 	}
     }
   if (parts.empty ())

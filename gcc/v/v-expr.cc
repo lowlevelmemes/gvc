@@ -3280,6 +3280,11 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
 	a_want = bt0;
     }
   a = lower_expr (fc, e->a, a_want);
+  /* As with the official compiler, the left operand is evaluated before
+     the right one.  */
+  if (a.ok () && a.t && TREE_SIDE_EFFECTS (a.t) && !a.lvalue && !fc.discard
+      && a.type->kind != TK_VOID)
+    a.t = save_to_tmp (fc, a.t);
   VType *want = nullptr;
   if (a.ok ())
     {
@@ -3567,6 +3572,11 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   Value base = want_lvalue ? lower_lvalue (fc, e->a) : lower_expr (fc, e->a);
   if (!base.ok ())
     return error_value ();
+  /* As with the official compiler, what is indexed is evaluated before the
+     index.  */
+  if (!want_lvalue && !base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
+      && !fc.discard)
+    base.t = save_to_tmp (fc, base.t);
   /* Auto dereference pointers to arrays/maps/strings (not raw pointers).  */
   while (unalias (base.type)->kind == TK_PTR)
     {
