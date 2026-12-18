@@ -505,8 +505,26 @@ build_call_vec_v (tree fn, vec<tree, va_gc> *args)
 }
 
 tree
-build_alloc (tree size, bool noscan)
+build_alloc (tree size, bool noscan, tree type)
 {
+  /* An object of a TYPE aligned beyond what allocations are, as by
+     @[aligned], gets a block big enough to align it in, as with the
+     official compiler; the collector keeps it by the pointer into it.  */
+  unsigned HOST_WIDE_INT a = type ? TYPE_ALIGN_UNIT (type) : 0;
+  if (a > 16)
+    {
+      tree raw = build_call_n (rt (noscan ? "__v_alloc_noscan"
+				   : "__v_alloc"), 1,
+			       fold_convert (v_int_type (),
+					     size_binop (PLUS_EXPR, size,
+							 size_int (a - 1))));
+      tree ip = fold_convert (sizetype, raw);
+      tree r = fold_build2 (BIT_AND_EXPR, sizetype,
+			    fold_build2 (PLUS_EXPR, sizetype, ip,
+					 size_int (a - 1)),
+			    size_int (-(HOST_WIDE_INT) a));
+      return fold_convert (ptr_type_node, r);
+    }
   return build_call_n (rt (noscan ? "__v_alloc_noscan" : "__v_alloc"), 1,
 		       fold_convert (v_int_type (), size));
 }
@@ -2172,7 +2190,8 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
       tree p = fc.make_var (pt, name.c_str ());
       DECL_SOURCE_LOCATION (p) = loc;
       tree alloc = fold_convert (pt, build_alloc (TYPE_SIZE_UNIT (gt),
-						  !type_contains_pointers (t)));
+						  !type_contains_pointers (t),
+						  gt));
       fc.add (build2 (MODIFY_EXPR, pt, p, alloc));
       if (init)
 	fc.add (build2 (MODIFY_EXPR, gt, build_simple_mem_ref (p), init));

@@ -268,7 +268,7 @@ heap_box (FnCtx &fc, Value v)
   fc.add (build2 (MODIFY_EXPR, pt, p,
 		  fold_convert (pt, build_alloc (TYPE_SIZE_UNIT (gt),
 						 !type_contains_pointers
-						   (v.type)))));
+						   (v.type), gt))));
   fc.add (build2 (MODIFY_EXPR, gt, build_simple_mem_ref (p), v.t));
   return Value (p, ptr_to (v.type));
 }

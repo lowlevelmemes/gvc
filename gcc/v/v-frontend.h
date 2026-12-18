@@ -462,7 +462,7 @@ tree build_call_vec_v (tree fn, vec<tree, va_gc> *args);
 tree int_cst (VType *t, long long v);
 tree size_cst (long long v);
 tree isize_cst (long long v);
-tree build_alloc (tree size, bool noscan = false);
+tree build_alloc (tree size, bool noscan = false, tree type = NULL_TREE);
 tree build_heap_copy (tree value);
 tree zero_value (VType *t);
 std::string mangle_type (VType *t);
