@@ -1,0 +1,11 @@
+[RefPower{
+    value: 5
+}, RefPower{
+    value: 7
+}]
+[V{
+    value: 5
+}, V{
+    value: 7
+}]
+[12, 7]

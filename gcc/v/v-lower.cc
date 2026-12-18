@@ -4107,7 +4107,8 @@ value_to_tmp (FnCtx &fc, Value v)
 }
 
 static void lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le,
-				   Value *pre);
+				   Value *pre,
+				   Value *left = nullptr);
 
 static void
 lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
@@ -4248,11 +4249,22 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
       fc.push_scope ();
       le = pre_evaluate_indexes (fc, le);
       VType *lt = expr_static_type (fc, le);
+      /* The operator of a struct, which it overloads, takes the value
+	 that the place has before the value given it is evaluated, as
+	 with the official compiler.  */
+      Value left;
+      if (lt && unalias (lt)->kind == TK_STRUCT)
+	{
+	  left = lower_expr (fc, le);
+	  if (left.ok ())
+	    left = Value (save_to_tmp (fc, left.t), left.type);
+	}
       Value pre = lower_expr (fc, s->rhs[0], lt);
       if (pre.ok ())
 	{
 	  pre = value_to_tmp (fc, pre);
-	  lower_compound_assign (fc, s, le, &pre);
+	  lower_compound_assign (fc, s, le, &pre,
+				 left.ok () ? &left : nullptr);
 	}
       fc.pop_scope ();
       return;
@@ -4264,7 +4276,8 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
    is evaluated already if not null.  */
 
 static void
-lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre)
+lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
+		       Value *left)
 {
   TokKind op = compound_op (s->op);
   /* Map element: m[k] op= v.  */
@@ -4287,7 +4300,7 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre)
       atomic_update (fc, addr, lv.type, op, rhs, s->loc);
       return;
     }
-  Value res = build_binop (fc, op, cur, rhs, s->loc);
+  Value res = build_binop (fc, op, left ? *left : cur, rhs, s->loc);
   if (!res.ok ())
     return;
   /* x >>>= n keeps the type of x.  */
