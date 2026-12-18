@@ -3302,10 +3302,10 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       && is_numeric (b.type)
       && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
     a = lower_expr (fc, e->a, b.type);
-  /* An integer literal that the integer of the other operand of an
-     arithmetic operation, narrower than 32 bits, cannot hold stays a
-     literal, which makes it an operation of ints, as with the official
-     compiler.  */
+  /* An integer literal, or a constant declared with one, that the
+     integer of the other operand of an arithmetic operation, narrower
+     than 32 bits, cannot hold stays a literal, which makes it an operation
+     of ints, as with the official compiler.  */
   if (a.ok () && b.ok ()
       && (e->op == T_PLUS || e->op == T_MINUS || e->op == T_STAR
 	  || e->op == T_SLASH || e->op == T_PERCENT || e->op == T_AMP
@@ -3315,7 +3315,8 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
 	x = strip_parens (x);
 	if (x->kind == E_PREFIX && x->op == T_MINUS && x->a)
 	  x = strip_parens (x->a);
-	return x->kind == E_INT;
+	return x->kind == E_INT || x->kind == E_IDENT
+	       || (x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT);
       };
       auto widen = [&] (Expr *x, Value &side, const Value &other) {
 	VType *ou = unalias (other.type);
