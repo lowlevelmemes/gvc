@@ -288,6 +288,174 @@ trim_set (const std::string &s, const std::string &set, bool left, bool right)
   return s.substr (b, e - b);
 }
 
+/* Whether E, the initializer of an immutable local or a part of it, has
+   a value known at compile time, as the official V compiler takes it:
+   literals, enum values, constants and other such locals, and what `+`,
+   `==`, `!=`, `&&`, `||`, `!`, `in`, `.len` and the string methods make
+   of them.  M is the module of the names in E; LOCALS says whether they
+   may be locals (not in the initializer of a constant).  */
+
+static bool
+comptime_static (FnCtx &fc, Expr *e, Module *m, bool locals, int depth)
+{
+  if (!e || depth > 64)
+    return false;
+  switch (e->kind)
+    {
+    case E_INT:
+    case E_FLOAT:
+    case E_STRING:
+    case E_CHAR:
+    case E_BOOL:
+    case E_ENUM_VAL:
+    case E_NIL:
+    case E_NONE:
+      return true;
+    case E_PAREN:
+      return comptime_static (fc, e->a, m, locals, depth + 1);
+    case E_IDENT:
+      if (locals)
+	{
+	  if (fc.ct.count (e->name))
+	    return true;
+	  if (LocalVar *lv = fc.lookup_var (e->name))
+	    return !lv->is_mut && lv->init_expr && lv->init_expr != e
+		   && comptime_static (fc, lv->init_expr, m, true, depth + 1);
+	}
+      if (ConstInfo *c = find_const (m, e->name))
+	return c->decl && c->decl->value && c->decl->value != e
+	       && comptime_static (fc, c->decl->value, c->mod ? c->mod : m,
+				   false, depth + 1);
+      return false;
+    case E_SELECTOR:
+      {
+	if (e->name == "len")
+	  return comptime_static (fc, e->a, m, locals, depth + 1);
+	if (!e->a || e->a->kind != E_IDENT)
+	  return false;
+	if (locals && fc.ct.count (e->a->name))
+	  return e->name == "name" || e->name == "arg";
+	VType *t = nullptr;
+	if (is_type_expr (fc, e->a, &t))
+	  return t && unalias (t)->kind == TK_ENUM;
+	if (locals && fc.lookup_var (e->a->name))
+	  return false;
+	/* A constant of an imported module.  */
+	if (fc.file)
+	  {
+	    FileScope &fs = file_scope (fc.file);
+	    auto it = fs.aliases.find (e->a->name);
+	    if (it != fs.aliases.end ())
+	      if (ConstInfo *c = find_const (it->second, e->name))
+		return c->decl && c->decl->value
+		       && comptime_static (fc, c->decl->value,
+					   c->mod ? c->mod : it->second, false,
+					   depth + 1);
+	  }
+	return false;
+      }
+    case E_CALL:
+      {
+	static const char *const methods[] = {
+	  "starts_with", "ends_with", "contains", "count", "all_before",
+	  "all_after", "all_before_last", "all_after_last", "trim",
+	  "trim_left", "trim_right", "trim_space", "trim_string_left",
+	  "trim_string_right", "replace", "to_lower", "to_upper", "split",
+	  "split_any", "fields"
+	};
+	if (!e->a || e->a->kind != E_SELECTOR)
+	  return false;
+	bool known = false;
+	for (const char *x : methods)
+	  known |= e->a->name == x;
+	if (!known || !comptime_static (fc, e->a->a, m, locals, depth + 1))
+	  return false;
+	for (Expr *x : e->args)
+	  if (!comptime_static (fc, x, m, locals, depth + 1))
+	    return false;
+	return true;
+      }
+    case E_INFIX:
+      if (e->op == K_IN || e->op == T_NOT_IN)
+	{
+	  if (!comptime_static (fc, e->a, m, locals, depth + 1))
+	    return false;
+	  if (e->b && e->b->kind == E_ARRAY_LIT)
+	    {
+	      for (Expr *x : e->b->args)
+		if (!comptime_static (fc, x, m, locals, depth + 1))
+		  return false;
+	      return true;
+	    }
+	  return comptime_static (fc, e->b, m, locals, depth + 1);
+	}
+      if (e->op == T_PLUS || e->op == T_EQ || e->op == T_NE
+	  || e->op == T_AND || e->op == T_OR)
+	return comptime_static (fc, e->a, m, locals, depth + 1)
+	       && comptime_static (fc, e->b, m, locals, depth + 1);
+      return false;
+    case E_PREFIX:
+      return e->op == T_NOT && comptime_static (fc, e->a, m, locals,
+						depth + 1);
+    default:
+      return false;
+    }
+}
+
+/* The initializer of the immutable local that E names, if its value is
+   known at compile time (see comptime_static); not of a `$for'
+   variable.  */
+
+Expr *
+comptime_local_init (FnCtx &fc, Expr *e)
+{
+  if (!e || e->kind != E_IDENT || fc.ct.count (e->name))
+    return nullptr;
+  LocalVar *lv = fc.lookup_var (e->name);
+  if (!lv || lv->is_mut || !lv->init_expr || lv->init_expr == e
+      || !comptime_static (fc, lv->init_expr, fc.mod, true, 0))
+    return nullptr;
+  return lv->init_expr;
+}
+
+/* Whether the local at the root of E, an operand of a comparison in
+   a compile-time condition, if any, has a value known at compile time;
+   reports why not, in the words of the official V compiler.  */
+
+static bool
+comptime_operand_ok (FnCtx &fc, Expr *e)
+{
+  Expr *r = e;
+  for (;;)
+    if (r->kind == E_PAREN && r->a)
+      r = r->a;
+    else if (r->kind == E_SELECTOR && r->a)
+      r = r->a;
+    else if (r->kind == E_CALL && r->a && r->a->kind == E_SELECTOR
+	     && r->a->a)
+      r = r->a->a;
+    else
+      break;
+  if (r->kind != E_IDENT || fc.ct.count (r->name))
+    return true;
+  LocalVar *lv = fc.lookup_var (r->name);
+  if (!lv)
+    return true;
+  if (lv->is_mut)
+    {
+      error_at (r->loc, "%qs is mut and may have changed since its "
+		"definition", r->name.c_str ());
+      return false;
+    }
+  if (!comptime_local_init (fc, r))
+    {
+      error_at (r->loc, "definition of %qs is unknown at compile time",
+		r->name.c_str ());
+      return false;
+    }
+  return true;
+}
+
 /* The compile-time value of the string expression E: literals,
    reflection names and constants, and pure string method chains of
    them.  */
@@ -450,6 +618,9 @@ comptime_int (FnCtx &fc, Expr *e, long long &out)
 {
   if (!e)
     return false;
+  if (fc.ct_fold)
+    if (Expr *init = comptime_local_init (fc, e))
+      return comptime_int (fc, init, out);
   if (e->kind == E_SELECTOR && e->name == "len")
     {
       std::string s;
@@ -488,6 +659,77 @@ comptime_int (FnCtx &fc, Expr *e, long long &out)
   return false;
 }
 
+/* The compile-time value of E, a comparison: 1 or 0, or -1 if it has
+   none.  */
+
+static int
+eval_comptime_compare (FnCtx &fc, Expr *e)
+{
+  /* Comparisons of compile-time strings and integers.  */
+  std::string sa, sb;
+  if (comptime_string (fc, e->a, sa) && comptime_string (fc, e->b, sb))
+    {
+      int c = sa.compare (sb);
+      switch (e->op)
+	{
+	case T_EQ: return c == 0;
+	case T_NE: return c != 0;
+	case T_LT: return c < 0;
+	case T_GT: return c > 0;
+	case T_LE: return c <= 0;
+	default: return c >= 0;
+	}
+    }
+  long long ia, ib;
+  if (comptime_int (fc, e->a, ia) && comptime_int (fc, e->b, ib))
+    switch (e->op)
+      {
+      case T_EQ: return ia == ib;
+      case T_NE: return ia != ib;
+      case T_LT: return ia < ib;
+      case T_GT: return ia > ib;
+      case T_LE: return ia <= ib;
+      default: return ia >= ib;
+      }
+  if (e->op != T_EQ && e->op != T_NE)
+    return -1;
+  /* Comparisons of reflection strings/ints, and of other constants.  */
+  fc.push_stmts ();
+  Value a = lower_expr (fc, e->a);
+  Value b = lower_expr (fc, e->b, a.ok () ? a.type : nullptr);
+  fc.pop_stmts ();
+  if (!a.ok () || !b.ok ())
+    return -1;
+  tree ta = a.t, tb = b.t;
+  if (TREE_CODE (ta) == INTEGER_CST && TREE_CODE (tb) == INTEGER_CST)
+    return (tree_int_cst_equal (ta, tb) != 0) == (e->op == T_EQ);
+  if (TREE_CODE (ta) == REAL_CST && TREE_CODE (tb) == REAL_CST)
+    return (real_equal (TREE_REAL_CST_PTR (ta), TREE_REAL_CST_PTR (tb))
+	    == (e->op == T_EQ));
+  if (TREE_CODE (ta) == CONSTRUCTOR && TREE_CODE (tb) == CONSTRUCTOR
+      && unalias (a.type)->kind == TK_STRING)
+    {
+      /* Compare the literal texts.  */
+      tree pa = CONSTRUCTOR_ELT (ta, 0)->value;
+      tree pb = CONSTRUCTOR_ELT (tb, 0)->value;
+      STRIP_NOPS (pa);
+      STRIP_NOPS (pb);
+      if (TREE_CODE (pa) == ADDR_EXPR && TREE_CODE (pb) == ADDR_EXPR)
+	{
+	  tree sa = TREE_OPERAND (pa, 0), sb = TREE_OPERAND (pb, 0);
+	  if (TREE_CODE (sa) == STRING_CST && TREE_CODE (sb) == STRING_CST)
+	    {
+	      bool eq = TREE_STRING_LENGTH (sa) == TREE_STRING_LENGTH (sb)
+			&& memcmp (TREE_STRING_POINTER (sa),
+				   TREE_STRING_POINTER (sb),
+				   TREE_STRING_LENGTH (sa)) == 0;
+	      return eq == (e->op == T_EQ);
+	    }
+	}
+    }
+  return -1;
+}
+
 bool
 eval_comptime_cond (FnCtx &fc, Expr *e)
 {
@@ -509,74 +751,39 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
       if (e->op == T_EQ || e->op == T_NE || e->op == T_LT || e->op == T_GT
 	  || e->op == T_LE || e->op == T_GE)
 	{
-	  /* Comparisons of compile-time strings and integers.  */
-	  std::string sa, sb;
-	  if (comptime_string (fc, e->a, sa) && comptime_string (fc, e->b, sb))
+	  if (!comptime_operand_ok (fc, e->a)
+	      || !comptime_operand_ok (fc, e->b))
+	    return false;
+	  bool saved = fc.ct_fold;
+	  fc.ct_fold = true;
+	  int r = eval_comptime_compare (fc, e);
+	  fc.ct_fold = saved;
+	  if (r >= 0)
+	    return r;
+	  if (e->op == T_EQ || e->op == T_NE)
 	    {
-	      int c = sa.compare (sb);
-	      switch (e->op)
-		{
-		case T_EQ: return c == 0;
-		case T_NE: return c != 0;
-		case T_LT: return c < 0;
-		case T_GT: return c > 0;
-		case T_LE: return c <= 0;
-		default: return c >= 0;
-		}
+	      error_at (e->loc, "condition cannot be evaluated at compile time");
+	      return false;
 	    }
-	  long long ia, ib;
-	  if (comptime_int (fc, e->a, ia) && comptime_int (fc, e->b, ib))
-	    switch (e->op)
-	      {
-	      case T_EQ: return ia == ib;
-	      case T_NE: return ia != ib;
-	      case T_LT: return ia < ib;
-	      case T_GT: return ia > ib;
-	      case T_LE: return ia <= ib;
-	      default: return ia >= ib;
-	      }
-	}
-      if (e->op == T_EQ || e->op == T_NE)
-	{
-	  /* Comparisons of reflection strings/ints.  */
-	  fc.push_stmts ();
-	  Value a = lower_expr (fc, e->a);
-	  Value b = lower_expr (fc, e->b, a.ok () ? a.type : nullptr);
-	  fc.pop_stmts ();
-	  if (a.ok () && b.ok ())
-	    {
-	      tree ta = a.t, tb = b.t;
-	      if (TREE_CODE (ta) == INTEGER_CST && TREE_CODE (tb) == INTEGER_CST)
-		return (tree_int_cst_equal (ta, tb) != 0) == (e->op == T_EQ);
-	      if (TREE_CODE (ta) == CONSTRUCTOR && TREE_CODE (tb) == CONSTRUCTOR
-		  && unalias (a.type)->kind == TK_STRING)
-		{
-		  /* Compare the literal texts.  */
-		  tree pa = CONSTRUCTOR_ELT (ta, 0)->value;
-		  tree pb = CONSTRUCTOR_ELT (tb, 0)->value;
-		  STRIP_NOPS (pa);
-		  STRIP_NOPS (pb);
-		  if (TREE_CODE (pa) == ADDR_EXPR && TREE_CODE (pb) == ADDR_EXPR)
-		    {
-		      tree sa = TREE_OPERAND (pa, 0), sb = TREE_OPERAND (pb, 0);
-		      if (TREE_CODE (sa) == STRING_CST
-			  && TREE_CODE (sb) == STRING_CST)
-			{
-			  bool eq = TREE_STRING_LENGTH (sa)
-				    == TREE_STRING_LENGTH (sb)
-				    && memcmp (TREE_STRING_POINTER (sa),
-					       TREE_STRING_POINTER (sb),
-					       TREE_STRING_LENGTH (sa)) == 0;
-			  return eq == (e->op == T_EQ);
-			}
-		    }
-		}
-	    }
-	  error_at (e->loc, "condition cannot be evaluated at compile time");
-	  return false;
 	}
       break;
     case E_IDENT:
+      /* An immutable local of a bool known at compile time, if not named
+	 as a builtin flag, as with the official compiler.  */
+      if (!fc.ct.count (e->name) && fc.lookup_var (e->name))
+	{
+	  bool flag = true;
+	  comptime_ident_true (e->name, false, &flag);
+	  if (!flag)
+	    {
+	      if (Expr *init = comptime_local_init (fc, e))
+		return eval_comptime_cond (fc, init);
+	      error_at (e->loc, "cannot evaluate %<$if%> condition %qs at "
+			"compile time; use a runtime %<if%> instead",
+			e->name.c_str ());
+	      return false;
+	    }
+	}
       /* As with the official compiler, a constant of a bool known at
 	 compile time is that bool, as one made with $d.  */
       if (!fc.ct.count (e->name) && !fc.lookup_var (e->name)

@@ -217,6 +217,10 @@ public:
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
   bool discard = false;		/* Throw-away lowering (for typing).  */
+  /* Lowering a compile-time condition: the immutable locals whose values
+     are known at compile time stand for their initializers (see
+     comptime_local_init).  */
+  bool ct_fold = false;
   /* Lowering a call that the program does not write, as of str() in a
      string conversion.  */
   bool implicit_call = false;
@@ -570,6 +574,7 @@ void init_runtime_decls ();
 Value lower_comptime_call (FnCtx &fc, Expr *e, VType *expected);
 Value lower_at_ident (FnCtx &fc, Expr *e);
 bool eval_comptime_cond (FnCtx &fc, Expr *cond);
+Expr *comptime_local_init (FnCtx &fc, Expr *e);
 void lower_comptime_for (FnCtx &fc, Stmt *s);
 void lower_comptime_if (FnCtx &fc, Stmt *s);
 Value lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected);

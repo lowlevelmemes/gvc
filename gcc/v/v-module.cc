@@ -194,8 +194,10 @@ closure_thunks_p ()
 }
 
 bool
-comptime_ident_true (const std::string &n, bool is_custom)
+comptime_ident_true (const std::string &n, bool is_custom, bool *known)
 {
+  if (known)
+    *known = true;
   if (is_custom)
     {
       /* As with the official compiler, `new_int ?` holds where int is as
@@ -290,6 +292,8 @@ comptime_ident_true (const std::string &n, bool is_custom)
       || n == "new_int" || n == "vgc" || n == "race")
     return n == "new_int";
   /* Unknown identifiers are custom flags without `?'.  */
+  if (known)
+    *known = false;
   return comptime_ident_true (n, true);
 }
 

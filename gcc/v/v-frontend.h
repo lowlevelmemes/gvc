@@ -403,7 +403,8 @@ Module *find_module_for_file (FileUnit *fu);
 void collect_module_decls (Module *m);
 FileScope &file_scope (FileUnit *fu);
 bool eval_static_condition (Expr *e);
-bool comptime_ident_true (const std::string &name, bool is_custom);
+bool comptime_ident_true (const std::string &name, bool is_custom,
+			  bool *known = nullptr);
 std::string target_os_name ();
 bool closure_thunks_p ();
 

@@ -7290,6 +7290,12 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	r = Value (null_pointer_node, bt.nil);
       break;
     case E_IDENT:
+      if (fc.ct_fold)
+	if (Expr *init = comptime_local_init (fc, e))
+	  {
+	    r = lower_expr (fc, init, expected);
+	    break;
+	  }
       r = lower_ident (fc, e, expected);
       break;
     case E_AT:
