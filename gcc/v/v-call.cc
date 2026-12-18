@@ -937,17 +937,15 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	}
       if (any && total == np)
 	{
-	  size_t pi = 0;
+	  /* Each call giving several values is evaluated once, in order,
+	     into variables, whose values are then the arguments that it
+	     supplies, lowered as the others are, `mut` ones included.  */
+	  std::vector<Expr *> ex;
 	  for (size_t i = 0; i < na; i++)
 	    {
 	      if (widths[i] == 1)
 		{
-		  Value v = lower_expr (fc, args[i], f->params[pi]);
-		  v = convert_to (fc, v, f->params[pi], args[i]->loc, "argument");
-		  if (!v.ok ())
-		    return false;
-		  vec_safe_push (av, v.t);
-		  pi++;
+		  ex.push_back (args[i]);
 		  continue;
 		}
 	      Value v = lower_expr (fc, args[i]);
@@ -957,16 +955,22 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      tree fld = TYPE_FIELDS (TREE_TYPE (tmp));
 	      for (size_t k = 0; k < widths[i]; k++, fld = DECL_CHAIN (fld))
 		{
-		  Value e (build3 (COMPONENT_REF, TREE_TYPE (fld), tmp, fld,
-				   NULL_TREE), unalias (v.type)->elems[k]);
-		  Value c = convert_to (fc, e, f->params[pi], loc, "argument");
-		  if (!c.ok ())
-		    return false;
-		  vec_safe_push (av, c.t);
-		  pi++;
+		  static unsigned counter;
+		  std::string name = "__v_multi_" + std::to_string (counter++);
+		  VType *et = unalias (v.type)->elems[k];
+		  tree el = fc.tmp (TREE_TYPE (fld));
+		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (el), el,
+				  build3 (COMPONENT_REF, TREE_TYPE (fld), tmp,
+					  fld, NULL_TREE)));
+		  LocalVar *lv = fc.declare (name, et, el, false, args[i]->loc);
+		  lv->implicit = true;
+		  lv->used = true;
+		  Expr *id = new_expr (E_IDENT, args[i]->loc);
+		  id->name = name;
+		  ex.push_back (id);
 		}
 	    }
-	  return true;
+	  return lower_args (fc, f, ex, loc, av);
 	}
     }
   /* The arguments before those that may change what they read are
