@@ -668,6 +668,9 @@ Value
 to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 {
   VType *ui = unalias (iface);
+  /* A literal holds its default type: Value(7) holds an int.  */
+  if (v.type->kind == TK_INT_LIT || v.type->kind == TK_FLOAT_LIT)
+    v = default_literal (v);
   VType *vt = unalias (v.type);
   if (vt == ui)
     return Value (v.t, iface);
@@ -2670,8 +2673,11 @@ expr_static_type (FnCtx &fc, Expr *e)
   fc.push_stmts ();
   int saved_errors = errorcount;
   Value v;
+  std::string path;
   if (e->kind == E_IDENT || e->kind == E_SELECTOR || e->kind == E_INDEX
-      || (e->kind == E_PREFIX && e->op == T_STAR) || first_last_call (e))
+      || (e->kind == E_PREFIX && e->op == T_STAR) || first_last_call (e)
+      || (e->kind == E_OR && e->or_kind != OR_BLOCK
+	  && expr_path (e->a, path)))
     {
       /* Avoid diagnostics: lower quietly.  */
       if (e->kind == E_IDENT)
@@ -3130,6 +3136,28 @@ lower_lvalue (FnCtx &fc, Expr *e)
       }
     case E_INDEX:
       return apply_smartcast (fc, e, lower_index (fc, e, true));
+    case E_OR:
+      {
+	/* `x?` of an option X that a variable or a field holds is its
+	   value in place, as in `holder.values? << v`, after the check
+	   that propagates none.  */
+	std::string p;
+	if (e->or_kind != OR_BLOCK && expr_path (e->a, p))
+	  {
+	    Value o = lower_lvalue (fc, e->a);
+	    if (o.ok () && o.lvalue && unalias (o.type)->kind == TK_OPTION)
+	      {
+		Value chk = lower_expr (fc, e);
+		if (!chk.ok ())
+		  return chk;
+		Value d (component (o.t, "data"), unalias (o.type)->elem);
+		d.lvalue = true;
+		d.is_mut = o.is_mut;
+		return d;
+	      }
+	  }
+	return lower_expr (fc, e);
+      }
     case E_PAREN:
       return lower_lvalue (fc, e->a);
     case E_CALL:
@@ -5499,7 +5527,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		VType *at = unalias (arr.type);
 		bool many = false;
 		Expr *rhs = e->b;
-		if (rhs->kind == E_SPREAD)
+		bool spread = rhs->kind == E_SPREAD;
+		if (spread)
 		  {
 		    many = true;
 		    rhs = rhs->a;
@@ -5544,6 +5573,11 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    r = v;
 		    break;
 		  }
+		/* As with the official compiler, `a << ...x` of a value X
+		   that is no array appends it.  */
+		if (spread && unalias (v.type)->kind != TK_ARRAY
+		    && unalias (v.type)->kind != TK_FIXED)
+		  many = false;
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem)
 		    && unalias (at->elem)->kind != TK_IFACE)
