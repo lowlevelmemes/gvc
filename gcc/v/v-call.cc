@@ -380,6 +380,11 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
 	  unify (param->elems[i], ua->elems[i], out);
       break;
     case TK_STRUCT: case TK_SUM: case TK_IFACE: case TK_ALIAS:
+      /* A reference to an instance, as `mut` arguments may be, gives the
+	 instance's type arguments too.  */
+      if (param->generic_of && ua->kind == TK_PTR
+	  && unalias (ua->elem)->generic_of == param->generic_of)
+	ua = unalias (ua->elem);
       if (param->generic_of && ua->generic_of == param->generic_of)
 	for (size_t i = 0; i < param->elems.size () && i < ua->elems.size ();
 	     i++)
