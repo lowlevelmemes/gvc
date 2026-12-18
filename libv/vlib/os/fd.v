@@ -421,7 +421,23 @@ pub fn (mut m Mmap) release() {
 	m.close()
 }
 
-// Signal is a signal of the operating system.
+// The numbers of the signals that BSD systems, Darwin among them, number
+// otherwise than Linux.  Signals that they do not have are negative, so
+// that handling them fails instead of handling another signal.
+const signal_bus = $if macos || bsd { 10 } $else { 7 }
+const signal_usr1 = $if macos || bsd { 30 } $else { 10 }
+const signal_usr2 = $if macos || bsd { 31 } $else { 12 }
+const signal_stkflt = $if macos || bsd { -1 } $else { 16 }
+const signal_chld = $if macos || bsd { 20 } $else { 17 }
+const signal_cont = $if macos || bsd { 19 } $else { 18 }
+const signal_stop = $if macos || bsd { 17 } $else { 19 }
+const signal_tstp = $if macos || bsd { 18 } $else { 20 }
+const signal_urg = $if macos || bsd { 16 } $else { 23 }
+const signal_poll = $if macos || bsd { -2 } $else { 29 }
+const signal_pwr = $if macos || bsd { -3 } $else { 30 }
+const signal_sys = $if macos || bsd { 12 } $else { 31 }
+
+// Signal is a signal of the operating system, with its number there.
 pub enum Signal {
 	hup    = 1
 	int    = 2
@@ -429,31 +445,31 @@ pub enum Signal {
 	ill    = 4
 	trap   = 5
 	abrt   = 6
-	bus    = 7
+	bus    = signal_bus
 	fpe    = 8
 	kill   = 9
-	usr1   = 10
+	usr1   = signal_usr1
 	segv   = 11
-	usr2   = 12
+	usr2   = signal_usr2
 	pipe   = 13
 	alrm   = 14
 	term   = 15
-	stkflt = 16
-	chld   = 17
-	cont   = 18
-	stop   = 19
-	tstp   = 20
+	stkflt = signal_stkflt
+	chld   = signal_chld
+	cont   = signal_cont
+	stop   = signal_stop
+	tstp   = signal_tstp
 	ttin   = 21
 	ttou   = 22
-	urg    = 23
+	urg    = signal_urg
 	xcpu   = 24
 	xfsz   = 25
 	vtalrm = 26
 	prof   = 27
 	winch  = 28
-	poll   = 29
-	pwr    = 30
-	sys    = 31
+	poll   = signal_poll
+	pwr    = signal_pwr
+	sys    = signal_sys
 }
 
 // SignalHandler handles a signal.
@@ -498,32 +514,38 @@ pub fn is_main_thread() bool {
 }
 
 // sigint_to_signal_name returns the name of the signal number `si`, or
-// 'unknown'.
+// 'unknown': the numbers that all systems share, and on Linux its others.
 pub fn sigint_to_signal_name(si int) string {
-	return match si {
-		1 { 'SIGHUP' }
-		2 { 'SIGINT' }
-		3 { 'SIGQUIT' }
-		4 { 'SIGILL' }
-		5 { 'SIGTRAP' }
-		6 { 'SIGABRT' }
-		7 { 'SIGBUS' }
-		8 { 'SIGFPE' }
-		9 { 'SIGKILL' }
-		10 { 'SIGUSR1' }
-		11 { 'SIGSEGV' }
-		12 { 'SIGUSR2' }
-		13 { 'SIGPIPE' }
-		14 { 'SIGALRM' }
-		15 { 'SIGTERM' }
-		17 { 'SIGCHLD' }
-		18 { 'SIGCONT' }
-		19 { 'SIGSTOP' }
-		20 { 'SIGTSTP' }
-		21 { 'SIGTTIN' }
-		22 { 'SIGTTOU' }
-		else { 'unknown' }
+	match si {
+		1 { return 'SIGHUP' }
+		2 { return 'SIGINT' }
+		3 { return 'SIGQUIT' }
+		4 { return 'SIGILL' }
+		6 { return 'SIGABRT' }
+		8 { return 'SIGFPE' }
+		9 { return 'SIGKILL' }
+		11 { return 'SIGSEGV' }
+		13 { return 'SIGPIPE' }
+		14 { return 'SIGALRM' }
+		15 { return 'SIGTERM' }
+		else {}
 	}
+	$if linux {
+		match si {
+			10 { return 'SIGUSR1' }
+			12 { return 'SIGUSR2' }
+			17 { return 'SIGCHLD' }
+			18 { return 'SIGCONT' }
+			19 { return 'SIGSTOP' }
+			20 { return 'SIGTSTP' }
+			21 { return 'SIGTTIN' }
+			22 { return 'SIGTTOU' }
+			5 { return 'SIGTRAP' }
+			7 { return 'SIGBUS' }
+			else {}
+		}
+	}
+	return 'unknown'
 }
 
 @[typedef]
