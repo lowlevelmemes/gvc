@@ -5856,6 +5856,59 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Expr *x = e->a;
 	while (x->kind == E_PAREN)
 	  x = x->a;
+	/* &m[k] or { ... }: the address of the value in the map, or what
+	   the block gives when the key is missing, nil say, as with the
+	   official compiler.  */
+	if (x->kind == E_OR && x->or_kind == OR_BLOCK && x->a)
+	  {
+	    Expr *ix = strip_parens (x->a);
+	    VType *cu = nullptr;
+	    if (ix->kind == E_INDEX && ix->b && ix->b->kind != E_RANGE)
+	      {
+		VType *ct = expr_type_quiet (fc, ix->a);
+		cu = ct && !is_error (ct) ? unalias (ct) : nullptr;
+		while (cu && cu->kind == TK_PTR)
+		  cu = unalias (cu->elem);
+	      }
+	    if (cu && cu->kind == TK_MAP)
+	      {
+		if (!element_address_ok (fc, ix))
+		  return error_value ();
+		Value m = lower_expr (fc, ix->a);
+		if (!m.ok ())
+		  return m;
+		while (unalias (m.type)->kind == TK_PTR)
+		  m = deref (m);
+		Value key = lower_expr (fc, ix->b, cu->elem);
+		key = convert_to (fc, key, cu->elem, ix->b->loc);
+		if (!key.ok ())
+		  return key;
+		tree kp = map_key_ptr (fc, key, cu->elem);
+		VType *pt = ptr_to (cu->elem2);
+		tree pgt = gcc_type (pt);
+		tree res = fc.tmp (pgt);
+		fc.add (build2 (MODIFY_EXPR, pgt, res,
+				fold_convert (pgt,
+					      build_call_n (rt ("__v_map_get"),
+							    2, m.t, kp))));
+		fc.push_stmts ();
+		fc.push_scope ();
+		Value bv = lower_block_value (fc, x->block, pt, false);
+		fc.pop_scope ();
+		if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+		  {
+		    bv = convert_to (fc, bv, pt, x->loc);
+		    if (bv.ok ())
+		      fc.add (build2 (MODIFY_EXPR, pgt, res, bv.t));
+		  }
+		tree fail = fc.pop_stmts ();
+		fc.add (build3 (COND_EXPR, void_type_node,
+				build2 (EQ_EXPR, boolean_type_node, res,
+					build_int_cst (pgt, 0)),
+				fail, build_empty_stmt (x->loc)));
+		return Value (res, pt);
+	      }
+	  }
 	/* As with the official compiler, & of the name of a function taken
 	   as a voidptr is the function, as in C, rather than the address
 	   of a copy of it.  */
