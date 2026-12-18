@@ -1081,6 +1081,12 @@ comptime_subject_type (FnCtx &fc, Expr *e)
       if (lv)
 	return lv->type;
     }
+  /* `field.typ` of an outer `$for`: the type of the field, as in
+     `$for v in field.typ.variants`.  */
+  if (e->kind == E_SELECTOR && e->a && e->a->kind == E_IDENT
+      && fc.ct.count (e->a->name))
+    if (VType *rt = comptime_type_of (fc, e))
+      return rt;
   fc.push_stmts ();
   Value v = lower_expr (fc, e);
   fc.pop_stmts ();
