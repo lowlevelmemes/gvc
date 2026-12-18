@@ -820,6 +820,42 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      vec_safe_push (av, addr_of (fc, Value (tmp, pt)));
 	      continue;
 	    }
+	  /* As with the official compiler, a `mut` argument may be an array
+	     or map literal, or what a call gives: a value of its own, on the
+	     heap, as the callee may keep a reference to it; but not a struct
+	     literal.  */
+	  if (ax->kind == E_STRUCT_INIT && !f->is_c)
+	    {
+	      error_at (a->loc, "cannot pass a struct initialization as "
+			"%<mut%>, you may want to use a variable %<mut var := "
+			"%s{....}%>", pt->name.c_str ());
+	      ok = false;
+	      continue;
+	    }
+	  if (ax->kind == E_ARRAY_LIT || ax->kind == E_ARRAY_INIT
+	      || ax->kind == E_MAP_LIT || ax->kind == E_CALL)
+	    {
+	      Value tv = lower_expr (fc, ax, pt);
+	      if (!tv.ok ())
+		{
+		  ok = false;
+		  continue;
+		}
+	      if (unalias (tv.type)->kind == TK_PTR
+		  && unalias (unalias (tv.type)->elem) == unalias (pt))
+		{
+		  vec_safe_push (av, tv.t);
+		  continue;
+		}
+	      tv = convert_to (fc, tv, pt, a->loc, "argument");
+	      if (!tv.ok ())
+		{
+		  ok = false;
+		  continue;
+		}
+	      vec_safe_push (av, heap_box (fc, tv).t);
+	      continue;
+	    }
 	  /* `mut a[1..]`: the slice refers to the elements of A.  */
 	  Value v = is_slice_expr (a) ? lower_slice_view (fc, a)
 				      : lower_lvalue (fc, a);
