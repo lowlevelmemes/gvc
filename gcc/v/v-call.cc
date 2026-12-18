@@ -2705,6 +2705,25 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 			  build2 (MODIFY_EXPR, TREE_TYPE (res), res, okv.t),
 			  chain);
 	}
+      if (!is_str && u->en->is_flag)
+	{
+	  /* As with the official compiler, any combination of the flags,
+	     none included.  */
+	  unsigned HOST_WIDE_INT mask = 0;
+	  for (auto val : u->en->values)
+	    mask |= (unsigned HOST_WIDE_INT) val;
+	  tree xi = fold_convert (gcc_type (bt.u64), x);
+	  Value okv = wrap_option (fc, Value (fold_convert (gt, x), t), rt_,
+				   call->loc);
+	  chain = build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node,
+				  build2 (BIT_AND_EXPR, gcc_type (bt.u64), xi,
+					  build_int_cst (gcc_type (bt.u64),
+							 ~mask)),
+				  build_int_cst (gcc_type (bt.u64), 0)),
+			  build2 (MODIFY_EXPR, TREE_TYPE (res), res, okv.t),
+			  chain);
+	}
       if (is_str && u->en->is_flag)
 	{
 	  /* The empty string is the zero flag value.  */
