@@ -2562,8 +2562,12 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
 	       bool is_mut, location_t loc)
 {
   tree gt = gcc_type (t);
+  /* A @[heap] struct lives on the heap, as V's documentation has it.  */
+  VType *ut = unalias (t);
+  bool heap_struct = ut && ut->kind == TK_STRUCT && ut->st && ut->st->is_heap;
   if (name != "_" && t->kind != TK_VOID
-      && (is_heap_local (name, t) || (is_mut && may_back_iface (t))))
+      && (is_heap_local (name, t) || (is_mut && may_back_iface (t))
+	  || heap_struct))
     {
       /* The address of this local escapes: keep it on the heap.  */
       tree pt = build_pointer_type (gt);
