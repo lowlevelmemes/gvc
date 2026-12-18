@@ -3123,7 +3123,38 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 static bool
 same_type (VType *a, VType *b)
 {
-  return a == b || unalias (a) == unalias (b);
+  if (a == b || unalias (a) == unalias (b))
+    return true;
+  VType *ua = unalias (a), *ub = unalias (b);
+  if (ua->kind != ub->kind)
+    return false;
+  /* As with the official compiler, function types are the same whatever
+     aliases name them and their parts, and so are options and results
+     of them.  */
+  if (ua->kind == TK_FN)
+    {
+      bool unsafe_ab = false, unsafe_ba = false;
+      return fn_types_compatible (ua, ub, &unsafe_ab)
+	     && fn_types_compatible (ub, ua, &unsafe_ba) && !unsafe_ab
+	     && !unsafe_ba;
+    }
+  /* In an option or a result, the official compiler takes the types of
+     their parameters and results as they are named.  */
+  if ((ua->kind == TK_OPTION || ua->kind == TK_RESULT) && ua->elem
+      && ub->elem)
+    {
+      VType *ea = unalias (ua->elem), *eb = unalias (ub->elem);
+      if (ea->kind != TK_FN || eb->kind != TK_FN)
+	return same_type (ua->elem, ub->elem);
+      if (ea->params.size () != eb->params.size () || ea->ret != eb->ret
+	  || ea->param_mut != eb->param_mut)
+	return false;
+      for (size_t i = 0; i < ea->params.size (); i++)
+	if (ea->params[i] != eb->params[i])
+	  return false;
+      return true;
+    }
+  return false;
 }
 
 bool
