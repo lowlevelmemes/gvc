@@ -2355,7 +2355,6 @@ sort_compare_fn (FnCtx &fc, VType *et, Expr *cond, bool desc_default)
 static Value
 thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc)
 {
-  (void) loc;
   tree hdr = make_node (RECORD_TYPE);
   tree f_th = build_decl (UNKNOWN_LOCATION, FIELD_DECL,
 			  get_identifier ("th"), ptr_type_node);
@@ -2372,6 +2371,11 @@ thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc)
   TYPE_FIELDS (hdr) = fields;
   layout_type (hdr);
   tree h = save_to_tmp (fc, fold_convert (build_pointer_type (hdr), handle));
+  /* As the official compiler, a handle of no thread is an error.  */
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node, h, null_pointer_node),
+		  build_panic ("unable to join thread", loc),
+		  build_empty_stmt (loc)));
   fc.add (build_call_n (rt ("__v_thread_join"), 1,
 			build3 (COMPONENT_REF, ptr_type_node,
 				build_simple_mem_ref (h), f_th, NULL_TREE)));

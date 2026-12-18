@@ -247,7 +247,10 @@ void
 __v_thread_join (void *th)
 {
   v_thread *t = (v_thread *) th;
-  if (!t || t->joined)
+  /* As the official compiler, a handle of no thread is an error.  */
+  if (!t)
+    __v_panic_cstr ("unable to join thread");
+  if (t->joined)
     return;
   g_thread_join (t->handle);
   t->joined = true;
