@@ -3296,6 +3296,35 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       && is_numeric (b.type)
       && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
     a = lower_expr (fc, e->a, b.type);
+  /* An integer literal that the integer of the other operand of an
+     arithmetic operation, narrower than 32 bits, cannot hold stays a
+     literal, which makes it an operation of ints, as with the official
+     compiler.  */
+  if (a.ok () && b.ok ()
+      && (e->op == T_PLUS || e->op == T_MINUS || e->op == T_STAR
+	  || e->op == T_SLASH || e->op == T_PERCENT || e->op == T_AMP
+	  || e->op == T_PIPE || e->op == T_CARET))
+    {
+      auto int_lit_expr = [] (Expr *x) {
+	x = strip_parens (x);
+	if (x->kind == E_PREFIX && x->op == T_MINUS && x->a)
+	  x = strip_parens (x->a);
+	return x->kind == E_INT;
+      };
+      auto widen = [&] (Expr *x, Value &side, const Value &other) {
+	VType *ou = unalias (other.type);
+	if (!int_lit_expr (x) || ou->kind != TK_INT || ou->bits >= 32
+	    || ou->is_rune)
+	  return;
+	Value raw = lower_expr (fc, x, nullptr);
+	if (raw.ok () && raw.type->kind == TK_INT_LIT
+	    && TREE_CODE (raw.t) == INTEGER_CST
+	    && !int_fits_type_p (raw.t, gcc_type (other.type)))
+	  side = raw;
+      };
+      widen (e->b, b, a);
+      widen (e->a, a, b);
+    }
   /* As V's documentation has it, comparing a reference to an enum with an
      enum value reads the referenced value.  */
   if ((e->op == T_EQ || e->op == T_NE) && a.ok () && b.ok ())
@@ -4562,6 +4591,17 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     calc = bt.i64;
   else if (ct->kind == TK_FLOAT_LIT)
     calc = bt.f64;
+  /* As with the official compiler, an integer literal that the integer of
+     the other operand, narrower than 32 bits, cannot hold makes it an
+     operation of ints: 300 + u8(120) is 420.  */
+  else if (unalias (ct)->kind == TK_INT && unalias (ct)->bits < 32)
+    {
+      Value *l = ta->kind == TK_INT_LIT ? &a
+		 : tb->kind == TK_INT_LIT ? &b : nullptr;
+      if (l && TREE_CODE (l->t) == INTEGER_CST
+	  && !int_fits_type_p (l->t, gcc_type (ct)))
+	calc = bt.int_;
+    }
   a = convert_to (fc, a, calc, loc);
   b = convert_to (fc, b, calc, loc);
   if (!a.ok () || !b.ok ())
