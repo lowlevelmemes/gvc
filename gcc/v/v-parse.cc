@@ -1415,10 +1415,16 @@ Parser::parse_interface_body (InterfaceDecl *id)
 	  continue;
 	}
       location_t l = loc ();
-      /* Embedded interface.  */
-      if (at (T_NAME) && is_upper_name (cur ().val)
-	  && (peek ().nl_before || peek_kind () == T_RBRACE
-	      || peek_kind () == T_DOT))
+      /* Embedded interface, of this module or another one.  */
+      bool qualified_embed
+	= at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
+	  && peek_kind (2) == T_NAME && pos_ + 3 < toks_.size ()
+	  && is_upper_name (toks_[pos_ + 2].val)
+	  && (toks_[pos_ + 3].nl_before || toks_[pos_ + 3].kind == T_RBRACE);
+      if (qualified_embed
+	  || (at (T_NAME) && is_upper_name (cur ().val)
+	      && (peek ().nl_before || peek_kind () == T_RBRACE
+		  || peek_kind () == T_DOT)))
 	{
 	  id->embeds.push_back (parse_type ());
 	  continue;
@@ -3916,6 +3922,16 @@ Parser::parse_primary ()
 	}
       return parse_match_expr ();
     case K_SELECT:
+      /* As `match(...)`, `select(...)` calls a function named select.  */
+      if (peek_kind () == T_LPAREN
+	  && LOCATION_LINE (peek ().loc) == LOCATION_LINE (l)
+	  && LOCATION_COLUMN (peek ().loc) == LOCATION_COLUMN (l) + 6)
+	{
+	  Expr *e = new_expr (E_IDENT, l);
+	  e->name = "select";
+	  next ();
+	  return e;
+	}
       return parse_select_expr ();
     case K_LOCK:
     case K_RLOCK:
