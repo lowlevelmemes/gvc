@@ -2649,8 +2649,21 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	      return call_fn (fc, em, &conv, e->args, loc, expected, e);
 	    }
 	}
-      /* A field holding a function.  */
+      /* A field holding a function, or as with the official compiler, a
+	 reference to one, or an option of one that a condition narrows to
+	 the function.  */
       Value fv = field_access (fc, recv, mname, loc, true);
+      while (fv.ok () && unalias (fv.type)->kind == TK_PTR
+	     && unalias (fv.type)->elem
+	     && (unalias (unalias (fv.type)->elem)->kind == TK_FN
+		 || unalias (unalias (fv.type)->elem)->kind == TK_PTR))
+	fv = deref (fv);
+      std::string fpath;
+      if (fv.ok () && unalias (fv.type)->kind == TK_OPTION
+	  && unalias (fv.type)->elem
+	  && unalias (unalias (fv.type)->elem)->kind == TK_FN
+	  && expr_path (e->a, fpath) && fc.find_cast (fpath))
+	fv = lower_expr (fc, e->a);
       if (fv.ok () && unalias (fv.type)->kind == TK_FN)
 	return call_fn_value (fc, fv, e->args, loc);
       /* Generic str() for any type.  */
