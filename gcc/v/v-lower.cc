@@ -3860,6 +3860,20 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    break;
 	  }
 	Value v;
+	/* As with the official compiler, a function that returns an option
+	   of several values returns none when all of them are none.  */
+	bool all_none = s->rhs.size () > 1
+			&& unalias (rt_)->kind == TK_OPTION;
+	for (Expr *x : s->rhs)
+	  if (all_none && strip_parens (x)->kind != E_NONE)
+	    all_none = false;
+	if (all_none)
+	  {
+	    Stmt one = *s;
+	    one.rhs.assign (1, s->rhs[0]);
+	    lower_stmt (fc, &one);
+	    break;
+	  }
 	if (s->rhs.size () > 1)
 	  {
 	    /* Multiple return values.  */
