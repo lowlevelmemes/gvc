@@ -1,0 +1,12 @@
+4.5
+[4.5, 4.5]
+f64
+four
+ShadowPair[string, i64]{
+    first: 'x'
+    second: 4
+}
+4
+C{
+    n: 2
+}

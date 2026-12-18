@@ -1913,13 +1913,27 @@ register_fn (Module *m, FnDecl *fd)
 	  /* The type parameters of the receiver, also inside structured
 	     patterns: Expect[[]T], Expect[map[K]V].  */
 	  std::vector<std::string> found;
+	  /* As V's documentation has it, the type parameters of a generic
+	     declaration take precedence over types of their names.  */
+	  std::vector<std::string> declared;
+	  if (VType *bt_ = lookup_type_name (rt->mod, rt->name, ctx, rt->loc,
+					     true))
+	    if (bt_->is_generic_template)
+	      declared = bt_->generic_params;
+	  auto declared_p = [&] (const std::string &n) {
+	    for (auto &d : declared)
+	      if (d == n)
+		return true;
+	    return false;
+	  };
 	  std::function<void (TypeRef *)> collect = [&] (TypeRef *a) {
 	    if (!a)
 	      return;
 	    if (a->kind == TR_NAME && a->mod.empty () && a->args.empty ()
 		&& a->name.size () <= 2 && a->name[0] >= 'A'
 		&& a->name[0] <= 'Z'
-		&& !lookup_type_name ("", a->name, ctx, a->loc, true))
+		&& (declared_p (a->name)
+		    || !lookup_type_name ("", a->name, ctx, a->loc, true)))
 	      {
 		for (auto &g : found)
 		  if (g == a->name)
