@@ -233,6 +233,10 @@ fn_type (const std::vector<VType *> &params, const std::vector<bool> &muts,
       if (variadic && i + 1 == params.size ())
 	name += "..." + (params[i]->elem ? params[i]->elem->name
 			 : params[i]->name);
+      /* As with the official compiler, the name of a reference parameter
+	 drops one `&`: `fn (Note, f32) f32` for `fn (&Note, f32) f32`.  */
+      else if (params[i]->kind == TK_PTR && params[i]->elem && !m)
+	name += params[i]->elem->name;
       else
 	name += params[i]->name;
       cname += "_" + params[i]->cname + (m ? "_mut" : "");

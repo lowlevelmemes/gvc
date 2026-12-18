@@ -1,0 +1,6 @@
+fn (Note, f32) f32
+fn (Note, f32) f32
+fn (mut Note, int) &int
+fn ([]&Note, map[string]&int) ?&Note
+fn (&Note)
+false

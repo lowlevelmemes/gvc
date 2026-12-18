@@ -1025,7 +1025,9 @@ type_index_cst (VType *t)
 	return isize_cst (it->second + (depth << 16));
     }
   unsigned h = 0;
-  std::string tn = t ? t->name : "";
+  /* That of a function type, whose name does not tell all of its
+     parameters apart, is one of its C name.  */
+  std::string tn = !t ? "" : t->kind == TK_FN ? t->cname : t->name;
   for (char ch : tn)
     h = h * 31 + (unsigned char) ch;
   return isize_cst (h & 0x7fffffff);
