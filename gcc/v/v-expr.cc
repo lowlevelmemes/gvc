@@ -4656,16 +4656,20 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     {
       /* As with the official V compiler, == and != on references to
 	 structs, sums and interfaces compare what they refer to, but for
-	 immutable reference parameters and receivers, which compare by
-	 address, as V's documentation says, and addresses taken with `&`,
-	 unless the type defines ==; index(), `in` and the equality of
-	 arrays compare references by address.  */
+	 immutable reference parameters and receivers of structs, which
+	 compare by address, as V's documentation says, and addresses taken
+	 with `&`, unless the type defines ==; index(), `in` and the
+	 equality of arrays compare references by address.  */
       VType *ta = unalias (a.type), *tb = unalias (b.type);
       /* An address taken with `&` of a place compares as an address.  */
       auto taken = [] (const Value &v) {
 	Expr *x = strip_parens (v.src);
-	return x && x->kind == E_PREFIX && x->op == T_AMP && x->a
-	       && strip_parens (x->a)->kind != E_STRUCT_INIT;
+	if (!x || x->kind != E_PREFIX || x->op != T_AMP || !x->a)
+	  return false;
+	Expr *p = strip_parens (x->a);
+	return p->kind == E_IDENT || p->kind == E_SELECTOR
+	       || p->kind == E_INDEX
+	       || (p->kind == E_PREFIX && p->op == T_STAR);
       };
       /* As with the official compiler, references to options of such
 	 references compare what those refer to when both hold one.  */
@@ -4711,7 +4715,8 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 	  && unalias (ta->elem) == unalias (tb->elem)
 	  /* A == of the type is used even then, as V's documentation
 	     has it.  */
-	  && ((!a.ref_param && !b.ref_param && !taken (a) && !taken (b))
+	  && (((!(a.ref_param || b.ref_param) || pe->kind != TK_STRUCT)
+	       && !taken (a) && !taken (b))
 	      || operator_method (ta->elem, "=="))
 	  && !integer_zerop (tree_strip_nop_conversions (a.t))
 	  && !integer_zerop (tree_strip_nop_conversions (b.t)))
