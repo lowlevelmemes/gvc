@@ -341,6 +341,7 @@ void __v_mutex_rlock (void *m);
 void __v_mutex_runlock (void *m);
 void __v_mutex_unlock_any (void *m);
 void __v_mutex_lock_many (v_int n, void **mtxs, int *reads);
+void __v_mutex_unlock_many (v_int n, void **mtxs, int *reads);
 void *__v_chan_new (v_int esize, v_int cap);
 int __v_chan_push (void *ch, const void *elem);
 int __v_chan_pop (void *ch, void *out);

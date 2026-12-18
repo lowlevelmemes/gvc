@@ -362,7 +362,9 @@ __v_mutex_unlock_any (void *p)
 /* Lock the N mutexes MTXS of a lock statement, for reading where READS
    has it, in the order of their addresses, so that statements that lock
    the same objects in other orders cannot deadlock, as with the official
-   V compiler.  */
+   V compiler.  A mutex that several objects share, as objects that alias
+   the same shared value do, is locked once, for writing if any of them
+   is; its other entries become null, which __v_mutex_unlock_many skips.  */
 
 void
 __v_mutex_lock_many (v_int n, void **mtxs, int *reads)
@@ -378,12 +380,38 @@ __v_mutex_lock_many (v_int n, void **mtxs, int *reads)
 	reads[j] = reads[j - 1];
 	reads[j - 1] = r;
       }
+  for (v_int i = 1, k = 0; i < n; i++)
+    if (mtxs[i] == mtxs[k])
+      {
+	reads[k] = reads[k] && reads[i];
+	mtxs[i] = NULL;
+      }
+    else
+      k = i;
   for (v_int i = 0; i < n; i++)
     {
+      if (!mtxs[i])
+	continue;
       if (reads[i])
 	__v_mutex_rlock (mtxs[i]);
       else
 	__v_mutex_lock (mtxs[i]);
+    }
+}
+
+/* Unlock what __v_mutex_lock_many locked, with the arrays it left.  */
+
+void
+__v_mutex_unlock_many (v_int n, void **mtxs, int *reads)
+{
+  for (v_int i = n; i-- > 0;)
+    {
+      if (!mtxs[i])
+	continue;
+      if (reads[i])
+	__v_mutex_runlock (mtxs[i]);
+      else
+	__v_mutex_unlock (mtxs[i]);
     }
 }
 

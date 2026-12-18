@@ -188,6 +188,7 @@ static const RtDecl rt_table[] = {
   { "__v_mutex_rlock", "V:P" },
   { "__v_mutex_runlock", "V:P" },
   { "__v_mutex_lock_many", "V:IPP" },
+  { "__v_mutex_unlock_many", "V:IPP" },
   { "__v_chan_new", "P:II" },
   { "__v_chan_push", "i:PP" },
   { "__v_chan_pop", "i:PP" },

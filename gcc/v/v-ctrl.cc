@@ -2061,13 +2061,13 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
 			      : "__v_mutex_lock"), 1,
 			  component (build_simple_mem_ref (locks[0].blk),
 				     "mtx")));
-  else if (locks.size () > 1)
+  tree mt = NULL_TREE, rt_ = NULL_TREE;
+  if (locks.size () > 1)
     {
       /* In the order of their addresses, as the run time takes them.  */
-      tree mt = fc.tmp (build_array_type_nelts (ptr_type_node,
-						locks.size ()));
-      tree rt_ = fc.tmp (build_array_type_nelts (integer_type_node,
-						 locks.size ()));
+      mt = fc.tmp (build_array_type_nelts (ptr_type_node, locks.size ()));
+      rt_ = fc.tmp (build_array_type_nelts (integer_type_node,
+					     locks.size ()));
       v_mark_addressable (mt);
       v_mark_addressable (rt_);
       for (size_t i = 0; i < locks.size (); i++)
@@ -2107,11 +2107,20 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
   fc.pop_scope ();
   tree body = fc.pop_stmts ();
   tree unlock = alloc_stmt_list ();
-  for (auto it = locks.rbegin (); it != locks.rend (); ++it)
+  if (mt)
+    /* What the run time locked, once for a value that several of the
+       objects share.  */
     append_to_statement_list_force
-      (build_call_n (rt (it->read ? "__v_mutex_runlock" : "__v_mutex_unlock"),
-		     1, component (build_simple_mem_ref (it->blk), "mtx")),
-       &unlock);
+      (build_call_n (rt ("__v_mutex_unlock_many"), 3,
+		     isize_cst (locks.size ()), build_fold_addr_expr (mt),
+		     build_fold_addr_expr (rt_)), &unlock);
+  else
+    for (auto it = locks.rbegin (); it != locks.rend (); ++it)
+      append_to_statement_list_force
+	(build_call_n (rt (it->read ? "__v_mutex_runlock"
+			   : "__v_mutex_unlock"),
+		       1, component (build_simple_mem_ref (it->blk), "mtx")),
+	 &unlock);
   fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, body, unlock));
   if (res)
     return Value (res, v.type);
@@ -3065,7 +3074,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       if (it != named.end ())
 	{
 	  VType *sh = unalias (f.type);
-	  if (sh->kind == TK_SHARED)
+	  tree sblk;
+	  std::string sname;
+	  if (sh->kind == TK_SHARED
+	      && shared_block (fc, strip_parens (it->second), &sblk, &sname)
+	      && TYPE_MAIN_VARIANT (TREE_TYPE (sblk))
+		 == TYPE_MAIN_VARIANT (gcc_type (f.type)))
+	    /* Another shared value of the type: the field shares it, as
+	       with the official compiler.  */
+	    v = Value (sblk, f.type);
+	  else if (sh->kind == TK_SHARED)
 	    {
 	      /* A shared field gets a lock of its own.  */
 	      v = lower_expr (fc, it->second, sh->elem);
