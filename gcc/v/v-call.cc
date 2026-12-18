@@ -2022,6 +2022,13 @@ call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
 	       location_t loc)
 {
   VType *ft = unalias (fv.type);
+  /* As with the official compiler, a reference to a function is not
+     called as it is.  */
+  if (ft->kind == TK_PTR && ft->elem && unalias (ft->elem)->kind == TK_FN)
+    {
+      error_at (loc, "function pointer must be undereferenced first");
+      return error_value ();
+    }
   if (ft->kind != TK_FN)
     {
       error_at (loc, "cannot call a value of type %qs", fv.type->name.c_str ());
@@ -2305,6 +2312,22 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *callee = e->a;
   location_t loc = e->loc;
+  /* `(&f)()` of a function calls it, as in C, as with the official
+     compiler.  */
+  {
+    Expr *x = strip_parens (callee);
+    if (x && x->kind == E_PREFIX && x->op == T_AMP && x->a)
+      {
+	Expr *f = strip_parens (x->a);
+	if (f->kind == E_IDENT && !fc.lookup_var (f->name) && fc.mod
+	    && !find_global (fc.mod, f->name) && !find_const (fc.mod, f->name))
+	  {
+	    VType *ft = expr_type_quiet (fc, f);
+	    if (ft && unalias (ft)->kind == TK_FN)
+	      callee = e->a = f;
+	  }
+      }
+  }
   if (!cast_call_p (fc, e))
     for (Expr *arg : e->args)
       mark_call_borrow (fc, arg);

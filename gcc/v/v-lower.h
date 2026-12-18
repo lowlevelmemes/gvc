@@ -466,6 +466,7 @@ tree locked_shared (FnCtx &fc, const std::string &name);
 bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 			  bool *is_array = nullptr);
 bool refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what);
+GlobalInfo *find_global (Module *m, const std::string &name);
 Value with_shared_locked (FnCtx &fc, tree blk, const std::string &name,
 			  bool read, const std::function<Value ()> &lower);
 Value smartcast_value (FnCtx &fc, Value v, const SmartCast &c);

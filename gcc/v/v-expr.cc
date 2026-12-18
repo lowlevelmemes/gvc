@@ -3509,6 +3509,15 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       if (bu && bu->kind == TK_ENUM)
 	a_want = bt0;
     }
+  /* `&f == p` of a function F and a voidptr P: F, as with the official
+     compiler (see lower_prefix).  */
+  if (!a_want && la->kind == E_PREFIX && la->op == T_AMP
+      && (e->op == T_EQ || e->op == T_NE))
+    {
+      VType *bt0 = expr_type_quiet (fc, e->b);
+      if (bt0 && unalias (bt0)->kind == TK_VOIDPTR)
+	a_want = bt0;
+    }
   a = lower_expr (fc, e->a, a_want);
   /* As with the official compiler, the left operand is evaluated before
      the right one.  */
@@ -5794,6 +5803,18 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Expr *x = e->a;
 	while (x->kind == E_PAREN)
 	  x = x->a;
+	/* As with the official compiler, & of the name of a function taken
+	   as a voidptr is the function, as in C, rather than the address
+	   of a copy of it.  */
+	if (x->kind == E_IDENT && expected
+	    && unalias (expected)->kind == TK_VOIDPTR
+	    && !fc.lookup_var (x->name) && fc.mod
+	    && !find_global (fc.mod, x->name) && !find_const (fc.mod, x->name))
+	  {
+	    VType *xt = expr_type_quiet (fc, x);
+	    if (xt && unalias (xt)->kind == TK_FN)
+	      return lower_expr (fc, x, expected);
+	  }
 	/* &Type(expr): a pointer cast.  */
 	if (x->kind == E_CALL && x->args.size () == 1 && x->a)
 	  {
