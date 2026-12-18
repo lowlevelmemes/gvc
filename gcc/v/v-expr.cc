@@ -3583,6 +3583,10 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
       if (!v.ok ())
 	return error_value ();
       lo = v.t;
+      /* As with the official compiler, the bounds are evaluated from left
+	 to right.  */
+      if (range->b && TREE_SIDE_EFFECTS (lo) && !fc.discard)
+	lo = save_to_tmp (fc, lo);
     }
   if (range->b)
     {
@@ -3694,6 +3698,13 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   if (!want_lvalue && !base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
       && !fc.discard)
     base.t = save_to_tmp (fc, base.t);
+  else if (!want_lvalue && base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
+	   && !fc.discard)
+    {
+      /* A place that a call gives, `f().items`: where it is.  */
+      tree p = save_to_tmp (fc, addr_of (fc, base));
+      base.t = build_simple_mem_ref (p);
+    }
   /* Auto dereference pointers to arrays/maps/strings (not raw pointers).  */
   while (unalias (base.type)->kind == TK_PTR)
     {
@@ -6712,6 +6723,30 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		r = Value (t, bt.bool_);
 		break;
 	      }
+	    /* As with the official compiler, what is looked for is
+	       evaluated before where it is looked for.  */
+	    Value pre;
+	    bool have_pre = false;
+	    if (VType *st = expr_type_quiet (fc, e->b))
+	      {
+		VType *su = unalias (st);
+		while (su->kind == TK_PTR && su->elem)
+		  su = unalias (su->elem);
+		if ((su->kind == TK_MAP || su->kind == TK_ARRAY
+		     || su->kind == TK_FIXED) && su->elem)
+		  {
+		    pre = lower_expr (fc, e->a, su->elem);
+		    pre = convert_to (fc, pre, su->elem, e->a->loc);
+		    if (!pre.ok ())
+		      {
+			r = pre;
+			break;
+		      }
+		    if (!fc.discard && !TREE_CONSTANT (pre.t))
+		      pre.t = save_to_tmp (fc, pre.t);
+		    have_pre = true;
+		  }
+	      }
 	    Value coll = lower_expr (fc, e->b);
 	    if (!coll.ok ())
 	      {
@@ -6723,7 +6758,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    VType *ct = unalias (coll.type);
 	    if (ct->kind == TK_MAP)
 	      {
-		Value k = lower_expr (fc, e->a, ct->elem);
+		Value k = have_pre ? pre : lower_expr (fc, e->a, ct->elem);
 		k = convert_to (fc, k, ct->elem, e->a->loc);
 		if (!k.ok ())
 		  {
@@ -6741,7 +6776,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	      }
 	    if (ct->kind == TK_ARRAY || ct->kind == TK_FIXED)
 	      {
-		Value x = lower_expr (fc, e->a, ct->elem);
+		Value x = have_pre ? pre : lower_expr (fc, e->a, ct->elem);
 		x = convert_to (fc, x, ct->elem, e->a->loc);
 		if (!x.ok ())
 		  {

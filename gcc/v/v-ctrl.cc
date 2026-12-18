@@ -3176,6 +3176,10 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	}
       if (!v.t)
 	continue;
+      /* As with the official compiler, the fields are evaluated in
+	 order.  */
+      if (TREE_SIDE_EFFECTS (v.t) && !fc.discard)
+	v.t = save_to_tmp (fc, v.t);
       CONSTRUCTOR_APPEND_ELT (ce, f.field, v.t);
     }
   if (bad)
@@ -3564,6 +3568,10 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	      return error_value ();
 	    }
 	}
+      /* As with the official compiler, the elements are evaluated in
+	 order.  */
+      if (v.t && TREE_SIDE_EFFECTS (v.t) && !v.lvalue && !fc.discard)
+	v.t = save_to_tmp (fc, v.t);
       vals.push_back (v);
     }
   if (!et)
