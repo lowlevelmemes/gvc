@@ -1633,6 +1633,63 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 		   f->is_c ? ("C." + f->name).c_str () : f->name.c_str ());
 }
 
+/* Whether E has a call of the builtin free on NAME, as free(x) or
+   free(voidptr(x)).  */
+
+static bool
+frees_name (Expr *e, const std::string &name)
+{
+  if (!e || e->kind == E_FN_LIT)
+    return false;
+  if (e->kind == E_CALL && e->a && e->a->kind == E_IDENT
+      && e->a->name == "free" && e->a->mod.empty () && e->args.size () == 1)
+    {
+      Expr *x = strip_parens (e->args[0]);
+      while (x && x->kind == E_CALL && x->args.size () == 1 && x->a
+	     && (x->a->kind == E_TYPE
+		 || (x->a->kind == E_IDENT && x->a->name == "voidptr")))
+	x = strip_parens (x->args[0]);
+      if (x && x->kind == E_IDENT && x->name == name)
+	return true;
+    }
+  if (frees_name (e->a, name) || frees_name (e->b, name)
+      || frees_name (e->c, name))
+    return true;
+  for (Expr *x : e->args)
+    if (frees_name (x, name))
+      return true;
+  if (e->block)
+    for (Stmt *s : e->block->stmts)
+      if (s && (frees_name (s->expr, name)
+		|| (s->body && [&] () {
+		      for (Stmt *t : s->body->stmts)
+			if (t && frees_name (t->expr, name))
+			  return true;
+		      return false;
+		    } ())))
+	return true;
+  return false;
+}
+
+/* Whether the method D frees its receiver itself, with the builtin free.  */
+
+static bool
+method_frees_receiver (FnDecl *d)
+{
+  if (!d || !d->body || d->receiver.name.empty ())
+    return false;
+  for (Stmt *s : d->body->stmts)
+    if (s && (frees_name (s->expr, d->receiver.name)
+	      || (s->body && [&] () {
+		    for (Stmt *t : s->body->stmts)
+		      if (t && frees_name (t->expr, d->receiver.name))
+			return true;
+		    return false;
+		  } ())))
+      return true;
+  return false;
+}
+
 Value
 call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	 location_t loc, VType *expected, Expr *call)
@@ -1837,6 +1894,27 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 				   &on, &path);
       if (probe != f && (!f->generic_of || probe != f->generic_of))
 	path.clear ();
+      /* As V's documentation has it, a free() method that frees its
+	 receiver itself, called on a named value on the stack, frees a
+	 shallow copy of it on the heap.  */
+      Expr *rx = call && call->a && call->a->kind == E_SELECTOR
+		 ? strip_parens (call->a->a) : nullptr;
+      LocalVar *rlv = rx && rx->kind == E_IDENT ? fc.lookup_var (rx->name)
+		      : nullptr;
+      if (f->recv_mut && f->decl && f->decl->name == "free" && rlv
+	  && !rlv->is_ref && !rlv->is_param && !rlv->is_mut_param
+	  && unalias (recv->type)->kind == TK_STRUCT
+	  && method_frees_receiver (f->decl))
+	{
+	  Value rv = *recv;
+	  rv.lvalue = false;
+	  vec_safe_push (av, fold_convert (build_pointer_type
+					     (gcc_type (f->recv)),
+					   heap_box (fc, rv).t));
+	  if (!lower_args (fc, f, args, loc, av))
+	    return error_value ();
+	  return finish_call (f, fndecl, av, loc);
+	}
       /* A shared receiver is the shared block itself.  */
       tree ra = f->recv_shared && unalias (recv->type)->kind == TK_SHARED
 		? recv->t : receiver_arg (fc, f, *recv, loc, path);
