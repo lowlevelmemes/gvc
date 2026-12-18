@@ -108,7 +108,27 @@ FnCtx::push_scope ()
 void
 FnCtx::pop_scope ()
 {
+  /* The casts that an assignment in the scope ended hold again outside
+     it, as in the other branch of an if.  */
+  std::vector<std::pair<size_t, SmartCast> > back
+    = scopes.back ().ended_casts;
+  std::vector<std::pair<size_t, SmartCast> > hidden
+    = scopes.back ().hidden_casts;
+  std::vector<std::string> after = scopes.back ().end_after;
   scopes.pop_back ();
+  for (auto &e : hidden)
+    if (e.first < scopes.size ())
+      scopes[e.first].casts.push_back (e.second);
+  for (auto &e : back)
+    if (e.first < scopes.size ())
+      {
+	scopes[e.first].casts.push_back (e.second);
+	/* But not after the statement that the scope is in.  */
+	scopes.back ().end_after.push_back (e.second.path);
+      }
+  if (!scopes.empty ())
+    for (auto &p : after)
+      scopes.back ().end_after.push_back (p);
 }
 
 tree
@@ -140,6 +160,26 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
   if (scopes.empty ())
     push_scope ();
   scopes.back ().vars[name] = lv;
+  /* A new variable of the name of one narrowed outside, as the `err` of
+     a nested or block, is not narrowed: those casts are hidden here.  */
+  for (size_t si = 0; si + 1 < scopes.size (); si++)
+    {
+      Scope &sc = scopes[si];
+      for (auto it = sc.casts.begin (); it != sc.casts.end ();)
+	{
+	  const std::string &p = it->path;
+	  if (p == name
+	      || (p.size () > name.size ()
+		  && p.compare (0, name.size (), name) == 0
+		  && (p[name.size ()] == '.' || p[name.size ()] == '[')))
+	    {
+	      scopes.back ().hidden_casts.push_back (std::make_pair (si, *it));
+	      it = sc.casts.erase (it);
+	    }
+	  else
+	    ++it;
+	}
+    }
   /* A local variable of the program's code may not have the name of a
      global of its module, or with -fv-unscoped-globals, as with the
      official V compiler, of any module, as the name of a global is
@@ -2724,11 +2764,26 @@ finish_recover (FnCtx &fc, tree body, VType *ret)
   return build2 (TRY_CATCH_EXPR, void_type_node, body, cond);
 }
 
+/* End the casts that assignments in the statements before ended, in
+   scopes inside the current one.  */
+
+static void
+apply_ended_casts (FnCtx &fc)
+{
+  if (fc.scopes.empty () || fc.scopes.back ().end_after.empty ())
+    return;
+  std::vector<std::string> paths;
+  paths.swap (fc.scopes.back ().end_after);
+  for (auto &p : paths)
+    end_casts_path (fc, p, true);
+}
+
 void
 lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 {
   for (size_t i = from; i < stmts.size (); i++)
     {
+      apply_ended_casts (fc);
       Stmt *s = stmts[i];
       if (s->kind == S_DEFER)
 	{
@@ -2815,7 +2870,11 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   if (last->kind == S_BLOCK && last->is_unsafe && !has_defer)
     {
       for (size_t i = 0; i + 1 < n; i++)
-	lower_stmt (fc, b->stmts[i]);
+	{
+	  apply_ended_casts (fc);
+	  lower_stmt (fc, b->stmts[i]);
+	}
+      apply_ended_casts (fc);
       fc.unsafe_depth++;
       Value v = lower_block_value (fc, last->body, expected, true);
       fc.unsafe_depth--;
@@ -2840,7 +2899,11 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
       return result;
     }
   for (size_t i = 0; i + 1 < n; i++)
-    lower_stmt (fc, b->stmts[i]);
+    {
+      apply_ended_casts (fc);
+      lower_stmt (fc, b->stmts[i]);
+    }
+  apply_ended_casts (fc);
   Expr *e = last->expr;
   Value v;
   if (e->kind == E_IF)
@@ -3361,12 +3424,51 @@ lower_local_struct (FnCtx &fc, Stmt *s)
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
+  /* As with the official compiler, a narrowed place given a value of
+     another type than the one it is narrowed to is no longer narrowed;
+     one given a value of that type stays narrowed.  */
+  std::vector<Expr *> ends;
+  if (s->kind == S_ASSIGN && s->op == T_ASSIGN
+      && s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      {
+	std::string path;
+	Expr *l = strip_parens (s->lhs[i]);
+	const SmartCast *c = l && expr_path (l, path) ? fc.find_cast (path)
+			     : nullptr;
+	if (!c || !c->to)
+	  continue;
+	VType *rt_ = expr_type_quiet (fc, s->rhs[i]);
+	if (rt_ && rt_->kind == TK_INT_LIT)
+	  rt_ = bt.int_;
+	else if (rt_ && rt_->kind == TK_FLOAT_LIT)
+	  rt_ = bt.f64;
+	/* As with the official compiler, a call that is given the place
+	   itself as a `mut` argument and gives the declared sum type keeps
+	   it narrowed too (`s = update(mut s)`): what the place then holds
+	   is checked where it is read.  */
+	Expr *rx = strip_parens (s->rhs[i]);
+	bool mut_self = false;
+	if (rt_ && rx->kind == E_CALL && c->from
+	    && unalias (c->from)->kind == TK_SUM
+	    && unalias (rt_) == unalias (c->from))
+	  for (Expr *a : rx->args)
+	    {
+	      std::string ap;
+	      if (a && a->is_mut && expr_path (strip_parens (a), ap)
+		  && ap == path)
+		mut_self = true;
+	    }
+	if (!rt_ || (unalias (rt_) != unalias (c->to) && !mut_self))
+	  ends.push_back (l);
+      }
   lower_assign_stmt_1 (fc, s);
-  /* What the targets held is replaced, which the official V compiler does
-     not take into account.  */
-  if (!flag_v_strictly_conforming)
-    for (Expr *l : s->lhs)
-      invalidate_casts (fc, l, false);
+  for (Expr *l : ends)
+    end_casts_here (fc, l, true);
+  /* What the targets held is replaced, and with it the narrowings of
+     their parts, as with the official compiler.  */
+  for (Expr *l : s->lhs)
+    end_casts_here (fc, l, false);
 }
 
 static void

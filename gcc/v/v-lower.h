@@ -159,6 +159,15 @@ struct Scope
   /* The variants of a sum that a match branch of several narrows its
      subject to, by the subject's path.  */
   std::map<std::string, std::vector<int> > variant_sets;
+  /* The casts of outer scopes that an assignment in this one ended, by
+     the index of their scope: back when this scope ends.  */
+  std::vector<std::pair<size_t, SmartCast> > ended_casts;
+  /* Of those, the ones that a declaration here only hid: they hold again
+     after this scope, also after the statement that holds it.  */
+  std::vector<std::pair<size_t, SmartCast> > hidden_casts;
+  /* The paths whose casts an assignment in a scope inside this one ended:
+     ended here too once the statement that holds that scope is done.  */
+  std::vector<std::string> end_after;
 };
 
 struct LoopInfo
@@ -551,6 +560,8 @@ bool c_interop_code (FnCtx &fc);
 /* Aliases of immutable data (v-lower.cc).  */
 void check_alias_write (FnCtx &fc, Expr *lhs, bool increment);
 void invalidate_casts (FnCtx &fc, Expr *x, bool self);
+void end_casts_here (FnCtx &fc, Expr *x, bool self);
+void end_casts_path (FnCtx &fc, const std::string &path, bool self);
 void check_alias_elements (FnCtx &fc, Expr *recv);
 
 

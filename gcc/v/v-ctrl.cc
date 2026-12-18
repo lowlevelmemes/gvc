@@ -110,6 +110,48 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
    the official V compiler does after a mutable method or argument, since
    the variant or the value that they rely on may be gone.  */
 
+/* As invalidate_casts, for the rest of the current scope only, as for an
+   assignment, whose effect ends with the branch that it is in.  */
+
+void
+end_casts_here (FnCtx &fc, Expr *x, bool self)
+{
+  while (x && (x->kind == E_PAREN
+	       || (x->kind == E_PREFIX && x->op == T_AMP)))
+    x = x->a;
+  std::string path;
+  if (!x || !expr_path (x, path))
+    return;
+  end_casts_path (fc, path, self);
+}
+
+void
+end_casts_path (FnCtx &fc, const std::string &path, bool self)
+{
+  if (fc.scopes.empty ())
+    return;
+  size_t cur = fc.scopes.size () - 1;
+  for (size_t si = 0; si < fc.scopes.size (); si++)
+    {
+      Scope &sc = fc.scopes[si];
+      for (auto it = sc.casts.begin (); it != sc.casts.end ();)
+	{
+	  const std::string &p = it->path;
+	  bool inside = p.size () > path.size ()
+			&& p.compare (0, path.size (), path) == 0
+			&& (p[path.size ()] == '.' || p[path.size ()] == '[');
+	  if (inside || (self && p == path))
+	    {
+	      if (si != cur)
+		fc.scopes[cur].ended_casts.push_back (std::make_pair (si, *it));
+	      it = sc.casts.erase (it);
+	    }
+	  else
+	    ++it;
+	}
+    }
+}
+
 void
 invalidate_casts (FnCtx &fc, Expr *x, bool self)
 {
