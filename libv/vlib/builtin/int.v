@@ -182,53 +182,45 @@ fn (n i128) hex_full() string {
 	return u128_to_base(u128(n), 16, 32)
 }
 
-// u128 parses `s` as an unsigned 128-bit integer, with an optional 0x, 0o
-// or 0b prefix and `_` separators; it stops at the first invalid
-// character.
-pub fn (s string) u128() u128 {
-	mut i := 0
-	mut base := u128(10)
-	if s.len > 2 && s[0] == `0` {
-		c := s[1] | 32
-		if c == `x` {
-			base = 16
-			i = 2
-		} else if c == `o` {
-			base = 8
-			i = 2
-		} else if c == `b` {
-			base = 2
-			i = 2
-		}
+// u128_digits is the number that the decimal digits of `s` write, or 0 for
+// anything else, or for a number too large for a u128.
+fn u128_digits(s string) u128 {
+	if s.len == 0 {
+		return 0
 	}
+	max := ~u128(0)
 	mut v := u128(0)
-	for i < s.len {
-		c := s[i]
-		i++
-		if c == `_` {
-			continue
+	for c in s {
+		if c < `0` || c > `9` {
+			return 0
 		}
-		mut d := u128(99)
-		if c >= `0` && c <= `9` {
-			d = u128(c - `0`)
-		} else if (c | 32) >= `a` && (c | 32) <= `z` {
-			d = u128((c | 32) - `a`) + 10
+		d := u128(c - `0`)
+		if v > (max - d) / 10 {
+			return 0
 		}
-		if d >= base {
-			break
-		}
-		v = v * base + d
+		v = v * 10 + d
 	}
 	return v
 }
 
-// i128 parses `s` as a signed 128-bit integer.
+// u128 parses `s` as an unsigned 128-bit integer of decimal digits, with an
+// optional `+`, as the official builtin module does: anything else, or a
+// number too large, gives 0.
+pub fn (s string) u128() u128 {
+	if s.len > 0 && s[0] == `+` {
+		return u128_digits(s[1..])
+	}
+	return u128_digits(s)
+}
+
+// i128 parses `s` as a signed 128-bit integer of decimal digits, with an
+// optional sign: anything else gives 0.
 pub fn (s string) i128() i128 {
 	if s.len > 0 && s[0] == `-` {
-		return -i128(s[1..].u128())
+		return -i128(u128_digits(s[1..]))
 	}
 	if s.len > 0 && s[0] == `+` {
-		return i128(s[1..].u128())
+		return i128(u128_digits(s[1..]))
 	}
-	return i128(s.u128())
+	return i128(u128_digits(s))
 }
