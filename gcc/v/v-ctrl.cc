@@ -3821,6 +3821,11 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	v = lower_expr (fc, a, et);
       if (!v.ok ())
 	return error_value ();
+      /* As with the official compiler, the nested arrays of the elements
+	 of a spread array are copies, as in a clone.  */
+      if (a->kind == E_SPREAD && unalias (v.type)->kind == TK_ARRAY
+	  && unalias (unalias (v.type)->elem)->kind == TK_ARRAY)
+	v = clone_array_deep (v, unalias (v.type)->elem, v.type);
       if (!et)
 	{
 	  if (a->kind == E_SPREAD)

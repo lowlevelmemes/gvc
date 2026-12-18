@@ -2042,6 +2042,32 @@ call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
   return Value (call, ft->ret);
 }
 
+/* A copy of the array D of elements ET, of type TYPE, whose nested arrays
+   are copies too, as the official compiler's clone() makes them.  */
+
+Value
+clone_array_deep (Value d, VType *et, VType *type)
+{
+  int depth = 0;
+  std::string k;
+  for (VType *x = unalias (et); x; x = unalias (x->elem))
+    {
+      if (x->kind == TK_STRING)
+	k += 's';
+      if (x->kind != TK_ARRAY)
+	break;
+      k += 'a';
+      depth++;
+    }
+  if (depth == 0)
+    return Value (build_call_n (rt ("__v_array_clone"), 2, d.t,
+				elem_size_tree (et)), type);
+  return Value (build_call_n (rt ("__v_array_clone_depth"), 4, d.t,
+			      elem_size_tree (et), isize_cst (depth),
+			      build_string_literal (k.size () + 1, k.c_str ())),
+		type);
+}
+
 /* As with the official compiler, a char, which C may make of anything, is
    printed only by its address or as an integer: an error for the value V
    given to the printing builtin NAME.  */
@@ -3943,11 +3969,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  return Value (build_empty_stmt (loc), bt.void_);
 	}
       if (name == "clone" && args.empty ())
-	{
-	  Value d = as_dynamic ();
-	  return Value (build_call_n (rt ("__v_array_clone"), 2, d.t,
-				      elem_size_tree (et)), dyn);
-	}
+	return clone_array_deep (as_dynamic (), et, dyn);
       /* The unsafe methods of the official builtin module's array:
 	 clone_to_depth, repeat_to_depth and pointers.  The kinds of the
 	 nested elements, 'a' for arrays and 's' for strings, say what the

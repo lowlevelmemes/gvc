@@ -500,6 +500,7 @@ tree map_key_ptr (FnCtx &fc, Value key, VType *ktype);
 Value map_lvalue (FnCtx &fc, Value m, Value key, location_t loc);
 Value array_contains (FnCtx &fc, Value arr, Value elem, location_t loc);
 Value lower_print (FnCtx &fc, Expr *e, int fd, bool nl);
+Value clone_array_deep (Value d, VType *et, VType *type);
 
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
