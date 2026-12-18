@@ -292,7 +292,7 @@ pub fn (s string) last_index(p string) ?int {
 	return i
 }
 
-pub fn (s string) last_index_(p string) int {
+fn (s string) last_index_(p string) int {
 	if p.len > s.len {
 		return -1
 	}
@@ -500,14 +500,6 @@ pub fn (s string) trim_string_right(str string) string {
 		return s[..s.len - str.len]
 	}
 	return s
-}
-
-pub fn (s string) trim_prefix(str string) string {
-	return s.trim_string_left(str)
-}
-
-pub fn (s string) trim_suffix(str string) string {
-	return s.trim_string_right(str)
 }
 
 fn (s string) is_ascii_only() bool {
@@ -998,10 +990,6 @@ pub fn (s string) u8() u8 {
 	return u8(parse_uint_lenient(s, string_int_base(s), 8))
 }
 
-pub fn (s string) uint() uint {
-	return uint(parse_uint_lenient(s, string_int_base(s), int(sizeof(uint)) * 8))
-}
-
 // The conversions to floating point numbers are left out with -Dnofloat,
 // for programs that do not use floating point, such as kernels.
 $if !nofloat ? {
@@ -1160,18 +1148,14 @@ pub fn (c u8) is_capital() bool {
 	return c >= `A` && c <= `Z`
 }
 
-pub fn (c u8) is_lower() bool {
-	return c >= `a` && c <= `z`
-}
-
-pub fn (c u8) to_upper() u8 {
+fn (c u8) to_upper() u8 {
 	if c >= `a` && c <= `z` {
 		return c - 32
 	}
 	return c
 }
 
-pub fn (c u8) to_lower() u8 {
+fn (c u8) to_lower() u8 {
 	if c >= `A` && c <= `Z` {
 		return c + 32
 	}

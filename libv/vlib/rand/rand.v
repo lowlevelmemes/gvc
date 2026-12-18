@@ -29,14 +29,14 @@ mut:
 
 // PRNGConfigStruct seeds new_default; an empty seed takes the time.
 @[params]
-pub struct PRNGConfigStruct {
+struct PRNGConfigStruct {
 pub:
 	seed_ []u32
 }
 
 // NormalConfigStruct configures normal: its mean and standard deviation.
 @[params]
-pub struct NormalConfigStruct {
+struct NormalConfigStruct {
 pub:
 	mu    f64 = 0.0
 	sigma f64 = 1.0
@@ -45,14 +45,14 @@ pub:
 // ShuffleConfigStruct configures shuffle: the range to shuffle, with an
 // end of 0 for the end of the array.
 @[params]
-pub struct ShuffleConfigStruct {
+struct ShuffleConfigStruct {
 pub:
 	start int
 	end   int
 }
 
 // validate_for checks the range of `config` for the array `a`.
-pub fn (config ShuffleConfigStruct) validate_for[T](a []T) ! {
+fn (config ShuffleConfigStruct) validate_for[T](a []T) ! {
 	if config.start < 0 || config.start >= a.len {
 		return error("argument 'config.start' must be in range [0, a.len)")
 	}
@@ -69,7 +69,7 @@ const wyp1 = u64(0x8bb84b93962eacc9)
 
 // WyRandRNG is the wyrand generator, which gives the bytes, u16 and u32 of
 // one u64 before taking the next.
-pub struct WyRandRNG {
+struct WyRandRNG {
 mut:
 	state      u64 = time_seed_64()
 	bytes_left int
@@ -77,7 +77,7 @@ mut:
 }
 
 // seed seeds the generator with two u32s, the low one first.
-pub fn (mut rng WyRandRNG) seed(seed_data []u32) {
+fn (mut rng WyRandRNG) seed(seed_data []u32) {
 	if seed_data.len != 2 {
 		eprintln('WyRandRNG needs 2 32-bit unsigned integers as the seed.')
 		exit(1)
@@ -88,14 +88,14 @@ pub fn (mut rng WyRandRNG) seed(seed_data []u32) {
 }
 
 // u64 returns the next pseudo random u64.
-pub fn (mut rng WyRandRNG) u64() u64 {
+fn (mut rng WyRandRNG) u64() u64 {
 	rng.state += wyp0
 	t := u128(rng.state ^ wyp1) * u128(rng.state)
 	return u64(t >> 64) ^ u64(t)
 }
 
 // u8 returns a pseudo random byte.
-pub fn (mut rng WyRandRNG) u8() u8 {
+fn (mut rng WyRandRNG) u8() u8 {
 	if rng.bytes_left < 1 {
 		rng.buffer = rng.u64()
 		rng.bytes_left = 8
@@ -107,7 +107,7 @@ pub fn (mut rng WyRandRNG) u8() u8 {
 }
 
 // u16 returns a pseudo random u16.
-pub fn (mut rng WyRandRNG) u16() u16 {
+fn (mut rng WyRandRNG) u16() u16 {
 	if rng.bytes_left >= 2 {
 		rng.bytes_left -= 2
 		v := u16(rng.buffer)
@@ -121,7 +121,7 @@ pub fn (mut rng WyRandRNG) u16() u16 {
 }
 
 // u32 returns a pseudo random u32.
-pub fn (mut rng WyRandRNG) u32() u32 {
+fn (mut rng WyRandRNG) u32() u32 {
 	if rng.bytes_left >= 4 {
 		rng.bytes_left -= 4
 		v := u32(rng.buffer)
@@ -135,16 +135,16 @@ pub fn (mut rng WyRandRNG) u32() u32 {
 }
 
 // block_size returns the bits of the generator's numbers: 64.
-pub fn (mut rng WyRandRNG) block_size() int {
+fn (mut rng WyRandRNG) block_size() int {
 	return 64
 }
 
 // free frees what the generator holds: nothing.
 @[unsafe]
-pub fn (mut rng WyRandRNG) free() {}
+fn (mut rng WyRandRNG) free() {}
 
 // time_seed_array returns `count` u32s that the monotonic clock seeds.
-pub fn time_seed_array(count int) []u32 {
+fn time_seed_array(count int) []u32 {
 	t := u64(C.__v_glue_time_ns())
 	mut s := u32(t >> 32 ^ (t & 0xffffffff))
 	mut res := []u32{cap: count}
@@ -966,12 +966,6 @@ pub fn read(mut buf []u8) {
 pub fn fill_buffer_from_set(charset string, mut buf []u8) {
 	mut r := rng()
 	r.fill_buffer_from_set(charset, mut buf)
-}
-
-// bool returns a pseudo random bool.
-pub fn bool() bool {
-	mut r := rng()
-	return r.u64() & 1 == 1
 }
 
 // shuffle randomly permutes the elements of `a`, or of the range of

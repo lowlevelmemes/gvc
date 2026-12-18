@@ -153,11 +153,6 @@ pub fn stderr() File {
 	}
 }
 
-// fd returns the file descriptor of `f`.
-pub fn (f &File) fd() int {
-	return f.fd
-}
-
 // close closes the file.
 pub fn (mut f File) close() {
 	if !f.is_opened {
@@ -240,7 +235,7 @@ pub fn (f &File) read_bytes(size int) []u8 {
 }
 
 // read_all reads everything that is left in the file.
-pub fn (f &File) read_all() ![]u8 {
+fn (f &File) read_all() ![]u8 {
 	mut res := []u8{cap: 4096}
 	mut buf := []u8{len: 65536}
 	for {
@@ -255,34 +250,6 @@ pub fn (f &File) read_all() ![]u8 {
 		unsafe { res.push_many(buf.data, int(n)) }
 	}
 	return res
-}
-
-// read_line reads a line, without its newline, or returns an error at the
-// end of the file.
-pub fn (f &File) read_line() !string {
-	mut line := []u8{}
-	mut c := u8(0)
-	for {
-		n := C.__v_os_read(f.fd, &c, 1)
-		if n < 0 {
-			return last_error()
-		}
-		if n == 0 {
-			f.set_eof(true)
-			if line.len == 0 {
-				return error('end of file')
-			}
-			break
-		}
-		if c == `\n` {
-			break
-		}
-		line << c
-	}
-	if line.len > 0 && line[line.len - 1] == `\r` {
-		line.delete_last()
-	}
-	return line.bytestr()
 }
 
 // seek moves the file position to `pos` relative to `mode`.
@@ -310,11 +277,6 @@ pub fn (f &File) tell() !i64 {
 
 // flush does nothing: the operations of File are not buffered.
 pub fn (mut f File) flush() {
-}
-
-// sync writes the data of the file to its storage.
-pub fn (mut f File) sync() {
-	C.__v_os_fsync(f.fd)
 }
 
 // read_file returns the contents of the file `path`.
@@ -382,15 +344,6 @@ pub fn write_file_array(path string, buffer array) ! {
 // write_bytes is write_file_array.
 pub fn write_bytes(path string, bytes []u8) ! {
 	write_file_array(path, bytes)!
-}
-
-// append_file appends `text` to the file `path`.
-pub fn append_file(path string, text string) ! {
-	mut f := open_append(path)!
-	defer {
-		f.close()
-	}
-	f.write_string(text)!
 }
 
 // input prints `prompt` and returns the line the user types.

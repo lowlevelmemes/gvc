@@ -38,7 +38,7 @@ fn main() {
 	println(math.sin(1.0e10))
 	println(math.asin(1.0) * 2)
 	println(math.tanh(0.5))
-	println(math.max_i32)
+	println(max_i32)
 	println(math.radians(180.0))
 	div := math.divide_floored(-10, 7)
 	println('${div.quot} ${div.rem}')
@@ -136,7 +136,9 @@ fn main() {
 	println(os.is_dir(tmp))
 	println(os.is_file(fpath))
 	println(os.file_size(fpath))
-	os.append_file(fpath, 'line3\n')!
+	mut af := os.open_append(fpath)!
+	af.write_string('line3\n')!
+	af.close()
 	println(os.read_lines(fpath)!.len)
 	println(os.ls(os.join_path(tmp, 'sub'))!)
 	os.rmdir_all(tmp)!

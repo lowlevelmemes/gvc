@@ -22,7 +22,7 @@ pub fn (err Error) code() int {
 }
 
 // MessageError is the error type created by error() and error_with_code().
-pub struct MessageError {
+struct MessageError {
 pub:
 	msg  string
 	code int

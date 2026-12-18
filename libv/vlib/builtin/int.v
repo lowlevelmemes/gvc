@@ -52,19 +52,6 @@ pub fn (n i8) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xff), 16, 2)
 }
 
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n i8) bin() string {
-	return u64_to_base(u64(n) & u64(0xff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n i8) str_base(base int) string {
-	if n < 0 {
-		return '-' + u64_to_base(u64(-i64(n)), base, 1)
-	}
-	return u64_to_base(u64(n), base, 1)
-}
-
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
 // bit pattern.
 pub fn (n i16) hex() string {
@@ -76,41 +63,15 @@ pub fn (n i16) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffff), 16, 4)
 }
 
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n i16) bin() string {
-	return u64_to_base(u64(n) & u64(0xffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n i16) str_base(base int) string {
-	if n < 0 {
-		return '-' + u64_to_base(u64(-i64(n)), base, 1)
-	}
-	return u64_to_base(u64(n), base, 1)
-}
-
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
 // bit pattern.
-pub fn (n i32) hex() string {
+fn (n i32) hex() string {
 	return u64_to_base(u64(n) & u64(0xffffffff), 16, 1)
 }
 
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
-pub fn (n i32) hex_full() string {
+fn (n i32) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffffffff), 16, 8)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n i32) bin() string {
-	return u64_to_base(u64(n) & u64(0xffffffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n i32) str_base(base int) string {
-	if n < 0 {
-		return '-' + u64_to_base(u64(-i64(n)), base, 1)
-	}
-	return u64_to_base(u64(n), base, 1)
 }
 
 // hex returns the low 32 bits of `n` in hexadecimal, with lower case
@@ -125,19 +86,6 @@ pub fn (n int) hex_full() string {
 	return u64_to_base(u64(u32(n)), 16, 8)
 }
 
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n int) bin() string {
-	return u64_to_base(u64(n) & (u64(~uint(0))), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n int) str_base(base int) string {
-	if n < 0 {
-		return '-' + u64_to_base(u64(-i64(n)), base, 1)
-	}
-	return u64_to_base(u64(n), base, 1)
-}
-
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
 // bit pattern.
 pub fn (n i64) hex() string {
@@ -147,19 +95,6 @@ pub fn (n i64) hex() string {
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
 pub fn (n i64) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffffffffffffffff), 16, 16)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n i64) bin() string {
-	return u64_to_base(u64(n) & u64(0xffffffffffffffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n i64) str_base(base int) string {
-	if n < 0 {
-		return '-' + u64_to_base(u64(-i64(n)), base, 1)
-	}
-	return u64_to_base(u64(n), base, 1)
 }
 
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
@@ -173,16 +108,6 @@ pub fn (n u8) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xff), 16, 2)
 }
 
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n u8) bin() string {
-	return u64_to_base(u64(n) & u64(0xff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n u8) str_base(base int) string {
-	return u64_to_base(u64(n), base, 1)
-}
-
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
 // bit pattern.
 pub fn (n u16) hex() string {
@@ -192,16 +117,6 @@ pub fn (n u16) hex() string {
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
 pub fn (n u16) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffff), 16, 4)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n u16) bin() string {
-	return u64_to_base(u64(n) & u64(0xffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n u16) str_base(base int) string {
-	return u64_to_base(u64(n), base, 1)
 }
 
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
@@ -215,35 +130,15 @@ pub fn (n u32) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffffffff), 16, 8)
 }
 
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n u32) bin() string {
-	return u64_to_base(u64(n) & u64(0xffffffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n u32) str_base(base int) string {
-	return u64_to_base(u64(n), base, 1)
-}
-
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
 // bit pattern.
-pub fn (n uint) hex() string {
+fn (n uint) hex() string {
 	return u64_to_base(u64(n) & (u64(~uint(0))), 16, 1)
 }
 
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
-pub fn (n uint) hex_full() string {
+fn (n uint) hex_full() string {
 	return u64_to_base(u64(n) & (u64(~uint(0))), 16, int(sizeof(int)) * 2)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n uint) bin() string {
-	return u64_to_base(u64(n) & (u64(~uint(0))), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n uint) str_base(base int) string {
-	return u64_to_base(u64(n), base, 1)
 }
 
 // hex returns `n` in hexadecimal, with lower case digits, as its unsigned
@@ -255,16 +150,6 @@ pub fn (n u64) hex() string {
 // hex_full returns `n` in hexadecimal, padded with zeros to its width.
 pub fn (n u64) hex_full() string {
 	return u64_to_base(u64(n) & u64(0xffffffffffffffff), 16, 16)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n u64) bin() string {
-	return u64_to_base(u64(n) & u64(0xffffffffffffffff), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n u64) str_base(base int) string {
-	return u64_to_base(u64(n), base, 1)
 }
 
 // hex returns `n` in hexadecimal, with lower case digits.
@@ -293,21 +178,8 @@ pub fn (n i128) hex() string {
 }
 
 // hex_full returns `n` in hexadecimal, padded with zeros to 32 digits.
-pub fn (n i128) hex_full() string {
+fn (n i128) hex_full() string {
 	return u128_to_base(u128(n), 16, 32)
-}
-
-// bin returns `n` in binary, as its unsigned bit pattern.
-pub fn (n i128) bin() string {
-	return u128_to_base(u128(n), 2, 1)
-}
-
-// str_base returns `n` in base `base` (2 to 36).
-pub fn (n i128) str_base(base int) string {
-	if n < i128(0) {
-		return '-' + u128_to_base(u128(-n), base, 1)
-	}
-	return u128_to_base(u128(n), base, 1)
 }
 
 // u128 parses `s` as an unsigned 128-bit integer, with an optional 0x, 0o

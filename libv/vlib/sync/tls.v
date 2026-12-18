@@ -12,7 +12,7 @@ fn C.__v_tls_get(key u64) voidptr
 // rune or a pointer.  Threads other than the one that created it start
 // with a zero value.
 @[noinit]
-pub struct ThreadLocalStorage[T] {
+struct ThreadLocalStorage[T] {
 mut:
 	key    u64
 	in_use bool

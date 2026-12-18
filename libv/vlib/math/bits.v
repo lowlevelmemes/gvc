@@ -123,7 +123,7 @@ fn ldexp_v(frac f64, exp int) f64 {
 }
 
 // ilogb returns the binary exponent of `x` as an integer.
-pub fn ilogb(x f64) int {
+fn ilogb(x f64) int {
 	if x == 0 {
 		return min_i32
 	}
@@ -135,7 +135,7 @@ pub fn ilogb(x f64) int {
 }
 
 // logb returns the binary exponent of `x`.
-pub fn logb(x f64) f64 {
+fn logb(x f64) f64 {
 	if x == 0 {
 		return inf(-1)
 	}

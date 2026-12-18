@@ -25,17 +25,3 @@ pub const smallest_non_zero_f32 = 1.401298464324817070923729583289916131280e-45
 pub const max_f64 = 1.797693134862315708145274237317043567981e+308
 pub const smallest_non_zero_f64 = 4.940656458412465441765687928682213723651e-324
 
-pub const max_i8 = i8(127)
-pub const min_i8 = i8(-128)
-pub const max_i16 = i16(32767)
-pub const min_i16 = i16(-32768)
-pub const max_i32 = i32(2147483647)
-pub const min_i32 = i32(-2147483648)
-pub const max_i64 = i64(9223372036854775807)
-pub const min_i64 = i64(-9223372036854775807 - 1)
-pub const max_int = int(max_i64)
-pub const min_int = int(min_i64)
-pub const max_u8 = u8(255)
-pub const max_u16 = u16(65535)
-pub const max_u32 = u32(4294967295)
-pub const max_u64 = u64(18446744073709551615)

@@ -323,7 +323,7 @@ pub fn (t Time) local() Time {
 }
 
 // utc returns `t` in UTC.
-pub fn (t Time) utc() Time {
+fn (t Time) utc() Time {
 	return t.local_to_utc()
 }
 

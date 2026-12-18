@@ -313,18 +313,8 @@ pub fn (mut b Builder) go_back_to(pos int) {
 	b.trim(pos)
 }
 
-// indexn returns the index of the first `x`, or -1.
-pub fn (b &Builder) index_u8(x u8) int {
-	for i in 0 .. b.len {
-		if b.byte_at(i) == x {
-			return i
-		}
-	}
-	return -1
-}
-
 // clear empties the builder, keeping its capacity.
-pub fn (mut b Builder) clear() {
+fn (mut b Builder) clear() {
 	b.trim(0)
 }
 

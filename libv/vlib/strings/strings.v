@@ -90,27 +90,3 @@ pub fn find_between_pair_u8(input string, start u8, end u8) string {
 	}
 	return ''
 }
-
-// wrap breaks `s` into lines of at most `width` bytes, at spaces.
-pub fn wrap(s string, width int) string {
-	words := s.fields()
-	if words.len == 0 {
-		return ''
-	}
-	mut sb := new_builder(s.len)
-	mut line_len := 0
-	for i, w in words {
-		if i > 0 {
-			if line_len + 1 + w.len > width {
-				sb.write_u8(`\n`)
-				line_len = 0
-			} else {
-				sb.write_u8(` `)
-				line_len++
-			}
-		}
-		sb.write_string(w)
-		line_len += w.len
-	}
-	return sb.str()
-}
