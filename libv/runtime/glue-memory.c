@@ -37,6 +37,8 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 /* 0: use the garbage collector, 1: plain malloc.  */
 static int use_gc;
 
+static void no_gc_warnings (char *msg, uintptr_t arg);
+
 void
 __v_gc_init (int gc_mode)
 {
@@ -45,6 +47,9 @@ __v_gc_init (int gc_mode)
     {
       GC_INIT ();
       GC_allow_register_threads ();
+      /* As with the official compiler, the collector's warnings are
+	 silent unless gc_set_warn_proc sets a function for them.  */
+      GC_set_warn_proc ((GC_warn_proc) no_gc_warnings);
       use_gc = 1;
     }
 #else
