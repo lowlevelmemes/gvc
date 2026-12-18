@@ -4,6 +4,6 @@ fn main() {
 	a := ?int(5)
 	c := ?f64(1.5)
 	println('${a:d}') // { dg-error "illegal format specifier 'd' for type '\\?int'" }
-	println('${c:.2f}') // { dg-error "precision specification only valid for float types" }
+	println('${c:.2f}') // { dg-error "precision specification only valid for floating-point types" }
 	println('${a:3}|')
 }

@@ -2600,6 +2600,17 @@ fmt_flags (const FmtSpec &f)
 			(f.left ? 1 : 0) | (f.zero ? 2 : 0) | (f.plus ? 4 : 0));
 }
 
+/* The error, as with the official compiler, for a precision given to a
+   format of what is no float.  */
+
+static Value
+precision_error (location_t loc)
+{
+  error_at (loc, "precision specification only valid for "
+	    "floating-point types");
+  return error_value ();
+}
+
 static Value
 format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
 {
@@ -2635,11 +2646,57 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
     }
   v = default_literal (v);
   VType *u = unalias (v.type);
+  /* As with the official compiler, the letter of a format has to suit
+     the type of what it formats, or of what a reference refers to, and
+     only floats take a precision with one.  An option takes only a
+     width, but in a compile-time loop over fields (see below).  */
+  if (f.type && !(u->kind == TK_OPTION && !fc.ct.empty ()))
+    {
+      char c = f.type;
+      VType *cu = u;
+      if (cu->kind == TK_PTR && c != 'p' && cu->elem)
+	cu = unalias (cu->elem);
+      if (!strchr ("duxXobcsSeEfFgGrRp", c))
+	{
+	  error_at (loc, "unknown format specifier %<%c%>", c);
+	  return error_value ();
+	}
+      if ((f.prec >= 0 || f.prec_expr) && cu->kind != TK_FLOAT)
+	return precision_error (loc);
+      bool str = c == 's' || c == 'S';
+      bool ptr = u->kind == TK_PTR || u->kind == TK_VOIDPTR;
+      bool chr = cu->kind == TK_INT && cu == unalias (bt.char_);
+      bool ok;
+      if (c == 'p' && (ptr || (v.mut_ref && v.lvalue)))
+	ok = true;
+      else if (v.type->kind == TK_VOIDPTR && (c == 'x' || c == 'X'))
+	ok = true;
+      else if (str && (ptr || v.type->kind == TK_ALIAS))
+	ok = true;
+      else if (cu->kind == TK_STRING)
+	ok = strchr ("sSrR", c);
+      else if (cu->kind == TK_FLOAT)
+	ok = strchr ("eEfFgG", c);
+      else if (cu->kind == TK_INT && !chr)
+	ok = strchr (!cu->is_signed && !cu->is_rune ? "uxXobc" : "dxXobc", c);
+      /* The values of a compile-time loop over an enum take the letters of
+	 their numbers too.  */
+      else if (cu->kind == TK_ENUM && !fc.ct.empty () && !str)
+	ok = strchr ("dxXobc", c);
+      else
+	ok = str && cu->kind != TK_VOID && !chr;
+      if (!ok)
+	{
+	  error_at (loc, "illegal format specifier %<%c%> for type %qs", c,
+		    v.type->name.c_str ());
+	  return error_value ();
+	}
+    }
   /* As with the official compiler, a numeric format of a reference to a
      number, or one with no type, formats the number: `${ref:x}`,
      `${ref:5}`.  */
   if (u->kind == TK_PTR && is_numeric (unalias (u->elem))
-      && (!f.type || strchr ("xXobdcfFeEgG", f.type)))
+      && (!f.type || strchr ("xXobducfFeEgG", f.type)))
     {
       v = deref (v);
       u = unalias (v.type);
@@ -2654,11 +2711,9 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
       if (fc.ct.empty () && (f.type || f.prec >= 0 || f.prec_expr))
 	{
 	  if (f.prec >= 0 || f.prec_expr)
-	    error_at (loc, "precision specification only valid for float "
-		      "types");
-	  else
-	    error_at (loc, "illegal format specifier %<%c%> for type %qs",
-		      f.type, v.type->name.c_str ());
+	    return precision_error (loc);
+	  error_at (loc, "illegal format specifier %<%c%> for type %qs",
+		    f.type, v.type->name.c_str ());
 	  return error_value ();
 	}
       tree o = save_to_tmp (fc, v.t);
