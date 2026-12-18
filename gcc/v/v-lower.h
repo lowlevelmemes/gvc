@@ -480,7 +480,8 @@ void infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a,
 		     Value &b);
 Value compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b);
 bool iface_declares_str (VType *t);
-bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
+bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
+		   VType **type = nullptr);
 tree locked_shared (FnCtx &fc, const std::string &name);
 bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 			  bool *is_array = nullptr);

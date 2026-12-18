@@ -2026,7 +2026,8 @@ lower_select (FnCtx &fc, Expr *e, bool is_stmt)
 /* The shared block pointer of a shared value expression.  */
 
 bool
-shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
+shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
+	      VType **type)
 {
   if (x->kind == E_IDENT)
     {
@@ -2035,6 +2036,8 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 	{
 	  *blk = lv->decl;
 	  *name = x->name;
+	  if (type)
+	    *type = lv->type;
 	  return true;
 	}
       extern GlobalInfo *find_global (Module *m, const std::string &n);
@@ -2045,6 +2048,8 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 	      before_vinit_check_global (fc, g, x->loc);
 	      *blk = g->var;
 	      *name = x->name;
+	      if (type)
+		*type = g->type;
 	      return true;
 	    }
     }
@@ -2066,6 +2071,8 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 		*blk = build3 (COMPONENT_REF, TREE_TYPE (f.field), obj.t,
 			       f.field, NULL_TREE);
 		expr_path (x, *name);
+		if (type)
+		  *type = f.type;
 		return true;
 	      }
 	}
@@ -3416,13 +3423,47 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  VType *sh = unalias (f.type);
 	  tree sblk;
 	  std::string sname;
-	  if (sh->kind == TK_SHARED
-	      && shared_block (fc, strip_parens (it->second), &sblk, &sname)
+	  VType *st = nullptr;
+	  bool from_shared = sh->kind == TK_SHARED
+			     && shared_block (fc, strip_parens (it->second),
+					      &sblk, &sname, &st);
+	  if (st && unalias (st)->kind == TK_SHARED)
+	    st = unalias (st)->elem;
+	  if (from_shared
 	      && TYPE_MAIN_VARIANT (TREE_TYPE (sblk))
 		 == TYPE_MAIN_VARIANT (gcc_type (f.type)))
 	    /* Another shared value of the type: the field shares it, as
 	       with the official compiler.  */
 	    v = Value (sblk, f.type);
+	  else if (from_shared && st && unalias (sh->elem)->kind == TK_IFACE
+		   && unalias (st)->kind != TK_IFACE
+		   && type_implements (st, unalias (sh->elem)))
+	    {
+	      /* A shared interface of another shared value refers to that
+		 value, under its lock, as with the official compiler.  */
+	      tree sb = save_to_tmp (fc, sblk);
+	      tree sbt = TREE_TYPE (TREE_TYPE (sb));
+	      tree smf = TYPE_FIELDS (sbt), svf = DECL_CHAIN (smf);
+	      tree src = build_simple_mem_ref (sb);
+	      Value obj (build_fold_addr_expr
+			   (build3 (COMPONENT_REF, TREE_TYPE (svf), src, svf,
+				    NULL_TREE)), ptr_to (st));
+	      Value iv = to_iface (fc, obj, sh->elem, it->second->loc);
+	      if (iv.ok ())
+		{
+		  tree p = new_shared_block (fc, f.type, iv.t);
+		  tree mf = TYPE_FIELDS (TREE_TYPE (TREE_TYPE (p)));
+		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (mf),
+				  build3 (COMPONENT_REF, TREE_TYPE (mf),
+					  build_simple_mem_ref (p), mf,
+					  NULL_TREE),
+				  build3 (COMPONENT_REF, TREE_TYPE (smf), src,
+					  smf, NULL_TREE)));
+		  v = Value (p, f.type);
+		}
+	      else
+		v = iv;
+	    }
 	  else if (sh->kind == TK_SHARED)
 	    {
 	      /* A shared field gets a lock of its own.  */
