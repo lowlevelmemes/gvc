@@ -1382,6 +1382,46 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       && unalias (t->elem)->kind == TK_IFACE)
     return convert_to (fc, Value (addr_of (fc, v), ptr_to (v.type)), to,
 		       loc, ctx);
+  /* As with the official compiler, a function call passes a struct, or a
+     reference to one, where one of the structs that it embeds, maybe
+     through others, or a reference to it, is expected.  */
+  if (ctx && strcmp (ctx, "argument") == 0
+      && (f->kind == TK_PTR) == (t->kind == TK_PTR))
+    {
+      VType *fs = f->kind == TK_PTR ? unalias (f->elem) : f;
+      VType *ts = t->kind == TK_PTR ? unalias (t->elem) : t;
+      std::vector<const FieldInfo *> path;
+      std::function<bool (VType *, int)> find = [&] (VType *st, int depth) {
+	if (!st || st->kind != TK_STRUCT || depth > 8)
+	  return false;
+	resolve_struct (st);
+	complete_struct (st);
+	for (auto &fi : st->st->fields)
+	  if (fi.is_embed && fi.field)
+	    {
+	      path.push_back (&fi);
+	      if (unalias (fi.type) == ts || find (unalias (fi.type), depth + 1))
+		return true;
+	      path.pop_back ();
+	    }
+	return false;
+      };
+      if (fs && ts && fs != ts && fs->kind == TK_STRUCT
+	  && ts->kind == TK_STRUCT && find (fs, 0))
+	{
+	  tree obj = f->kind == TK_PTR
+		     ? build_simple_mem_ref (save_to_tmp (fc, v.t))
+		     : v.lvalue ? v.t : save_to_tmp (fc, v.t);
+	  for (const FieldInfo *fi : path)
+	    obj = build3 (COMPONENT_REF, TREE_TYPE (fi->field), obj, fi->field,
+			  NULL_TREE);
+	  if (t->kind == TK_PTR)
+	    return Value (fold_convert (gt, build_fold_addr_expr (obj)), to);
+	  Value r (obj, to);
+	  r.lvalue = true;
+	  return r;
+	}
+    }
   /* Any array passes where the untyped `array' is expected.  */
   if (t->kind == TK_ARRAY && unalias (t->elem)->kind == TK_VOID
       && f->kind == TK_ARRAY)
