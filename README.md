@@ -112,6 +112,9 @@ official compiler leaves some of those references dangling.
 - An anonymous function may not redeclare what it captures, nor `select`
   receive into a new variable of the name of one around it, as V's
   documentation has no exception to its ban on shadowing for them.
+- A reference is no condition, also of a C `for` loop, as V's
+  documentation has it outside translated files, where the official
+  compiler takes it for whether it is not null.
 - A method of the `mut:` section of an interface needs a `mut` or
   reference receiver in the types that implement it, as V's
   documentation has it, where the official compiler takes any receiver.

@@ -3349,6 +3349,21 @@ lower_for_c (FnCtx &fc, Stmt *s)
   if (s->expr)
     {
       Value c = lower_expr (fc, s->expr, bt.bool_);
+      /* A reference, which the official compiler takes for whether it is
+	 not null in the condition of a C for loop, as V's documentation
+	 has it only in translated files.  */
+      if (c.ok () && is_ptr_like (unalias (c.type))
+	  && unalias (c.type)->kind != TK_NIL && !c_interop_code (fc))
+	{
+	  if (stricter_rule (s->expr->loc, Upstream::none,
+			     "non-%<bool%> type %qs used as for condition",
+			     c.type->name.c_str ()))
+	    c = error_value ();
+	  else
+	    c = Value (build2 (NE_EXPR, boolean_type_node,
+			       fold_convert (ptr_type_node, c.t),
+			       null_pointer_node), bt.bool_);
+	}
       if (c.ok ())
 	{
 	  c = convert_to (fc, c, bt.bool_, s->expr->loc);

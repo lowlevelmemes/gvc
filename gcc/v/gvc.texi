@@ -278,7 +278,8 @@ section need not be constant; a variable of a file without a
 @code{module} clause may be named @code{main}; a type may implement a
 method of the @code{mut:} section of an interface, which V's
 documentation has implemented with a @code{mut} receiver, with any
-receiver; an anonymous function may
+receiver; a reference may be the condition of a C @code{for} loop, for
+whether it is not null; an anonymous function may
 redeclare what it captures, and @code{select} may receive into a new
 variable of the name of one around it (@pxref{Warnings}); and
 @code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}
