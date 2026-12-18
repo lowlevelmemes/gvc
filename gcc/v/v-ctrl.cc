@@ -1033,6 +1033,11 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   if (!v.ok ())
     return v;
   VType *t = unalias (v.type);
+  /* The official compiler takes `or {}`, `!` and `?` after a slice, and
+     makes nothing of them: a slice out of range panics all the same.  */
+  if (x->kind == E_INDEX && x->b && x->b->kind == E_RANGE
+      && t->kind != TK_OPTION && t->kind != TK_RESULT)
+    return v;
   if (t->kind != TK_OPTION && t->kind != TK_RESULT)
     {
       if (e->or_kind == OR_BLOCK)
