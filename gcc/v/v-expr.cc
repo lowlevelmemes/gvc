@@ -3265,7 +3265,15 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	  return call_method_value (fc, ov, base, args, loc);
 	}
     }
+  /* Assigning to what a smart cast narrows, as in `match x { A { x =
+     x.next } }`, replaces the whole value, as with the official
+     compiler.  */
+  std::string cpath;
+  std::string saved_uncast = fc.uncast_path;
+  if (expr_path (lhs, cpath) && fc.find_cast (cpath))
+    fc.uncast_path = cpath;
   Value lv = auto_deref_target (fc, lhs, lower_lvalue (fc, lhs), rhs.type);
+  fc.uncast_path = saved_uncast;
   if (!lv.ok ())
     return error_value ();
   if (!lv.lvalue)
