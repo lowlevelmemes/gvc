@@ -560,13 +560,11 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 				       k < br.guard_locs.size ()
 				       ? br.guard_locs[k] : br.loc,
 				       ShadowKind::guard, upt->elems[k]);
-		      tree v = fc.make_var (TREE_TYPE (f),
-					    br.guard_vars[k].c_str ());
-		      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v,
-				      build3 (COMPONENT_REF, TREE_TYPE (f), tmp,
-					      f, NULL_TREE)));
-		      fc.declare (br.guard_vars[k], upt->elems[k], v,
-				  br.guard_mut[k], br.loc);
+		      /* On the heap if its address escapes.  */
+		      v_declare_local (fc, br.guard_vars[k], upt->elems[k],
+				       build3 (COMPONENT_REF, TREE_TYPE (f),
+					       tmp, f, NULL_TREE),
+				       br.guard_mut[k], br.loc);
 		    }
 		}
 	    }
@@ -589,9 +587,10 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 	      check_shadowing (fc, br.guard_vars[0],
 			       br.guard_locs.empty () ? br.loc
 			       : br.guard_locs[0], ShadowKind::guard, pt);
-	      tree v = fc.make_var (gcc_type (pt), br.guard_vars[0].c_str ());
-	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, payload.t));
-	      fc.declare (br.guard_vars[0], pt, v, br.guard_mut[0], br.loc);
+	      /* On the heap if its address escapes, as with the official
+		 compiler.  */
+	      v_declare_local (fc, br.guard_vars[0], pt, payload.t,
+			       br.guard_mut[0], br.loc);
 	    }
 	}
       branch_value (fc, br.body, res, as_stmt, expected);
@@ -1137,9 +1136,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		    c.to = t;
 		    c.variant = variant;
 		    Value pv = smartcast_value (fc, sv, c);
-		    tree v = fc.make_var (gcc_type (t), br.bind_name.c_str ());
-		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, pv.t));
-		    fc.declare (br.bind_name, t, v, false, br.loc);
+		    v_declare_local (fc, br.bind_name, t, pv.t, false,
+				     br.loc);
 		  }
 	      }
 	  }
@@ -1319,9 +1317,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	    c.to = cast_to;
 	    c.variant = cast_variant;
 	    Value pv = smartcast_value (fc, sv, c);
-	    tree v = fc.make_var (gcc_type (cast_to), br.bind_name.c_str ());
-	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, pv.t));
-	    fc.declare (br.bind_name, cast_to, v, false, br.loc);
+	    v_declare_local (fc, br.bind_name, cast_to, pv.t, false, br.loc);
 	  }
       }
     branch_value (fc, br.body, res, as_stmt, expected);
