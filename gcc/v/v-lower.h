@@ -197,6 +197,12 @@ public:
      its way are looked up rather than given the keys, as with the
      official compiler.  */
   bool field_write = false;
+  /* The statement whose expression gives the value of the block being
+     lowered, which has defers, the value it gives and the type it is
+     expected to have.  */
+  Stmt *value_stmt = nullptr;
+  Value *value_out = nullptr;
+  VType *value_expected = nullptr;
   Module *mod = nullptr;
   FileUnit *file = nullptr;
   std::map<std::string, VType *> subst;

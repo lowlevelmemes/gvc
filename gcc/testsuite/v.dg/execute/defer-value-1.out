@@ -1,0 +1,10 @@
+5
+['body', 'defer']
+1
+['value', 'defer']
+uno
+['one', 'one done']
+5
+['inner', 'outer']
+Option(none)
+['tail', 'outer']

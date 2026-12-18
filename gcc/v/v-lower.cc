@@ -3067,6 +3067,44 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
 	  return;
 	}
+      if (s == fc.value_stmt && fc.value_out)
+	{
+	  /* The value of the block, which its defers run after.  */
+	  fc.value_stmt = nullptr;
+	  Expr *e = s->expr;
+	  VType *ex = fc.value_expected;
+	  Value v;
+	  if (s->kind == S_BLOCK)
+	    {
+	      /* A final unsafe block: its value.  */
+	      fc.unsafe_depth++;
+	      v = lower_block_value (fc, s->body, ex, true);
+	      fc.unsafe_depth--;
+	    }
+	  else
+	    v = e->kind == E_IF ? lower_if (fc, e, ex, false)
+		: e->kind == E_MATCH ? lower_match (fc, e, ex, false)
+		: lower_expr (fc, e, ex);
+	  if (v.noreturn || (v.type && v.type->kind == TK_VOID))
+	    {
+	      if (v.t && v.t != error_mark_node)
+		fc.add (v.t);
+	      Value r;
+	      r.type = bt.void_;
+	      r.noreturn = v.noreturn;
+	      v = r;
+	    }
+	  else if (v.ok () && v.t && !TREE_CONSTANT (v.t)
+		   && v.type->kind != TK_NONE && v.type->kind != TK_NIL)
+	    {
+	      tree t = fc.tmp (TREE_TYPE (v.t));
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t), t, v.t));
+	      v.t = t;
+	      v.lvalue = false;
+	    }
+	  *fc.value_out = v;
+	  continue;
+	}
       lower_stmt (fc, s);
       if (s == fc.before_vinit_end)
 	fc.before_vinit = false;
@@ -3094,6 +3132,32 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   for (auto *s : b->stmts)
     if (s->kind == S_DEFER)
       has_defer = true;
+  /* A block ending in a `$if` statement where a value is wanted has the
+     value of the branch that it selects: lower it as a `$if` expression.  */
+  if (last->kind == S_COMPTIME_IF && !(expected && expected->kind == TK_VOID))
+    {
+      Expr *ce = new_expr (E_IF, last->loc);
+      ce->is_comptime = true;
+      for (Stmt *c = last; c; c = c->else_stmt)
+	{
+	  IfBranch br;
+	  br.cond = c->kind == S_COMPTIME_IF ? c->expr : nullptr;
+	  br.body = c->body;
+	  br.loc = c->loc;
+	  ce->ifs.push_back (br);
+	  if (c->kind != S_COMPTIME_IF)
+	    break;
+	}
+      Stmt *es = new Stmt ();
+      es->kind = S_EXPR;
+      es->loc = last->loc;
+      es->expr = ce;
+      Block *nb = new Block (*b);
+      nb->stmts.back () = es;
+      if (push_scope)
+	fc.pop_scope ();
+      return lower_block_value (fc, nb, expected, push_scope);
+    }
   /* A block ending in an unsafe block has the value of that block, as
      one ending in an unsafe expression does.  */
   if (last->kind == S_BLOCK && last->is_unsafe && !has_defer)
@@ -3115,6 +3179,30 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   bool stmt_if = last->kind == S_EXPR && expected
 		 && expected->kind == TK_VOID && last->expr
 		 && (last->expr->kind == E_IF || last->expr->kind == E_MATCH);
+  /* A block with defers gives the value of its last expression, or
+     unsafe block, which its defers run after, as with the official
+     compiler.  */
+  if (has_defer && !stmt_if
+      && ((last->kind == S_EXPR && last->expr)
+	  || (last->kind == S_BLOCK && last->is_unsafe))
+      && !(expected && expected->kind == TK_VOID))
+    {
+      Stmt *saved_stmt = fc.value_stmt;
+      Value *saved_out = fc.value_out;
+      VType *saved_expected = fc.value_expected;
+      Value out;
+      out.type = bt.void_;
+      fc.value_stmt = last;
+      fc.value_out = &out;
+      fc.value_expected = expected;
+      lower_stmts (fc, b->stmts, 0);
+      fc.value_stmt = saved_stmt;
+      fc.value_out = saved_out;
+      fc.value_expected = saved_expected;
+      if (push_scope)
+	fc.pop_scope ();
+      return out;
+    }
   if (last->kind != S_EXPR || has_defer || stmt_if)
     {
       lower_stmts (fc, b->stmts, 0);
