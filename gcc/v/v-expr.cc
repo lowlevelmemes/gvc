@@ -5970,6 +5970,79 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		r = Value (res, bt.bool_);
 		break;
 	      }
+	    /* x in [A, B] of a sum X and types: whether X holds one of them,
+	       as with the official compiler.  */
+	    std::string xpath;
+	    if (e->b->kind == E_ARRAY_LIT && !e->b->args.empty ()
+		&& expr_path (e->a, xpath))
+	      {
+		VType *xt = expr_static_type (fc, e->a);
+		VType *xu = xt ? unalias (xt) : nullptr;
+		while (xu && xu->kind == TK_PTR)
+		  xu = unalias (xu->elem);
+		bool types = xu && xu->kind == TK_SUM;
+		std::vector<TypeRef *> trs;
+		for (Expr *el : e->b->args)
+		  {
+		    if (!types)
+		      break;
+		    VType *pt = nullptr;
+		    TypeRef *tr = nullptr;
+		    if (el->kind == E_TYPE)
+		      tr = el->type;
+		    else if ((el->kind == E_IDENT
+			      || (el->kind == E_SELECTOR && el->a
+				  && el->a->kind == E_IDENT))
+			     && is_type_expr (fc, el, &pt) && pt)
+		      {
+			tr = new TypeRef ();
+			tr->kind = TR_NAME;
+			tr->loc = el->loc;
+			if (el->kind == E_IDENT)
+			  {
+			    tr->name = el->name;
+			    tr->mod = el->mod;
+			  }
+			else
+			  {
+			    tr->mod = el->a->name;
+			    tr->name = el->name;
+			  }
+			tr->args = el->targs;
+		      }
+		    if (!tr)
+		      types = false;
+		    else
+		      trs.push_back (tr);
+		  }
+		if (types)
+		  {
+		    tree res = NULL_TREE;
+		    for (TypeRef *tr : trs)
+		      {
+			Expr *is = new_expr (E_IS, e->loc);
+			is->a = e->a;
+			is->type = tr;
+			Value c = lower_is (fc, is);
+			if (!c.ok ())
+			  {
+			    res = error_mark_node;
+			    break;
+			  }
+			res = res ? build2 (TRUTH_ORIF_EXPR, boolean_type_node,
+					    res, c.t) : c.t;
+		      }
+		    if (res == error_mark_node)
+		      {
+			r = error_value ();
+			break;
+		      }
+		    if (neg)
+		      res = build1 (TRUTH_NOT_EXPR, boolean_type_node, res);
+		    r = Value (res, bt.bool_);
+		    break;
+		  }
+	      }
 	    /* x in [a, b, c]: compare without building an array.  */
 	    if (e->b->kind == E_ARRAY_LIT && !e->b->args.empty ())
 	      {
