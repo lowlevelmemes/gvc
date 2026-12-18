@@ -2586,6 +2586,20 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
       return e->flag;
     case E_PAREN:
       return const_int_value (e->a, ctx, ok);
+    case E_IF:
+      /* `$if linux { 7 } $else { 10 }`: the value of the branch that the
+	 target takes.  */
+      if (e->is_comptime)
+	for (IfBranch &br : e->ifs)
+	  if (!br.cond || eval_static_condition (br.cond))
+	    {
+	      if (br.body && br.body->stmts.size () == 1
+		  && br.body->stmts[0]->kind == S_EXPR)
+		return const_int_value (br.body->stmts[0]->expr, ctx, ok);
+	      break;
+	    }
+      *ok = false;
+      return 0;
     case E_PREFIX:
       {
 	long long v = const_int_value (e->a, ctx, ok);
