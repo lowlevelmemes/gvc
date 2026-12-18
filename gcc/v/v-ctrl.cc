@@ -2551,6 +2551,31 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
       v = deref (v);
       u = unalias (v.type);
     }
+  /* An option takes only a width, as with the official compiler, but in
+     a compile-time loop over fields, where a format with a type formats
+     its payload, or the zero value for none.  */
+  if (u->kind == TK_OPTION && u->elem && unalias (u->elem)->kind != TK_VOID
+      && ((f.type && f.type != 's') || f.prec >= 0 || f.prec_expr))
+    {
+      if (fc.ct.empty ())
+	{
+	  if (f.prec >= 0 || f.prec_expr)
+	    error_at (loc, "precision specification only valid for float "
+		      "types");
+	  else
+	    error_at (loc, "illegal format specifier %<%c%> for type %qs",
+		      f.type, v.type->name.c_str ());
+	  return error_value ();
+	}
+      tree o = save_to_tmp (fc, v.t);
+      VType *pt = u->elem;
+      tree pv = build3 (COND_EXPR, gcc_type (pt),
+			build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+				build_int_cst (TREE_TYPE (opt_state (o)), 0)),
+			opt_data (o), zero_val (pt).t);
+      v = Value (pv, pt);
+      u = unalias (pt);
+    }
   if (f.type == 'r' || f.type == 'R')
     {
       Value s = to_string (fc, v, loc);
