@@ -6159,11 +6159,11 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (x->kind == E_IDENT)
 	  {
 	    LocalVar *lv = fc.lookup_var (x->name);
-	    if (lv && lv->is_ref && !lv->is_shared)
-	      {
-		/* Already heap or caller storage.  */
-		return Value (lv->decl, ptr_to (lv->type));
-	      }
+	    /* Already heap or caller storage, unless a smart cast narrows
+	       it to what it holds.  */
+	    if (lv && lv->is_ref && !lv->is_shared && v.ok ()
+		&& unalias (v.type) == unalias (lv->type))
+	      return Value (lv->decl, ptr_to (lv->type));
 	  }
 	if (!v.lvalue)
 	  {
