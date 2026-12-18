@@ -2957,6 +2957,16 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
     return Value (build_call_n (rt ("__v_chan_new"), 2,
 				elem_size_tree (ft->elem), isize_cst (0)),
 		  f.type);
+  /* A map field starts out as an empty map of its own, as V's
+     documentation has it, which copies of the struct share.  */
+  if (ft->kind == TK_MAP && ft->elem && ft->elem2)
+    return Value (build_call_n (rt ("__v_map_new"), 3,
+				elem_size_tree (ft->elem),
+				elem_size_tree (ft->elem2),
+				build_int_cst (integer_type_node,
+					       unalias (ft->elem)->kind
+					       == TK_STRING)),
+		  f.type);
   return zero_val (f.type);
 }
 
@@ -3384,6 +3394,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT
 		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED
 		   && ft->kind != TK_CHAN && ft->kind != TK_SUM
+		   && ft->kind != TK_MAP
 		   && (ft->kind != TK_ENUM
 		       || initializer_zerop (zero_val (f.type).t)))
 	    continue;
