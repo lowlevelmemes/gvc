@@ -1780,7 +1780,7 @@ lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
 {
   (void) fc;
   VType *u = unalias (t);
-  if (u->kind == TK_OPTION)
+  if (u->kind == TK_OPTION || u->kind == TK_RESULT)
     u = unalias (u->elem);
   if (u->kind != TK_ENUM)
     {
@@ -1792,7 +1792,8 @@ lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
   for (size_t i = 0; i < u->en->names.size (); i++)
     if (u->en->names[i] == name)
       return Value (build_int_cst (gcc_type (u), u->en->values[i]),
-		    unalias (t)->kind == TK_OPTION ? u : t);
+		    unalias (t)->kind == TK_OPTION
+		    || unalias (t)->kind == TK_RESULT ? u : t);
   error_at (loc, "enum %qs has no value %qs", u->name.c_str (),
 	    name.c_str ());
   return error_value ();
