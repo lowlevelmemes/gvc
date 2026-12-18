@@ -1565,8 +1565,15 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return r;
 	  return wrap_option (fc, r, to, loc);
 	}
+      /* An IError is a payload where the payload can hold it, as with
+	 the official compiler: a sum with IError as a variant, or an
+	 interface that it implements.  */
       if (f->kind == TK_IFACE && f == unalias (bt.ierror)
-	  && unalias (t->elem) != f)
+	  && unalias (t->elem) != f
+	  && !(unalias (t->elem)->kind == TK_SUM
+	       && sum_variant_index (unalias (t->elem), f) >= 0)
+	  && !(unalias (t->elem)->kind == TK_IFACE
+	       && type_implements (f, unalias (t->elem))))
 	return result_error (fc, v, to, loc);
       return wrap_option (fc, v, to, loc);
     case TK_RESULT:
