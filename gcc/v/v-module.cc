@@ -303,6 +303,103 @@ ends_with (const std::string &s, const std::string &suffix)
 	 && s.compare (s.size () - suffix.size (), suffix.size (), suffix) == 0;
 }
 
+/* The architecture that an architecture name of a file name means, as
+   the official compiler reads them.  */
+
+static std::string
+normalized_arch (const std::string &a)
+{
+  if (a == "amd64" || a == "x64" || a == "x86_64")
+    return "amd64";
+  if (a == "arm64" || a == "aarch64")
+    return "arm64";
+  if (a == "x86" || a == "i386" || a == "i486" || a == "i586" || a == "i686"
+      || a == "x32" || a == "x86_32" || a == "ia-32" || a == "ia32")
+    return "i386";
+  if (a == "rv32" || a == "riscv32")
+    return "rv32";
+  if (a == "rv64" || a == "riscv64")
+    return "rv64";
+  return a;
+}
+
+static const char *const file_archs[] = {
+  "amd64", "x64", "x86_64", "arm64", "aarch64", "x86", "i386", "i486",
+  "i586", "i686", "x32", "x86_32", "ia-32", "ia32", "arm32", "rv32",
+  "riscv32", "rv64", "riscv64", "ppc", "ppc64", "ppc64le", "s390x",
+  "loongarch64", "sparc64", "wasm32", NULL
+};
+
+/* Whether file NAME names another architecture than the target's, with
+   `.ARCH.` or `_ARCH.`, as `bits.arm64.v`.  */
+
+static bool
+other_arch_file (const std::string &name)
+{
+  std::string target = target_arch_name ();
+  for (int i = 0; file_archs[i]; i++)
+    {
+      std::string a = file_archs[i];
+      if (normalized_arch (a) == target)
+	continue;
+      if (name.find ("." + a + ".") != std::string::npos
+	  || name.find ("_" + a + ".") != std::string::npos)
+	return true;
+    }
+  return false;
+}
+
+/* The stem of the file at PATH that the files which may define the same
+   functions share, as `bits' for bits.v and bits.amd64.v; sets
+   *SPECIALIZED when the file is one of a backend or an architecture.  */
+
+static std::string
+override_stem (const std::string &path, bool *specialized)
+{
+  *specialized = false;
+  std::string f = path.substr (path.rfind ('/') + 1);
+  if (!ends_with (f, ".v"))
+    return f;
+  std::string stem = f.substr (0, f.size () - 2);
+  size_t dot = stem.rfind ('.');
+  if (dot == std::string::npos)
+    return stem;
+  std::string suf = stem.substr (dot + 1);
+  bool known = suf == "c" || suf == "js" || suf == "native" || suf == "wasm"
+	       || suf == "aarch32" || suf == "arm" || suf == "armv7"
+	       || suf == "armv7l" || suf == "risc-v32" || suf == "risc-v64"
+	       || suf == "risc-v" || suf == "riscv" || suf == "ppc32"
+	       || suf == "powerpc";
+  for (int i = 0; file_archs[i]; i++)
+    if (suf == file_archs[i])
+      known = true;
+  if (!known)
+    return stem;
+  *specialized = true;
+  return stem.substr (0, dot);
+}
+
+/* As with the official compiler, a function defined in a file of a
+   backend or an architecture, as bits.amd64.v, overrides one of the
+   same name in a file of the same stem, as bits.v.  Gives 1 when the
+   definition in file B overrides the one in file A, -1 when that in A
+   stays, and 0 when they are not of such files.  */
+
+static int
+source_override (FileUnit *a, FileUnit *b)
+{
+  if (!a || !b || a == b)
+    return 0;
+  bool sa, sb;
+  std::string ta = override_stem (a->path, &sa);
+  std::string tb = override_stem (b->path, &sb);
+  if (ta != tb || (!sa && !sb)
+      || a->path.substr (0, a->path.rfind ('/'))
+	 != b->path.substr (0, b->path.rfind ('/')))
+    return 0;
+  return sb ? 1 : -1;
+}
+
 /* Decide whether a file of a module directory is compiled for this
    target, following the V file name conventions.  */
 
@@ -327,6 +424,8 @@ file_selected (const std::string &name,
   d = base.rfind ("_d_");
   if (d != std::string::npos)
     return comptime_ident_true (base.substr (d + 3), true);
+  if (other_arch_file (name))
+    return false;
   std::string os = target_os_name ();
   static const char *const oses[] = {
     "linux", "windows", "macos", "darwin", "freebsd", "openbsd", "netbsd",
@@ -1536,10 +1635,27 @@ register_fn (Module *m, FnDecl *fd)
   if (m->fns.count (fd->name))
     {
       FnInfo *prev = m->fns[fd->name];
-      if (prev->decl->body && fd->body)
-	error_at (fd->loc, "redefinition of function %qs", fd->name.c_str ());
-      if (prev->decl->body)
-	return;
+      int over = prev->decl->body && fd->body
+		 ? source_override (prev->decl->file, fd->file) : 0;
+      if (over > 0)
+	{
+	  /* The definition of the more specific file replaces the
+	     other.  */
+	  for (size_t i = 0; i < m->all_fns.size (); i++)
+	    if (m->all_fns[i] == prev)
+	      {
+		m->all_fns.erase (m->all_fns.begin () + i);
+		break;
+	      }
+	}
+      else
+	{
+	  if (prev->decl->body && fd->body && over == 0)
+	    error_at (fd->loc, "redefinition of function %qs",
+		      fd->name.c_str ());
+	  if (prev->decl->body)
+	    return;
+	}
     }
   m->fns[fd->name] = f;
   m->all_fns.push_back (f);
