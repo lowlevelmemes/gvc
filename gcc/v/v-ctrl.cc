@@ -146,12 +146,10 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
       add_cond_smartcasts (fc, cond->b, true);
       return;
     }
-  if (cond->kind == E_INFIX && cond->op == T_OR && !when)
-    {
-      add_cond_smartcasts (fc, cond->a, false);
-      add_cond_smartcasts (fc, cond->b, false);
-      return;
-    }
+  /* As with the official compiler, tests joined by || narrow nothing,
+     neither where the condition holds nor where it does not.  */
+  if (cond->kind == E_INFIX && cond->op == T_OR)
+    return;
   if (cond->kind == E_PREFIX && cond->op == T_NOT)
     {
       add_cond_smartcasts (fc, cond->a, !when);
