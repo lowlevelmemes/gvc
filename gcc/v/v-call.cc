@@ -1022,9 +1022,14 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    {
 	      if (unalias (pt)->kind == TK_IFACE)
 		{
-		  /* The interface value that refers to the argument lives on
-		     the heap, as with the official V compiler, as the function
-		     may keep the reference to it.  */
+		  /* The interface value refers to the argument, which the
+		     function changes, and lives on the heap, as with the
+		     official V compiler, as the function may keep the
+		     reference to it.  */
+		  VType *vu = unalias (v.type);
+		  if (vu->kind != TK_IFACE && vu->kind != TK_PTR
+		      && vu->kind != TK_VOIDPTR)
+		    v = Value (addr_of (fc, v), ptr_to (v.type));
 		  Value c = convert_to (fc, v, pt, a->loc, "argument");
 		  if (!c.ok ())
 		    {

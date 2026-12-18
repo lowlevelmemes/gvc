@@ -1774,7 +1774,15 @@ fn_keeps_param (FnInfo *f, int idx)
   sc.file = d->file;
   sc.tainted.insert (p->name);
   if (param_names_value (*p))
-    sc.by_value.insert (p->name);
+    {
+      /* But for an interface, whose copies refer to what it holds, the
+	 argument that a `mut` interface parameter refers to.  */
+      VType *pt = idx < 0 ? f->recv
+		  : (size_t) idx < f->params.size () ? f->params[idx]
+		  : nullptr;
+      if (!pt || unalias (pt)->kind != TK_IFACE)
+	sc.by_value.insert (p->name);
+    }
   declared_names_block (d->body, sc.locals);
   for (auto &q : d->sig.params)
     sc.params.insert (q.name);
