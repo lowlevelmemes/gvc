@@ -3326,6 +3326,39 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
 			 (ue->decl ? ue->decl->name : ue->name).c_str ());
 }
 
+/* Whether the `init:` expression E of an array gives each element a
+   value of its own: it calls, makes channels or references, or has
+   blocks.  */
+
+static bool
+init_evaluates_each (Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_CALL: case E_CHAN_INIT: case E_POSTFIX: case E_SPAWN:
+    case E_IF: case E_MATCH: case E_OR: case E_UNSAFE: case E_SELECT:
+    case E_LOCK: case E_DUMP: case E_COMPTIME_CALL: case E_FN_LIT:
+      return true;
+    case E_PREFIX:
+      if (e->op == T_AMP || e->op == T_ARROW)
+	return true;
+      break;
+    case E_TYPEOF: case E_SIZEOF: case E_OFFSETOF: case E_ISREFTYPE:
+      return false;
+    default:
+      break;
+    }
+  if (init_evaluates_each (e->a) || init_evaluates_each (e->b)
+      || init_evaluates_each (e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (init_evaluates_each (x))
+      return true;
+  return false;
+}
+
 static Value
 lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -3435,12 +3468,14 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   if (!len_e)
     return Value (build_call_n (rt ("__v_array_new"), 4, len, cap,
 				elem_size_tree (et), noscan), t);
-  /* Evaluate the initializer for every element when it mentions `index'
-     or creates values with their own storage (arrays, maps).  */
+  /* Evaluate the initializer for every element when it mentions `index',
+     creates values with their own storage (arrays, maps, channels,
+     references) or calls, as the official compiler does.  */
   VType *uet0 = unalias (et);
   bool per_elem = init_e
-		  && (mentions_index (init_e)
+		  && (mentions_index (init_e) || init_evaluates_each (init_e)
 		      || uet0->kind == TK_ARRAY || uet0->kind == TK_MAP
+		      || uet0->kind == TK_CHAN
 		      || (uet0->kind == TK_STRUCT && type_contains_pointers (et)));
   if (per_elem)
     {
