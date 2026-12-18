@@ -685,7 +685,9 @@ to bytes, such as @code{&u8} and @code{&char}, are compatible), an array
 or a function; to a reference to a struct from a computed address; and
 to a function from a pointer or a number.  Passing or assigning a
 @code{voidptr} where a reference is expected is such a conversion too,
-except for the arguments of C functions.  The official compiler warns
+except for the arguments of C functions, and so is using a function
+whose parameter is a reference to a type, or @code{mut}, where it would
+be given a @code{voidptr}.  The official compiler warns
 about @code{voidptr} variables that become references to other types
 than structs and interfaces, and about numbers that become functions.
 Anything may become a @code{voidptr}, as with the official V compiler,

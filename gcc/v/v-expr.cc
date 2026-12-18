@@ -725,8 +725,31 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
   return Value (build_constructor (gt, ce), iface);
 }
 
+/* What the reference R refers to, for a parameter that is `mut` when MUT:
+   its type, null for a voidptr, error_mark for no reference.  */
+
+static VType *
+referred_type (VType *r, bool mut)
+{
+  if (mut)
+    return unalias (r);
+  VType *u = unalias (r);
+  if (u->kind == TK_VOIDPTR || u->kind == TK_NIL)
+    return nullptr;
+  if (u->kind == TK_PTR)
+    return unalias (u->elem);
+  return bt.err;
+}
+
+/* Whether a function of type A may be used as one of type B, as with the
+   official compiler: the same parameters and result, where a parameter
+   that is a reference, `mut` ones included, may stand for a voidptr and
+   the other way round, and a result that is a reference for a voidptr.
+   Sets *NEEDS_UNSAFE where A takes a reference to a type where B gives a
+   voidptr, which A then reads as such a reference.  */
+
 static bool
-fn_types_compatible (VType *a, VType *b)
+fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
 {
   a = unalias (a);
   b = unalias (b);
@@ -736,12 +759,41 @@ fn_types_compatible (VType *a, VType *b)
     return false;
   if (a->params.size () != b->params.size ())
     return false;
-  for (size_t i = 0; i < a->params.size (); i++)
-    if (unalias (a->params[i]) != unalias (b->params[i])
-	&& !(is_pointer (a->params[i]) && is_pointer (b->params[i])))
+  /* FROM standing for TO: true when compatible, setting *NEEDS_UNSAFE
+     where a voidptr becomes a reference to a type.  */
+  auto ref_ok = [&] (VType *from, bool from_mut, VType *to, bool to_mut) {
+    if (from_mut == to_mut && unalias (from) == unalias (to))
+      return true;
+    VType *rf = referred_type (from, from_mut);
+    VType *rt = referred_type (to, to_mut);
+    if (rf == bt.err || rt == bt.err)
       return false;
-  return unalias (a->ret) == unalias (b->ret)
-	 || (is_pointer (a->ret) && is_pointer (b->ret));
+    if (rf == rt)
+      return true;
+    if (rf && rt)
+      return false;
+    if (rf)
+      *needs_unsafe = true;
+    return true;
+  };
+  /* A's result stands for B's: a voidptr is no reference to a type.  */
+  auto result_ok = [&] (VType *from, VType *to) {
+    if (unalias (from) == unalias (to))
+      return true;
+    VType *rf = referred_type (from, false);
+    VType *rt = referred_type (to, false);
+    return rf != bt.err && rt != bt.err && (rf == rt || !rt);
+  };
+  for (size_t i = 0; i < a->params.size (); i++)
+    {
+      bool am = i < a->param_mut.size () && a->param_mut[i];
+      bool bm = i < b->param_mut.size () && b->param_mut[i];
+      /* A takes what B gives: A's parameter stands for B's.  */
+      if (!ref_ok (a->params[i], am, b->params[i], bm))
+	return false;
+    }
+  /* B's caller takes what A returns.  */
+  return result_ok (a->ret, b->ret);
 }
 
 /* The rank of the integer type X in the official V compiler's table of
@@ -1000,8 +1052,22 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_FN:
       if (f->kind == TK_NIL || f->kind == TK_VOIDPTR)
 	return Value (fold_convert (gt, v.t), to);
-      if (f->kind == TK_FN && fn_types_compatible (f, t))
-	return Value (fold_convert (gt, v.t), to);
+      if (f->kind == TK_FN)
+	{
+	  bool needs_unsafe = false;
+	  if (fn_types_compatible (f, t, &needs_unsafe))
+	    {
+	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
+		  && !c_interop_code (fc)
+		  && stricter_rule (loc, Upstream::none,
+				    "using %qs as %qs reads a voidptr as a "
+				    "reference to a type, which is only "
+				    "allowed in %<unsafe%> code",
+				    v.type->name.c_str (), to->name.c_str ()))
+		return error_value ();
+	      return Value (fold_convert (gt, v.t), to);
+	    }
+	}
       break;
     case TK_MAP:
     case TK_CHAN:
@@ -3986,6 +4052,25 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
 		    fn.c_str (), tn.c_str ());
 	  return false;
+	}
+      /* As with the official compiler, a function of another signature,
+	 whatever its parameters and result are.  */
+      if (uf->kind == TK_FN && uf != ut)
+	{
+	  bool same = uf->params.size () == ut->params.size ()
+		      && unalias (uf->ret) == unalias (ut->ret)
+		      && uf->variadic == ut->variadic;
+	  for (size_t i = 0; same && i < uf->params.size (); i++)
+	    same = unalias (uf->params[i]) == unalias (ut->params[i])
+		   && (i < uf->param_mut.size () && uf->param_mut[i])
+		      == (i < ut->param_mut.size () && ut->param_mut[i]);
+	  if (!same)
+	    {
+	      error_at (loc, "casting a function value from one function "
+			"signature, to another function signature, should be "
+			"done inside %<unsafe{}%> blocks");
+	      return false;
+	    }
 	}
       return true;
     default:

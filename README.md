@@ -63,7 +63,8 @@ them:
 
 - conversions to pointers from incompatible types (a `voidptr`, another
   reference, an array, a function, a computed address of a struct),
-  implicit ones included, outside `unsafe`;
+  implicit ones included, outside `unsafe`, and functions that take a
+  reference used where they would be given a `voidptr`;
 - arrays whose elements would be null references, functions or
   interfaces, function and interface fields left out of struct literals,
   map values of references or interfaces read without `or {}`, and
