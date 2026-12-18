@@ -458,6 +458,15 @@ common_type (VType *a, VType *b)
   if ((ua->kind == TK_FLOAT_LIT && ub->kind == TK_INT)
       || (ub->kind == TK_FLOAT_LIT && ua->kind == TK_INT))
     return bt.f64;
+  /* As with the official compiler, a rune with an int or an integer of
+     at most 32 bits is a rune, and with a wider one that one.  */
+  if (ua->kind == TK_INT && ub->kind == TK_INT && ua->is_rune != ub->is_rune)
+    {
+      VType *o = ua->is_rune ? ub : ua;
+      if (o == bt.int_ || o == bt.uint || o == bt.isize || o->bits <= 32)
+	return ua->is_rune ? a : b;
+      return ua->is_rune ? b : a;
+    }
   if (ua->kind == TK_INT && ub->kind == TK_INT)
     {
       if (ua == ub)
