@@ -3167,7 +3167,11 @@ type_implements (VType *t, VType *iface, std::string *why)
 	    *why = "method `" + m.name + "` has a different return type";
 	  return false;
 	}
-      if (m.is_mut && !f->recv_mut && !f->recv_ptr)
+      /* V's documentation has the methods of the `mut:` section of an
+	 interface implemented with `mut` receivers; the official compiler
+	 takes any receiver.  */
+      if (m.is_mut && !f->recv_mut && !f->recv_ptr
+	  && !flag_v_strictly_conforming)
 	{
 	  if (why)
 	    *why = "method `" + m.name + "` must have a `mut` receiver";

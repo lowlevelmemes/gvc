@@ -275,7 +275,10 @@ unless @option{-fno-v-unscoped-globals} is given; with
 (which only matters for the module that contains @code{fn main}); the
 initializer of a global that @code{@@[_linker_section]} puts in a
 section need not be constant; a variable of a file without a
-@code{module} clause may be named @code{main}; an anonymous function may
+@code{module} clause may be named @code{main}; a type may implement a
+method of the @code{mut:} section of an interface, which V's
+documentation has implemented with a @code{mut} receiver, with any
+receiver; an anonymous function may
 redeclare what it captures, and @code{select} may receive into a new
 variable of the name of one around it (@pxref{Warnings}); and
 @code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}

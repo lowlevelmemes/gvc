@@ -111,6 +111,9 @@ official compiler leaves some of those references dangling.
 - An anonymous function may not redeclare what it captures, nor `select`
   receive into a new variable of the name of one around it, as V's
   documentation has no exception to its ban on shadowing for them.
+- A method of the `mut:` section of an interface needs a `mut` or
+  reference receiver in the types that implement it, as V's
+  documentation has it, where the official compiler takes any receiver.
 - The shadowings that the official compiler warns or notes about, of a
   constant or a function by a variable of `:=`, are `-Wshadow` warnings,
   on by default; `-Wshadow` also reports those that it accepts, as in C.
