@@ -229,6 +229,9 @@ public:
   std::map<std::string, ComptimeBinding> ct;
   /* The structs declared in the function, by name.  */
   std::map<std::string, VType *> local_types;
+  /* Lowering the initializers of constants and globals, where a failed
+     `!` or `?` panics, as in main.  */
+  bool in_init = false;
 
   TypeCtx tctx () const
   {

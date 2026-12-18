@@ -962,8 +962,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	  fc.add (build3 (COND_EXPR, void_type_node, st, ok_stmts,
 			  fail_stmts));
 	  VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
-	  bool in_main = fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
-			 && fc.fn->name == "main" && !fc.fn->recv;
+	  bool in_main = (fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
+			  && fc.fn->name == "main" && !fc.fn->recv)
+			 || fc.in_init;
 	  if (!in_main && is_res && ret->kind != TK_RESULT)
 	    {
 	      error_at (e->loc, "to propagate the Result call, %qs must "
@@ -1038,8 +1039,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	  return error_value ();
 	}
       VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
-      bool in_main = fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
-		     && fc.fn->name == "main" && !fc.fn->recv;
+      bool in_main = (fc.fn && fc.fn->mod && fc.fn->mod->path == "main"
+		      && fc.fn->name == "main" && !fc.fn->recv)
+		     || fc.in_init;
       if (flag_v_test && fc.fn && !fc.fn->recv && fc.fn->mod == comp.current
 	  && (fc.fn->name.compare (0, 5, "test_") == 0
 	      || fc.fn->name == "testsuite_begin"

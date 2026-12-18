@@ -4291,6 +4291,7 @@ resolve_const (ConstInfo *c)
     }
   c->resolving = true;
   FnCtx fc;
+  fc.in_init = true;
   fc.mod = c->mod;
   fc.file = c->decl->file;
   fc.discard = true;
@@ -4374,6 +4375,7 @@ resolve_global (GlobalInfo *g)
   else if (gd->value)
     {
       FnCtx fc;
+      fc.in_init = true;
       fc.mod = g->mod;
       fc.file = gd->file;
       fc.discard = true;
@@ -4507,6 +4509,7 @@ global_run_time_init (GlobalInfo *g)
   else
     {
       FnCtx fc;
+      fc.in_init = true;
       fc.mod = g->mod;
       fc.file = g->decl->file;
       fc.discard = true;
@@ -4605,6 +4608,7 @@ emit_module_init (Module *m)
 {
   tree fndecl = module_init_decl (m);
   FnCtx fc;
+  fc.in_init = true;
   fc.mod = m;
   fc.file = m->files.empty () ? nullptr : m->files[0];
   fc.fndecl = fndecl;
