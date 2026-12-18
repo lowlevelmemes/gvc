@@ -1776,11 +1776,12 @@ fn_keeps_param (FnInfo *f, int idx)
   if (param_names_value (*p))
     {
       /* But for an interface, whose copies refer to what it holds, the
-	 argument that a `mut` interface parameter refers to.  */
+	 argument that a `mut` interface parameter refers to, and for what
+	 an interface may refer to.  */
       VType *pt = idx < 0 ? f->recv
 		  : (size_t) idx < f->params.size () ? f->params[idx]
 		  : nullptr;
-      if (!pt || unalias (pt)->kind != TK_IFACE)
+      if (!pt || (unalias (pt)->kind != TK_IFACE && !may_back_iface (pt)))
 	sc.by_value.insert (p->name);
     }
   declared_names_block (d->body, sc.locals);
@@ -2135,7 +2136,8 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
 	       bool is_mut, location_t loc)
 {
   tree gt = gcc_type (t);
-  if (name != "_" && is_heap_local (name, t) && t->kind != TK_VOID)
+  if (name != "_" && t->kind != TK_VOID
+      && (is_heap_local (name, t) || (is_mut && may_back_iface (t))))
     {
       /* The address of this local escapes: keep it on the heap.  */
       tree pt = build_pointer_type (gt);

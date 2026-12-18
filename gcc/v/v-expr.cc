@@ -664,6 +664,135 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
   return make_sum (sum, idx, unalias (vt)->kind == TK_VOID ? NULL_TREE : c.t);
 }
 
+/* Whether the interface UI declares mutable fields.  */
+
+static bool
+iface_has_mut_fields (VType *ui)
+{
+  if (ui->kind != TK_IFACE || !ui->iface)
+    return false;
+  resolve_iface (ui);
+  for (auto &f : ui->iface->fields)
+    if (f.is_mut)
+      return true;
+  return false;
+}
+
+bool
+may_back_iface (VType *t)
+{
+  static std::vector<VType *> ifaces;
+  static bool listed = false;
+  static std::map<VType *, bool> memo;
+  if (!listed)
+    {
+      listed = true;
+      for (Module *m : comp.module_order)
+	for (auto &kv : m->types)
+	  if (iface_has_mut_fields (unalias (kv.second)))
+	    ifaces.push_back (unalias (kv.second));
+    }
+  if (ifaces.empty () || !t)
+    return false;
+  VType *u = unalias (t);
+  if (u->kind != TK_STRUCT && u->kind != TK_FIXED)
+    return false;
+  auto it = memo.find (u);
+  if (it != memo.end ())
+    return it->second;
+  memo[u] = false;
+  bool r = false;
+  if (u->kind == TK_FIXED)
+    r = may_back_iface (u->elem);
+  else
+    {
+      for (VType *i : ifaces)
+	if (type_implements (t, i, nullptr))
+	  {
+	    r = true;
+	    break;
+	  }
+      resolve_struct (u);
+      if (!r && u->st)
+	for (auto &f : u->st->fields)
+	  if (may_back_iface (f.type))
+	    {
+	      r = true;
+	      break;
+	    }
+    }
+  memo[u] = r;
+  return r;
+}
+
+/* Whether the interface value of UI made from V refers to V's storage,
+   rather than to a copy of it: as with the official compiler, when the
+   interface declares mutable fields, which are then those of the
+   variable, the field or the element that it is made from, but not of a
+   dereferenced reference, which is copied; what may not be modified is
+   refused.  Storage that may be replaced by another type, the payload of
+   a sum or a member of a union, and locals on the stack, which do not
+   outlive their function, are copied too: the variables that may be
+   referred to live on the heap (see may_back_iface).  */
+
+static bool
+iface_refers (const Value &v, VType *ui, location_t loc)
+{
+  if (!v.lvalue || v.sum_payload || v.union_member
+      || !iface_has_mut_fields (ui))
+    return false;
+  Expr *s = v.src;
+  while (s && s->kind == E_PAREN)
+    s = s->a;
+  if (!s || (s->kind == E_PREFIX && s->op == T_STAR))
+    return false;
+  Expr *root = s;
+  while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
+		  || root->kind == E_INDEX))
+    root = root->a;
+  if (!v.is_mut)
+    {
+      error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
+		"mutable", root && root->kind == E_IDENT
+			   ? root->name.c_str () : expr_to_string (s).c_str ());
+      return false;
+    }
+  /* The variable that holds the storage, if it is in one.  */
+  tree b = v.t;
+  for (;;)
+    {
+      switch (TREE_CODE (b))
+	{
+	case COMPOUND_EXPR:
+	  b = TREE_OPERAND (b, 1);
+	  continue;
+	case COMPONENT_REF:
+	case ARRAY_REF:
+	case VIEW_CONVERT_EXPR:
+	case NOP_EXPR:
+	case CONVERT_EXPR:
+	case NON_LVALUE_EXPR:
+	case SAVE_EXPR:
+	  b = TREE_OPERAND (b, 0);
+	  continue;
+	case MEM_REF:
+	case INDIRECT_REF:
+	  if (TREE_CODE (TREE_OPERAND (b, 0)) == ADDR_EXPR)
+	    {
+	      b = TREE_OPERAND (TREE_OPERAND (b, 0), 0);
+	      continue;
+	    }
+	  break;
+	default:
+	  break;
+	}
+      break;
+    }
+  return !((VAR_P (b) || TREE_CODE (b) == PARM_DECL
+	    || TREE_CODE (b) == RESULT_DECL)
+	   && !TREE_STATIC (b) && !DECL_EXTERNAL (b));
+}
+
 Value
 to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 {
@@ -728,6 +857,8 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
   tree obj;
   if (is_ptr)
     obj = fold_convert (ptr_type_node, v.t);
+  else if (iface_refers (v, ui, loc))
+    obj = fold_convert (ptr_type_node, addr_of (fc, v));
   else
     {
       Value boxed = heap_box (fc, Value (v.t, decl_t));
@@ -5977,6 +6108,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     }
   input_location = saved;
+  if (!r.src)
+    r.src = e;
   return r;
 }
 

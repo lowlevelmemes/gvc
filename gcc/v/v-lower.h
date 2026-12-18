@@ -51,6 +51,8 @@ struct Value
   /* The payload of a sum type that may be modified, or a part of it,
      which a variant assigned to the sum would replace.  */
   bool sum_payload = false;
+  /* The expression that lower_expr lowered to this value.  */
+  Expr *src = nullptr;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const
@@ -68,6 +70,11 @@ void v_mark_addressable (tree x);
 /* How the official V compiler reports what a rule of gvc's own refuses,
    which -fv-strictly-conforming follows.  */
 enum class Upstream { error, warning, note, none };
+
+/* Whether a local of type T may be what an interface value refers to:
+   an interface with mutable fields refers to the variable, the field or
+   the element that it is made from.  */
+bool may_back_iface (VType *t);
 
 bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,
 		    ...) ATTRIBUTE_GCC_DIAG (3, 4);
