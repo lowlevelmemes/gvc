@@ -928,10 +928,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  return Value (fold_convert (gt, v.t), to);
 	}
       /* A value passed to a reference parameter is passed by reference
-	 (V decides how immutable arguments are passed).  */
+	 (V decides how immutable arguments are passed), a struct, and as
+	 with the official compiler, any other value too.  */
       if (ctx && (strcmp (ctx, "argument") == 0
 		  || strcmp (ctx, "C argument") == 0)
-	  && f->kind == TK_STRUCT && unalias (t->elem) == f)
+	  && f->kind != TK_PTR && f->kind != TK_VOIDPTR && f->kind != TK_NIL
+	  && unalias (t->elem) == f)
 	{
 	  tree p;
 	  if (v.lvalue)
