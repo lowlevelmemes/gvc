@@ -2941,6 +2941,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (u->kind != TK_STRUCT)
     {
+      /* In a translated file, an enum written Enum{} is zero, as in C,
+	 as with the official compiler.  */
+      if (e->args.empty () && u->kind == TK_ENUM && fc.file
+	  && fc.file->is_translated)
+	return Value (build_zero_cst (gcc_type (t)), t);
       if (e->args.empty ())
 	return zero_val (t);
       error_at (e->loc, "%qs is not a struct", t->name.c_str ());
@@ -3164,7 +3169,9 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT
 		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED
-		   && ft->kind != TK_CHAN && ft->kind != TK_SUM)
+		   && ft->kind != TK_CHAN && ft->kind != TK_SUM
+		   && (ft->kind != TK_ENUM
+		       || initializer_zerop (zero_val (f.type).t)))
 	    continue;
 	  else
 	    v = lower_field_default (fc, f, u);
@@ -3472,7 +3479,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   if (init_e)
     init = lower_expr (fc, init_e, et);
   else if (uet->kind == TK_STRING || uet->kind == TK_OPTION
-	   || uet->kind == TK_FIXED)
+	   || uet->kind == TK_FIXED
+	   || (uet->kind == TK_ENUM && !initializer_zerop (zero_val (et).t)))
     {
       init = zero_val (et);
       /* Zeroed storage is the zero of a fixed array of numbers.  */

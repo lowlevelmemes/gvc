@@ -214,7 +214,7 @@ zero_val (VType *t)
 	  VType *ft = unalias (f.type);
 	  if (ft && (ft->kind == TK_STRING || ft->kind == TK_STRUCT
 		     || ft->kind == TK_OPTION || ft->kind == TK_FIXED
-		     || ft->kind == TK_SUM))
+		     || ft->kind == TK_SUM || ft->kind == TK_ENUM))
 	    {
 	      Value z = zero_val (f.type);
 	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
@@ -246,6 +246,15 @@ zero_val (VType *t)
 	  if (z.ok () && z.t && !initializer_zerop (z.t))
 	    return make_sum (t, 0, z.t);
 	}
+    }
+  /* An enum starts out as its first value, as with the official
+     compiler, but for a flag enum, which starts out empty.  */
+  if (u->kind == TK_ENUM)
+    {
+      resolve_enum (u);
+      if (u->en && !u->en->is_flag && !u->en->values.empty ()
+	  && u->en->values[0] != 0)
+	return Value (build_int_cst (gt, u->en->values[0]), t);
     }
   if (AGGREGATE_TYPE_P (gt))
     return Value (build_constructor (gt, NULL), t);
