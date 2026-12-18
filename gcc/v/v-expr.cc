@@ -3993,6 +3993,41 @@ operator_method (VType *t, const char *op)
   return find_method (t, op, nullptr);
 }
 
+
+/* The comparison CODE of the integers A and B, one signed and the other
+   unsigned and at least as wide, by their values, as the official
+   compiler compares them: a negative number is less than any unsigned
+   one, and the others compare as unsigned numbers of the wider width.  */
+
+static Value
+mixed_sign_compare (FnCtx &fc, tree_code code, Value a, Value b)
+{
+  bool a_signed = unalias (a.type)->is_signed;
+  unsigned prec = MAX (TYPE_PRECISION (TREE_TYPE (a.t)),
+		       TYPE_PRECISION (TREE_TYPE (b.t)));
+  tree ut = build_nonstandard_integer_type (prec, 1);
+  tree x = save_to_tmp (fc, a.t), y = save_to_tmp (fc, b.t);
+  tree s = a_signed ? x : y;
+  tree neg = build2 (LT_EXPR, boolean_type_node, s,
+		     build_zero_cst (TREE_TYPE (s)));
+  tree cmp = build2 (code, boolean_type_node, fold_convert (ut, x),
+		     fold_convert (ut, y));
+  /* Whether a negative signed operand makes the comparison hold.  */
+  bool neg_holds;
+  switch (code)
+    {
+    case EQ_EXPR: neg_holds = false; break;
+    case NE_EXPR: neg_holds = true; break;
+    case LT_EXPR: case LE_EXPR: neg_holds = a_signed; break;
+    default: neg_holds = !a_signed; break;
+    }
+  tree r = neg_holds
+	   ? build2 (TRUTH_ORIF_EXPR, boolean_type_node, neg, cmp)
+	   : build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+		     build1 (TRUTH_NOT_EXPR, boolean_type_node, neg), cmp);
+  return Value (r, bt.bool_);
+}
+
 Value
 build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 {
@@ -4072,6 +4107,9 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   if (is_numeric (ta) && is_numeric (tb))
     {
       VType *ct = common_type (a.type, b.type);
+      if (!ct && is_integer (ta) && is_integer (tb)
+	  && ta->kind != TK_INT_LIT && tb->kind != TK_INT_LIT)
+	return mixed_sign_compare (fc, ne ? NE_EXPR : EQ_EXPR, a, b);
       if (!ct)
 	{
 	  error_at (loc, "cannot compare %qs and %qs", a.type->name.c_str (),
@@ -4219,9 +4257,10 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
       VType *ct = common_type (a.type, b.type);
       if (!ct)
 	{
-	  /* Mixed signedness: compare in a wide signed type.  */
-	  if (is_integer (ta) && is_integer (tb))
-	    ct = bt.i64;
+	  /* Mixed signedness: compare the values.  */
+	  if (is_integer (ta) && is_integer (tb)
+	      && ta->kind != TK_INT_LIT && tb->kind != TK_INT_LIT)
+	    return mixed_sign_compare (fc, code, a, b);
 	  else
 	    {
 	      error_at (loc, "cannot compare %qs and %qs",
