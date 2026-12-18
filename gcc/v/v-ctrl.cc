@@ -99,6 +99,7 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
   c.from = from;
   c.to = to;
   c.variant = variant;
+  c.in_else_chain = fc.else_chain_casts;
   if (fc.scopes.empty ())
     fc.push_scope ();
   fc.scopes.back ().casts.push_back (c);
@@ -443,7 +444,10 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
   if (i + 1 < e->ifs.size ())
     {
       fc.push_scope ();
+      bool saved_else = fc.else_chain_casts;
+      fc.else_chain_casts = true;
       add_cond_smartcasts (fc, br.cond, false);
+      fc.else_chain_casts = saved_else;
       lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
       fc.pop_scope ();
     }
@@ -550,6 +554,36 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 			 build2 (LT_EXPR, boolean_type_node, i,
 				 arr_field (a, "len")));
 	}
+      /* A byte of a string, as with the official compiler.  */
+      if (t->kind == TK_STRING)
+	{
+	  Value idx = lower_expr (fc, x->b, bt.int_);
+	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  if (!idx.ok ())
+	    return error_mark_node;
+	  tree str = save_to_tmp (fc, base.t);
+	  tree i = save_to_tmp (fc, idx.t);
+	  tree ok = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			    build2 (GE_EXPR, boolean_type_node, i,
+				    isize_cst (0)),
+			    build2 (LT_EXPR, boolean_type_node, i,
+				    str_field (str, "len")));
+	  tree u8p = build_pointer_type (gcc_type (bt.u8));
+	  tree p = fold_build_pointer_plus (fold_convert (u8p,
+							  str_field (str,
+								     "str")),
+					    fold_convert (sizetype, i));
+	  /* Read only where the index is in range.  */
+	  tree b = fc.tmp (gcc_type (bt.u8));
+	  fc.add (build3 (COND_EXPR, void_type_node, ok,
+			  build2 (MODIFY_EXPR, TREE_TYPE (b), b,
+				  build_simple_mem_ref (p)),
+			  build2 (MODIFY_EXPR, TREE_TYPE (b), b,
+				  build_int_cst (TREE_TYPE (b), 0))));
+	  *payload = Value (b, bt.u8);
+	  *payload_type = bt.u8;
+	  return ok;
+	}
     }
   if (x->kind == E_PREFIX && x->op == T_ARROW)
     {
@@ -565,7 +599,24 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
       *payload_type = et;
       return build2 (EQ_EXPR, boolean_type_node, st, integer_zero_node);
     }
+  /* An option field or global that `!= none` narrows is unwrapped as it
+     is declared, as V's documentation and the official compiler have it,
+     and so is a local that a condition before in the same if chain
+     narrows, but not one that an enclosing if narrows.  */
+  std::string saved_uncast = fc.uncast_path;
+  {
+    std::string opath;
+    Expr *sx = strip_parens (x);
+    bool local = sx->kind == E_IDENT && fc.lookup_var (sx->name);
+    if (expr_path (x, opath) && fc.find_cast (opath))
+      for (auto &sc : fc.scopes)
+	for (auto &c : sc.casts)
+	  if (c.path == opath && unalias (c.from)->kind == TK_OPTION
+	      && (!local || c.in_else_chain))
+	    fc.uncast_path = opath;
+  }
   Value v = lower_expr (fc, x);
+  fc.uncast_path = saved_uncast;
   if (!v.ok ())
     return error_mark_node;
   VType *t = unalias (v.type);

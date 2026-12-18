@@ -146,6 +146,8 @@ struct SmartCast
   VType *to = nullptr;
   int variant = -1;		/* Sum type variant index.  */
   bool is_mut = false;
+  /* Made by the else part of an if chain for what a condition tests.  */
+  bool in_else_chain = false;
 };
 
 struct Scope
@@ -197,6 +199,8 @@ public:
   /* Lowering a call that the program does not write, as of str() in a
      string conversion.  */
   bool implicit_call = false;
+  /* Making the smart casts of the else part of an if chain.  */
+  bool else_chain_casts = false;
   /* Lowering the operand of typeof, which is not evaluated, so it reads
      no shared value.  */
   int type_only = 0;
