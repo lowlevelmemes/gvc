@@ -1279,6 +1279,55 @@ or_error_return (FnCtx &fc, Value bv, VType *payload)
   return true;
 }
 
+/* Whether an or block whose payload is PT, where EXPECTED is expected,
+   makes an option of it, as with the official compiler: where an option
+   of the payload is expected, the block may give `none` or an option,
+   and the expression is the option of the payload or of what the block
+   gives.  */
+
+static bool
+or_makes_option (VType *expected, VType *pt)
+{
+  if (!expected || !pt)
+    return false;
+  VType *ue = unalias (expected);
+  return ue->kind == TK_OPTION && ue->elem && unalias (pt)->kind != TK_VOID
+	 && unalias (ue->elem) == unalias (pt);
+}
+
+/* The option of type OT that an or block makes, from the payload PAYLOAD
+   where the expression succeeds, under the condition OK_COND, and the
+   value of the block BLOCK otherwise.  */
+
+static Value
+or_option_value (FnCtx &fc, Expr *e, VType *ot, tree ok_cond, Value payload,
+		 tree err)
+{
+  tree res = fc.tmp_for (ot);
+  fc.push_stmts ();
+  Value pv = convert_to (fc, payload, ot, e->loc);
+  if (pv.ok ())
+    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, pv.t));
+  tree ok = fc.pop_stmts ();
+  fc.push_stmts ();
+  fc.push_scope ();
+  if (err)
+    fc.declare ("err", bt.ierror, err, false, e->loc)->implicit = true;
+  Value bv = lower_block_value (fc, e->block, ot, false);
+  fc.pop_scope ();
+  if (or_error_return (fc, bv, unalias (ot)->elem))
+    ;
+  else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+    {
+      bv = convert_to (fc, bv, ot, e->loc);
+      if (bv.ok ())
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, bv.t));
+    }
+  tree fail = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node, ok_cond, ok, fail));
+  return Value (res, ot);
+}
+
 Value
 lower_or (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -1314,6 +1363,8 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       tree cond = guard_condition (fc, br, &payload, &err, &pt);
       if (cond == error_mark_node)
 	return error_value ();
+      if (or_makes_option (expected, pt))
+	return or_option_value (fc, e, expected, cond, payload, NULL_TREE);
       tree res = fc.tmp_for (pt);
       fc.push_stmts ();
       fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, payload.t));
@@ -1571,6 +1622,13 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
     return propagate (fc, o, t, e->loc, t->kind == TK_RESULT);
   /* or { ... }  */
   VType *et = t->elem;
+  if (or_makes_option (expected, et))
+    return or_option_value (fc, e, expected,
+			    build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+				    build_int_cst (unsigned_char_type_node,
+						   0)),
+			    Value (opt_data (o), et),
+			    t->kind == TK_RESULT ? res_err (o) : NULL_TREE);
   bool is_void = unalias (et)->kind == TK_VOID;
   tree res = is_void ? NULL_TREE : fc.tmp_for (et);
   fc.push_stmts ();

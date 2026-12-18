@@ -5019,8 +5019,11 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
     }
   VType *want = ut->kind == TK_SUM || ut->kind == TK_IFACE
 		|| ut->kind == TK_OPTION ? nullptr : to;
-  /* `?Color(.red)`: the shorthand of the enum of the option or the sum.  */
-  if (!want && strip_parens (arg)->kind == E_ENUM_VAL)
+  /* `?Color(.red)`: the shorthand of the enum of the option or the sum;
+     `?T(x or { none })`: an or block that may give an option.  */
+  if (!want && (strip_parens (arg)->kind == E_ENUM_VAL
+		|| (ut->kind == TK_OPTION && strip_parens (arg)->kind == E_OR
+		    && strip_parens (arg)->or_kind == OR_BLOCK)))
     want = to;
   Value v = lower_expr (fc, arg, want);
   if (!v.ok ())
