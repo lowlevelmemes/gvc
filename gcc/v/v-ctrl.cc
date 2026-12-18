@@ -1738,6 +1738,43 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 			    some));
 	    return Value (res, bt.string);
 	  }
+	/* As the official compiler: a `mut n &int` parameter is its value,
+	   as it is auto-dereferenced.  */
+	if (depth == 1 && v.mut_ref && v.lvalue
+	    && (is_numeric (e) || e->kind == TK_BOOL))
+	  return to_string (fc, deref (v), loc, quote, indent);
+	if (depth == 1 && e->kind == TK_OPTION)
+	  {
+	    /* As the official compiler: `&` and the option, &Option(42),
+	       or &Option(&nil) for none.  */
+	    tree p = save_to_tmp (fc, v.t);
+	    Value d (build_simple_mem_ref (p), u->elem);
+	    d.lvalue = true;
+	    tree res = fc.tmp (gcc_string_type ());
+	    fc.push_stmts ();
+	    Value s = to_string (fc, d, loc, quote, indent);
+	    if (s.ok ())
+	      fc.add (build2 (MODIFY_EXPR, gcc_string_type (), res,
+			      build_call_n (rt ("__v_string_concat"), 2,
+					    build_v_string ("&"), s.t)));
+	    tree some = fc.pop_stmts ();
+	    if (!s.ok ())
+	      return s;
+	    tree none = build2 (MODIFY_EXPR, gcc_string_type (), res,
+				build_v_string ("&Option(&nil)"));
+	    tree st = opt_state (build_simple_mem_ref (p));
+	    tree present = build3 (COND_EXPR, void_type_node,
+				   build2 (EQ_EXPR, boolean_type_node, st,
+					   build_zero_cst (TREE_TYPE (st))),
+				   some, none);
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node, p,
+				    null_pointer_node),
+			    build2 (MODIFY_EXPR, gcc_string_type (), res,
+				    build_v_string ("&nil")),
+			    present));
+	    return Value (res, bt.string);
+	  }
 	if (depth == 1 && e->kind == TK_IFACE && u->elem == e)
 	  {
 	    /* As the official compiler: `&` and the interface value with
@@ -1905,12 +1942,23 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
     return error_value ();
   tree width = isize_cst (f.width);
   tree prec = isize_cst (f.prec);
+  tree flags = fmt_flags (f);
   if (f.width_expr)
     {
       Value w = convert_to (fc, lower_expr (fc, f.width_expr, bt.int_),
 			    bt.int_, loc);
       if (w.ok ())
-	width = w.t;
+	{
+	  /* As with the official compiler, a width below zero aligns
+	     to the left.  */
+	  tree wt = save_to_tmp (fc, w.t);
+	  tree neg = build2 (LT_EXPR, boolean_type_node, wt,
+			     build_zero_cst (TREE_TYPE (wt)));
+	  width = build1 (ABS_EXPR, TREE_TYPE (wt), wt);
+	  flags = build2 (BIT_IOR_EXPR, integer_type_node, flags,
+			  build3 (COND_EXPR, integer_type_node, neg,
+				  integer_one_node, integer_zero_node));
+	}
     }
   if (f.prec_expr)
     {
@@ -1921,6 +1969,14 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
     }
   v = default_literal (v);
   VType *u = unalias (v.type);
+  /* As with the official compiler, a numeric format of a reference to a
+     number formats the number: `${ref:x}`.  */
+  if (u->kind == TK_PTR && is_numeric (unalias (u->elem)) && f.type
+      && strchr ("xXobdcfFeEgG", f.type))
+    {
+      v = deref (v);
+      u = unalias (v.type);
+    }
   if (f.type == 'r' || f.type == 'R')
     {
       Value s = to_string (fc, v, loc);
@@ -1942,7 +1998,7 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
       return Value (build_call_n (rt ("__v_fmt_float"), 6,
 				  fold_convert (double_type_node, v.t),
 				  build_int_cst (integer_type_node, f.type),
-				  prec, width, fmt_flags (f),
+				  prec, width, flags,
 				  build_int_cst (integer_type_node,
 						 u->kind == TK_FLOAT
 						 && u->bits == 32)),
@@ -1964,7 +2020,7 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
 	case 'c':
 	  return Value (build_call_n (rt ("__v_fmt_rune"), 3,
 				      fold_convert (unsigned_type_node, v.t),
-				      width, fmt_flags (f)), bt.string);
+				      width, flags), bt.string);
 	default: break;
 	}
       bool sgn = u->kind == TK_INT ? u->is_signed : true;
@@ -1974,22 +2030,51 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
 				    build_int_cst (integer_type_node, sgn),
 				    build_int_cst (integer_type_node, base),
 				    build_int_cst (integer_type_node, upper),
-				    width, fmt_flags (f)), bt.string);
+				    width, flags), bt.string);
       return Value (build_call_n (rt ("__v_fmt_int"), 6,
 				  fold_convert (gcc_type (bt.i64), v.t),
 				  build_int_cst (integer_type_node, sgn),
 				  build_int_cst (integer_type_node, base),
 				  build_int_cst (integer_type_node, upper),
-				  width, fmt_flags (f)), bt.string);
+				  width, flags), bt.string);
     }
 as_string:
-  Value s = to_string (fc, v, loc);
+  /* As with the official compiler, a voidptr, or with `p` any reference,
+     is its address in hex without 0x, as in an interpolation without a
+     format.  */
+  Value s;
+  if (u->kind == TK_VOIDPTR || (f.type == 'p' && u->kind == TK_PTR))
+    s = Value (build_call_n (rt ("__v_ptr_hex"), 1,
+			     fold_convert (ptr_type_node, v.t)), bt.string);
+  /* `${f:p}` of a mut parameter or receiver, which is the reference to
+     the caller's value: its address.  */
+  else if (f.type == 'p' && v.mut_ref && v.lvalue)
+    s = Value (build_call_n (rt ("__v_ptr_hex"), 1,
+			     fold_convert (ptr_type_node, addr_of (fc, v))),
+	       bt.string);
+  else
+    s = to_string (fc, v, loc);
   if (!s.ok ())
     return s;
   if (f.width < 0 && !f.width_expr)
     return s;
+  /* As with the official compiler, a string takes the columns that
+     utf8_str_visible_length counts: a combining mark none.  */
+  if (u->kind == TK_STRING && comp.builtin
+      && comp.builtin->fns.count ("utf8_str_visible_length"))
+    {
+      FnInfo *vl = comp.builtin->fns["utf8_str_visible_length"];
+      before_vinit_check_call (fc, vl, loc);
+      tree st = save_to_tmp (fc, s.t);
+      return Value (build_call_n (rt ("__v_fmt_str_cols"), 4, st, width,
+				  flags,
+				  fold_convert (v_int_type (),
+						build_call_n (get_fn_decl (vl),
+							      1, st))),
+		    bt.string);
+    }
   return Value (build_call_n (rt ("__v_fmt_str"), 3, s.t, width,
-			      fmt_flags (f)), bt.string);
+			      flags), bt.string);
 }
 
 Value

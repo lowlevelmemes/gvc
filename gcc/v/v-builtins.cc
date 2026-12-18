@@ -121,6 +121,7 @@ static const RtDecl rt_table[] = {
   { "__v_fmt_int", "S:LiiiIi" },
   { "__v_fmt_float", "S:FiIIii" },
   { "__v_fmt_str", "S:SIi" },
+  { "__v_fmt_str_cols", "S:SIiI" },
   { "__v_fmt_rune", "S:uIi" },
   /* Arrays.  */
   { "__v_array_new", "A:IIIi" },

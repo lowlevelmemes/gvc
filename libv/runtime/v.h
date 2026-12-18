@@ -248,6 +248,7 @@ v_string __v_fmt_float (double v, int type, v_int prec, v_int width,
 v_string __v_float_sci (double f, v_int n_digit, int is_f32);
 v_string __v_float_sci_to_decimal (v_string s);
 v_string __v_fmt_str (v_string s, v_int width, int flags);
+v_string __v_fmt_str_cols (v_string s, v_int width, int flags, v_int cols);
 v_string __v_fmt_rune (uint32_t r, v_int width, int flags);
 
 /* Shortest round trip digits of a double: writes the decimal digits to

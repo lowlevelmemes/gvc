@@ -562,6 +562,15 @@ __v_fmt_str (v_string s, v_int width, int flags)
   v_int chars = 0;
   for (v_int i = 0; i < s.len; i += __v_utf8_char_len (s.str[i]))
     chars++;
+  return __v_fmt_str_cols (s, width, flags, chars);
+}
+
+/* S padded to WIDTH columns, as FLAGS say, where S takes COLS of them.  */
+
+v_string
+__v_fmt_str_cols (v_string s, v_int width, int flags, v_int cols)
+{
+  v_int chars = cols;
   if (width <= chars)
     return s;
   v_int fill = width - chars;
