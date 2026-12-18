@@ -810,6 +810,26 @@ recast_iface (FnCtx &fc, tree v, VType *iface)
   return build_constructor (gt, ce);
 }
 
+bool
+elems_to_iface (VType *a, VType *iface)
+{
+  VType *au = unalias (a), *ui = unalias (iface);
+  if ((au->kind != TK_ARRAY && au->kind != TK_FIXED) || ui->kind != TK_IFACE)
+    return false;
+  VType *e = au->elem, *eu = unalias (e);
+  if (eu == ui || eu->kind == TK_VOID || eu->kind == TK_GENERIC)
+    return false;
+  if (eu->kind == TK_IFACE)
+    return true;
+  if (eu->kind == TK_PTR)
+    {
+      e = eu->elem;
+      if (unalias (e)->kind == TK_PTR)
+	return false;
+    }
+  return type_implements (e, ui);
+}
+
 Value
 to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 {
@@ -1294,6 +1314,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_STRING:
     case TK_ENUM:
     case TK_TUPLE:
+      /* As with the official compiler, an array passes where an array of
+	 interfaces that its elements implement is expected as a new array
+	 of its elements converted to them.  */
+      if (t->kind == TK_ARRAY && elems_to_iface (f, t->elem))
+	return array_to_ifaces (fc, v, to, loc);
       if (f->kind == TK_NIL && t->kind == TK_STRUCT && fc.unsafe_depth)
 	return Value (build_constructor (gt, NULL), to);
       if (t->kind == TK_TUPLE && f->kind == TK_TUPLE
@@ -5905,6 +5930,13 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem)
 		    && unalias (at->elem)->kind != TK_IFACE)
+		  many = true;
+		/* As with the official compiler, an array whose elements
+		   implement the interface that the elements are of, but
+		   that does not itself, appends its elements, converted.  */
+		if (!many && unalias (v.type)->kind == TK_ARRAY
+		    && elems_to_iface (v.type, at->elem)
+		    && !type_implements (v.type, unalias (at->elem)))
 		  many = true;
 		if (!many && unalias (v.type)->kind == TK_FIXED
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem))

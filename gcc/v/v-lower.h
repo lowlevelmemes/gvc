@@ -358,6 +358,15 @@ Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
    table is looked up at run time from the type that V holds.  */
 tree recast_iface (FnCtx &fc, tree v, VType *iface);
 
+/* Whether the elements of the array or fixed array type A become values
+   of the interface IFACE: values, references to values or other
+   interfaces' values that implement it.  */
+bool elems_to_iface (VType *a, VType *iface);
+
+/* A new array of type TO, of interfaces, of the elements of the array or
+   fixed array V converted to them.  */
+Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
+
 Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);

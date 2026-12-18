@@ -226,6 +226,39 @@ stable_array (FnCtx &fc, Value arr)
 }
 
 Value
+array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc)
+{
+  VType *ie = unalias (to)->elem;
+  Value a = stable_array (fc, v);
+  VType *at = unalias (a.type);
+  tree len = at->kind == TK_FIXED ? isize_cst (at->len)
+				  : arr_field (a.t, "len");
+  tree res = fc.tmp (gcc_type (to));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+		  build_call_n (rt ("__v_array_new"), 4, isize_cst (0), len,
+				elem_size_tree (ie),
+				build_int_cst (integer_type_node, 0))));
+  bool ok = true;
+  for_each (fc, a, loc, [&] (Value el, tree, tree) {
+    Value c = to_iface (fc, el, ie, loc);
+    if (!c.ok ())
+      {
+	ok = false;
+	return;
+      }
+    Value rv (res, to);
+    rv.lvalue = true;
+    rv.is_mut = true;
+    Value p = array_push (fc, rv, c, loc, false);
+    if (p.ok ())
+      fc.add (p.t);
+  });
+  if (!ok)
+    return error_value ();
+  return Value (res, to);
+}
+
+Value
 array_contains (FnCtx &fc, Value arr, Value elem, location_t loc)
 {
   Value a = stable_array (fc, arr);
