@@ -2655,22 +2655,37 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  if (!e->targs.empty ())
 	    callee->targs = e->targs;
-	  /* As with the official compiler, str() of a reference to a value
-	     whose str() takes a value is `&` and what that gives.  */
+	  /* As with the official compiler, str() of a reference is `&nil`
+	     when it is null, and of a reference to a value whose str()
+	     takes a value, `&` and what that gives.  */
 	  if (mname == "str" && e->args.empty () && m->decl
 	      && m->decl->receiver.type
-	      && m->decl->receiver.type->kind != TR_PTR
-	      && !m->decl->receiver.is_mut
 	      && unalias (recv.type)->kind == TK_PTR
 	      && unalias (recv.type)->elem
 	      && unalias (unalias (recv.type)->elem)->kind != TK_PTR)
 	    {
-	      Value r = call_fn (fc, m, &recv, e->args, loc, expected, e);
+	      bool by_value = m->decl->receiver.type->kind != TR_PTR
+			      && !m->decl->receiver.is_mut;
+	      Value rp (save_to_tmp (fc, recv.t), recv.type);
+	      tree res = fc.tmp (gcc_string_type ());
+	      fc.push_stmts ();
+	      Value r = call_fn (fc, m, &rp, e->args, loc, expected, e);
+	      if (r.ok () && by_value)
+		r = Value (build_call_n (rt ("__v_string_concat"), 2,
+					 build_v_string ("&"), r.t),
+			   bt.string);
+	      if (r.ok ())
+		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, r.t));
+	      tree call = fc.pop_stmts ();
 	      if (!r.ok ())
 		return r;
-	      return Value (build_call_n (rt ("__v_string_concat"), 2,
-					  build_v_string ("&"), r.t),
-			    bt.string);
+	      fc.add (build3 (COND_EXPR, void_type_node,
+			      build2 (EQ_EXPR, boolean_type_node, rp.t,
+				      build_int_cst (TREE_TYPE (rp.t), 0)),
+			      build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				      build_v_string ("&nil")),
+			      call));
+	      return Value (res, bt.string);
 	    }
 	  return call_fn (fc, m, &recv, e->args, loc, expected, e);
 	}
