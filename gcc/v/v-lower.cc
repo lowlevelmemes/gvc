@@ -4743,11 +4743,18 @@ global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
   VType *ugt = unalias (g->type);
   if (gd->value
       || (ugt && ugt->kind == TK_STRUCT && !ugt->is_c && ugt->st
-	  && !ugt->st->is_noinit))
+	  && !ugt->st->is_noinit)
+      || (ugt && ugt->kind == TK_CHAN && ugt->elem))
     {
       Value v;
       if (gd->value)
 	v = lower_expr (fc, gd->value, g->type);
+      else if (ugt->kind == TK_CHAN)
+	/* An unbuffered channel, as with the official compiler, as for a
+	   field.  */
+	v = Value (build_call_n (rt ("__v_chan_new"), 2,
+				 elem_size_tree (ugt->elem), isize_cst (0)),
+		   g->type);
       else
 	{
 	  Expr fake;
