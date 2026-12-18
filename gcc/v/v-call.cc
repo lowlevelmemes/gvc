@@ -669,6 +669,87 @@ call_borrowed_addr_p (Expr *e)
   return call_borrowed_addrs.count (e) != 0;
 }
 
+/* Whether evaluating the argument E may change what earlier arguments
+   read: calls, increments, receives and the like.  */
+
+static bool
+arg_may_change_state (Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_CALL:
+      {
+	Expr *c = e->a;
+	while (c && c->kind == E_PAREN)
+	  c = c->a;
+	/* But conversions.  */
+	if (!c || c->kind != E_TYPE)
+	  return true;
+	break;
+      }
+    case E_POSTFIX: case E_SELECT: case E_SPAWN: case E_LOCK:
+    case E_COMPTIME_CALL: case E_DUMP:
+      return true;
+    case E_PREFIX:
+      if (e->op == T_ARROW)
+	return true;
+      break;
+    case E_FN_LIT: case E_LAMBDA: case E_TYPEOF: case E_SIZEOF:
+    case E_OFFSETOF: case E_ISREFTYPE: case E_TYPE:
+      return false;
+    default:
+      break;
+    }
+  if (e->block || !e->ifs.empty () || !e->matches.empty ())
+    return true;
+  if (arg_may_change_state (e->a) || arg_may_change_state (e->b)
+      || arg_may_change_state (e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (arg_may_change_state (x))
+      return true;
+  return false;
+}
+
+/* The arguments in AV from FROM on as values evaluated now, before the
+   later ones: V evaluates arguments from left to right.  Those that have
+   side effects, and with ALL, those that read what the later arguments
+   may change.  */
+
+static void
+capture_args (FnCtx &fc, vec<tree, va_gc> *av, size_t &from, bool all)
+{
+  size_t n = vec_safe_length (av);
+  for (; from < n; from++)
+    {
+      tree &t = (*av)[from];
+      if (fc.discard || t == error_mark_node || TREE_CONSTANT (t)
+	  || VOID_TYPE_P (TREE_TYPE (t)) || (!all && !TREE_SIDE_EFFECTS (t)))
+	continue;
+      /* Addresses of variables stay what they are: a later argument may
+	 change a variable, even one whose address no one takes yet, but
+	 not where it is.  */
+      if (TREE_CODE (t) == ADDR_EXPR && DECL_P (TREE_OPERAND (t, 0)))
+	continue;
+      tree v = fc.tmp (TREE_TYPE (t));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, t));
+      t = v;
+    }
+}
+
+/* Whether any of ARGS from FROM on may change what earlier ones read.  */
+
+static bool
+later_args_change_state (std::vector<Expr *> &args, size_t from)
+{
+  for (size_t k = from; k < args.size (); k++)
+    if (arg_may_change_state (args[k]))
+      return true;
+  return false;
+}
+
 /* Lower the arguments of a call to F, appending them to AV.  */
 
 static bool
@@ -874,8 +955,13 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  return true;
 	}
     }
+  /* The arguments before those that may change what they read are
+     evaluated before them.  */
+  size_t captured = 0;
   for (size_t i = 0; i < fixed; i++)
     {
+      if (i < na)
+	capture_args (fc, av, captured, later_args_change_state (args, i));
       VType *pt = f->params[i];
       if (i >= na)
 	{
@@ -1179,6 +1265,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	}
       vec_safe_push (av, c.t);
     }
+  if (f->variadic && fixed < na)
+    capture_args (fc, av, captured, later_args_change_state (args, fixed));
   if (f->variadic)
     {
       VType *at = f->params[np - 1];
@@ -1257,6 +1345,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
   if (f->c_variadic)
     for (size_t i = np; i < na; i++)
       {
+	capture_args (fc, av, captured, later_args_change_state (args, i));
 	Value v = lower_expr (fc, args[i]);
 	if (!v.ok ())
 	  {
