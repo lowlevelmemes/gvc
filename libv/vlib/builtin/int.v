@@ -172,6 +172,16 @@ pub fn (n u128) str_base(base int) string {
 	return u128_to_base(n, base, 1)
 }
 
+// char_str returns the character of the code point in the low bits of `n`.
+pub fn (n u128) char_str() string {
+	return rune(n).str()
+}
+
+// char_str returns the character of the code point in the low bits of `n`.
+pub fn (n i128) char_str() string {
+	return rune(n).str()
+}
+
 // hex returns `n` in hexadecimal, as its unsigned bit pattern.
 pub fn (n i128) hex() string {
 	return u128_to_base(u128(n), 16, 1)
