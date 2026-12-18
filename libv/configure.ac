@@ -156,29 +156,44 @@ AC_ARG_WITH([target-bdw-gc-lib],
 use_bdw_gc=no
 if test "x$libv_hosted" = xyes && test "x$enable_v_gc" != xno; then
   BDW_GC_CFLAGS=
-  BDW_GC_LIBS="-lgc"
+  BDW_GC_LDFLAGS=
   if test "x$with_target_bdw_gc" != x; then
     BDW_GC_CFLAGS="-I$with_target_bdw_gc/include"
-    BDW_GC_LIBS="-L$with_target_bdw_gc/lib -lgc"
+    BDW_GC_LDFLAGS="-L$with_target_bdw_gc/lib"
   fi
   if test "x$with_target_bdw_gc_include" != x; then
     BDW_GC_CFLAGS="-I$with_target_bdw_gc_include"
   fi
   if test "x$with_target_bdw_gc_lib" != x; then
-    BDW_GC_LIBS="-L$with_target_bdw_gc_lib -lgc"
+    BDW_GC_LDFLAGS="-L$with_target_bdw_gc_lib"
   fi
-  AC_MSG_CHECKING([for system boehm-gc])
+  # The threads of V programs need the collector's support of threads,
+  # which some systems, such as FreeBSD, keep in a library of its own.
+  AC_MSG_CHECKING([for system boehm-gc with threads])
   save_CFLAGS=$CFLAGS
   save_LIBS=$LIBS
-  CFLAGS="$CFLAGS $BDW_GC_CFLAGS"
-  LIBS="$LIBS $BDW_GC_LIBS"
-  AC_LINK_IFELSE(
-    [AC_LANG_PROGRAM([#include <gc/gc.h>],[GC_init()])],
-    [system_bdw_gc_found=yes],
-    [system_bdw_gc_found=no])
+  system_bdw_gc_found=no
+  for bdw_gc_lib in -lgc-threaded -lgc; do
+    BDW_GC_LIBS="$BDW_GC_LDFLAGS $bdw_gc_lib"
+    CFLAGS="$save_CFLAGS $BDW_GC_CFLAGS"
+    LIBS="$save_LIBS $BDW_GC_LIBS"
+    AC_LINK_IFELSE(
+      [AC_LANG_PROGRAM([[#define GC_THREADS 1
+#include <pthread.h>
+#include <gc/gc.h>]],
+	[[GC_init (); return GC_pthread_create (0, 0, 0, 0);]])],
+      [system_bdw_gc_found=yes])
+    if test x$system_bdw_gc_found = xyes; then
+      break
+    fi
+  done
   CFLAGS=$save_CFLAGS
   LIBS=$save_LIBS
-  AC_MSG_RESULT($system_bdw_gc_found)
+  if test x$system_bdw_gc_found = xyes; then
+    AC_MSG_RESULT($bdw_gc_lib)
+  else
+    AC_MSG_RESULT(no)
+  fi
   if test x$system_bdw_gc_found = xyes; then
     use_bdw_gc=yes
   elif test x$enable_v_gc = xyes; then

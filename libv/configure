@@ -13131,48 +13131,62 @@ fi
 use_bdw_gc=no
 if test "x$libv_hosted" = xyes && test "x$enable_v_gc" != xno; then
   BDW_GC_CFLAGS=
-  BDW_GC_LIBS="-lgc"
+  BDW_GC_LDFLAGS=
   if test "x$with_target_bdw_gc" != x; then
     BDW_GC_CFLAGS="-I$with_target_bdw_gc/include"
-    BDW_GC_LIBS="-L$with_target_bdw_gc/lib -lgc"
+    BDW_GC_LDFLAGS="-L$with_target_bdw_gc/lib"
   fi
   if test "x$with_target_bdw_gc_include" != x; then
     BDW_GC_CFLAGS="-I$with_target_bdw_gc_include"
   fi
   if test "x$with_target_bdw_gc_lib" != x; then
-    BDW_GC_LIBS="-L$with_target_bdw_gc_lib -lgc"
+    BDW_GC_LDFLAGS="-L$with_target_bdw_gc_lib"
   fi
-  { $as_echo "$as_me:${as_lineno-$LINENO}: checking for system boehm-gc" >&5
-$as_echo_n "checking for system boehm-gc... " >&6; }
+  # The threads of V programs need the collector's support of threads,
+  # which some systems, such as FreeBSD, keep in a library of its own.
+  { $as_echo "$as_me:${as_lineno-$LINENO}: checking for system boehm-gc with threads" >&5
+$as_echo_n "checking for system boehm-gc with threads... " >&6; }
   save_CFLAGS=$CFLAGS
   save_LIBS=$LIBS
-  CFLAGS="$CFLAGS $BDW_GC_CFLAGS"
-  LIBS="$LIBS $BDW_GC_LIBS"
-  if test x$gcc_no_link = xyes; then
+  system_bdw_gc_found=no
+  for bdw_gc_lib in -lgc-threaded -lgc; do
+    BDW_GC_LIBS="$BDW_GC_LDFLAGS $bdw_gc_lib"
+    CFLAGS="$save_CFLAGS $BDW_GC_CFLAGS"
+    LIBS="$save_LIBS $BDW_GC_LIBS"
+    if test x$gcc_no_link = xyes; then
   as_fn_error $? "Link tests are not allowed after GCC_NO_EXECUTABLES." "$LINENO" 5
 fi
 cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
+#define GC_THREADS 1
+#include <pthread.h>
 #include <gc/gc.h>
 int
 main ()
 {
-GC_init()
+GC_init (); return GC_pthread_create (0, 0, 0, 0);
   ;
   return 0;
 }
 _ACEOF
 if ac_fn_c_try_link "$LINENO"; then :
   system_bdw_gc_found=yes
-else
-  system_bdw_gc_found=no
 fi
 rm -f core conftest.err conftest.$ac_objext \
     conftest$ac_exeext conftest.$ac_ext
+    if test x$system_bdw_gc_found = xyes; then
+      break
+    fi
+  done
   CFLAGS=$save_CFLAGS
   LIBS=$save_LIBS
-  { $as_echo "$as_me:${as_lineno-$LINENO}: result: $system_bdw_gc_found" >&5
-$as_echo "$system_bdw_gc_found" >&6; }
+  if test x$system_bdw_gc_found = xyes; then
+    { $as_echo "$as_me:${as_lineno-$LINENO}: result: $bdw_gc_lib" >&5
+$as_echo "$bdw_gc_lib" >&6; }
+  else
+    { $as_echo "$as_me:${as_lineno-$LINENO}: result: no" >&5
+$as_echo "no" >&6; }
+  fi
   if test x$system_bdw_gc_found = xyes; then
     use_bdw_gc=yes
   elif test x$enable_v_gc = xyes; then
