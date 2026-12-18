@@ -602,6 +602,26 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   return r;
 }
 
+/* As with the official compiler, a lookup in a map or an array of options
+   unwraps the option too: where the element FOUND is an option, the
+   condition that it is there and not none, with *PAYLOAD and
+   *PAYLOAD_TYPE its value.  */
+
+static tree
+unwrap_option_elem (tree found, Value *payload, VType **payload_type)
+{
+  VType *u = unalias (*payload_type);
+  if (u->kind != TK_OPTION || !u->elem || unalias (u->elem)->kind == TK_VOID)
+    return found;
+  tree o = payload->t;
+  *payload = Value (opt_data (o), u->elem);
+  payload->lvalue = true;
+  *payload_type = u->elem;
+  return build2 (TRUTH_ANDIF_EXPR, boolean_type_node, found,
+		 build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			 build_int_cst (unsigned_char_type_node, 0)));
+}
+
 /* The condition of an if guard; sets *PAYLOAD to the unwrapped value.  */
 
 static tree
@@ -633,7 +653,9 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  *payload = Value (build_simple_mem_ref (fold_convert (vpt, p)),
 			    t->elem2);
 	  *payload_type = t->elem2;
-	  return build2 (NE_EXPR, boolean_type_node, p, null_pointer_node);
+	  return unwrap_option_elem (build2 (NE_EXPR, boolean_type_node, p,
+					     null_pointer_node),
+				     payload, payload_type);
 	}
       if (t->kind == TK_ARRAY)
 	{
@@ -652,11 +674,13 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 				  x->loc, false);
 	  *payload = el;
 	  *payload_type = t->elem;
-	  return build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
-			 build2 (GE_EXPR, boolean_type_node, i,
-				 isize_cst (0)),
-			 build2 (LT_EXPR, boolean_type_node, i,
-				 arr_field (a, "len")));
+	  return unwrap_option_elem (build2 (TRUTH_ANDIF_EXPR,
+					     boolean_type_node,
+					     build2 (GE_EXPR, boolean_type_node,
+						     i, isize_cst (0)),
+					     build2 (LT_EXPR, boolean_type_node,
+						     i, arr_field (a, "len"))),
+				     payload, payload_type);
 	}
       /* A byte of a string, as with the official compiler.  */
       if (t->kind == TK_STRING)
@@ -1351,8 +1375,16 @@ or_error_return (FnCtx &fc, Value bv, VType *payload)
    gives.  */
 
 static bool
-or_makes_option (VType *expected, VType *pt)
+or_makes_option (VType *&expected, VType *pt, Block *block = nullptr)
 {
+  /* With nothing expected, a block that gives none makes an option of
+     the payload, where BLOCK is given: as with the official compiler, for
+     the lookup of an element that is an option itself.  */
+  if (!expected && pt && block && !block->stmts.empty ()
+      && block->stmts.back ()->kind == S_EXPR && block->stmts.back ()->expr
+      && strip_parens (block->stmts.back ()->expr)->kind == E_NONE
+      && unalias (pt)->kind != TK_VOID && unalias (pt)->kind != TK_OPTION)
+    expected = option_of (pt);
   if (!expected || !pt)
     return false;
   VType *ue = unalias (expected);
@@ -1428,7 +1460,15 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       tree cond = guard_condition (fc, br, &payload, &err, &pt);
       if (cond == error_mark_node)
 	return error_value ();
-      if (or_makes_option (expected, pt))
+      VType *ct = expr_type_quiet (fc, x->a);
+      while (ct && unalias (ct)->kind == TK_PTR)
+	ct = unalias (ct)->elem;
+      VType *elem = !ct ? nullptr
+		    : unalias (ct)->kind == TK_MAP ? unalias (ct)->elem2
+		    : unalias (ct)->kind == TK_ARRAY ? unalias (ct)->elem
+		    : nullptr;
+      bool opt_elem = elem && unalias (elem)->kind == TK_OPTION;
+      if (or_makes_option (expected, pt, opt_elem ? e->block : nullptr))
 	return or_option_value (fc, e, expected, cond, payload, NULL_TREE);
       tree res = fc.tmp_for (pt);
       fc.push_stmts ();
