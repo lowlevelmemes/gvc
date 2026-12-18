@@ -908,7 +908,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      continue;
 	    }
 	  if (ax->kind == E_ARRAY_LIT || ax->kind == E_ARRAY_INIT
-	      || ax->kind == E_MAP_LIT || ax->kind == E_CALL)
+	      || ax->kind == E_MAP_LIT
+	      || (ax->kind == E_CALL && !first_last_call (ax)))
 	    {
 	      Value tv = lower_expr (fc, ax, pt);
 	      if (!tv.ok ())

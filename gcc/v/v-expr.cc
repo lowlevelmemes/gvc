@@ -2538,6 +2538,17 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
   return field_access (fc, obj, e->name, e->loc);
 }
 
+/* Whether E is a.first () or a.last (), which designate an element of
+   A.  */
+
+bool
+first_last_call (Expr *e)
+{
+  return e->kind == E_CALL && e->args.empty () && e->a
+	 && e->a->kind == E_SELECTOR && e->a->a
+	 && (e->a->name == "first" || e->a->name == "last");
+}
+
 /* The static type of an lvalue expression, without generating code (used
    for expected types of assignments).  */
 
@@ -2548,7 +2559,7 @@ expr_static_type (FnCtx &fc, Expr *e)
   int saved_errors = errorcount;
   Value v;
   if (e->kind == E_IDENT || e->kind == E_SELECTOR || e->kind == E_INDEX
-      || (e->kind == E_PREFIX && e->op == T_STAR))
+      || (e->kind == E_PREFIX && e->op == T_STAR) || first_last_call (e))
     {
       /* Avoid diagnostics: lower quietly.  */
       if (e->kind == E_IDENT)
@@ -3009,6 +3020,31 @@ lower_lvalue (FnCtx &fc, Expr *e)
       return lower_index (fc, e, true);
     case E_PAREN:
       return lower_lvalue (fc, e->a);
+    case E_CALL:
+      if (first_last_call (e))
+	{
+	  /* As with the official compiler, a.first () and a.last () are the
+	     elements of A, as mutable as A is, or the array that a call
+	     returns, which may share its elements.  */
+	  Value r = lower_expr (fc, e);
+	  if (!r.ok () || !r.lvalue)
+	    return r;
+	  Expr *ra = e->a->a;
+	  bool is_mut = ra->kind == E_CALL && !first_last_call (ra);
+	  if (!is_mut)
+	    {
+	      bool saved = fc.discard;
+	      fc.discard = true;
+	      fc.push_stmts ();
+	      Value rv = lower_lvalue (fc, ra);
+	      fc.pop_stmts ();
+	      fc.discard = saved;
+	      is_mut = rv.ok () && rv.is_mut;
+	    }
+	  r.is_mut = is_mut;
+	  return r;
+	}
+      return lower_expr (fc, e);
     case E_SELECTOR:
       {
 	if (e->a->kind == E_IDENT && !fc.lookup_var (e->a->name))
