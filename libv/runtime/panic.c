@@ -65,9 +65,18 @@ panic_stop (int version, _Unwind_Action actions,
   (void) param;
   if (actions & _UA_END_OF_STACK)
     {
-      /* Nothing recovered the panic, and every defer ran.  */
+      /* Nothing recovered the panic, and every defer ran.  As with the
+	 official compiler, a panic in a defer that ran for an earlier
+	 one, which it aborted, shows after it: `first`, then a line
+	 `\tpanic: second`.  */
       v_panic *p = (v_panic *) ue;
-      __v_panic_print (p->msg);
+      v_string msg = p->msg;
+      for (v_panic *q = p->prev; q; q = q->prev)
+	if (!q->recovered)
+	  msg = __v_string_concat (__v_string_concat (q->msg,
+						      V_LIT ("\n\tpanic: ")),
+				   msg);
+      __v_panic_print (msg);
       __v_glue_exit (1);
     }
   return _URC_NO_REASON;
