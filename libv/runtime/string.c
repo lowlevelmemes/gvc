@@ -452,7 +452,8 @@ __v_ptr_hex (const void *p)
   return __v_fmt_int ((int64_t) (uintptr_t) p, 0, 16, 0, 0, 0);
 }
 
-/* FLAGS: 1 left align, 2 zero pad, 4 always show the sign, 8 0x prefix.  */
+/* FLAGS: 1 left align, 2 zero pad, 4 always show the sign, 8 0x prefix,
+   16 left align with zeros after the number.  */
 
 static v_string
 pad (const char *body, v_int len, v_int width, int flags, int sign_len)
@@ -464,7 +465,7 @@ pad (const char *body, v_int len, v_int width, int flags, int sign_len)
   if (flags & 1)
     {
       __builtin_memcpy (s.str, body, (size_t) len);
-      __builtin_memset (s.str + len, ' ', (size_t) fill);
+      __builtin_memset (s.str + len, (flags & 16) ? '0' : ' ', (size_t) fill);
     }
   else if (flags & 2)
     {
@@ -513,6 +514,10 @@ __v_fmt_int (int64_t v, int is_signed, int base, int upper, v_int width,
       *--p = '+';
       sign_len = 1;
     }
+  /* As with the official compiler, a decimal number aligned left with
+     zero padding and no sign flag is followed by zeros.  */
+  if (base == 10 && (flags & 3) == 3 && !(flags & 4))
+    flags |= 16;
   return pad (p, end - p, width, flags, sign_len);
 }
 
@@ -551,6 +556,10 @@ __v_fmt_int128 (unsigned __int128 v, int is_signed, int base, int upper,
       *--p = '+';
       sign_len = 1;
     }
+  /* As with the official compiler, a decimal number aligned left with
+     zero padding and no sign flag is followed by zeros.  */
+  if (base == 10 && (flags & 3) == 3 && !(flags & 4))
+    flags |= 16;
   return pad (p, end - p, width, flags, sign_len);
 }
 #endif
@@ -577,8 +586,10 @@ __v_fmt_str_cols (v_string s, v_int width, int flags, v_int cols)
   v_string r = __v_string_new_len (s.len + fill);
   if (flags & 1)
     {
+      /* With zero padding too, zeros, as with the official compiler.  */
       __builtin_memcpy (r.str, s.str, (size_t) s.len);
-      __builtin_memset (r.str + s.len, ' ', (size_t) fill);
+      __builtin_memset (r.str + s.len, (flags & 2) && !(flags & 4) ? '0' : ' ',
+			(size_t) fill);
     }
   else
     {

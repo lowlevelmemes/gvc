@@ -750,7 +750,7 @@ pad (const char *buf, int i, int sign_len, v_int width, int flags)
   if (flags & 1)
     {
       __builtin_memcpy (s.str, buf, (size_t) i);
-      __builtin_memset (s.str + i, ' ', (size_t) fill);
+      __builtin_memset (s.str + i, (flags & 16) ? '0' : ' ', (size_t) fill);
     }
   else if (flags & 2)
     {
@@ -822,6 +822,10 @@ __v_fmt_float (double v, int type, v_int prec, v_int width, int flags,
 	for (int z = 0; z < i; z++)
 	  if (buf[z] == 'e')
 	    buf[z] = 'E';
+      /* Aligned left with zero padding and no sign flag: followed by
+	 zeros, as with the official compiler.  */
+      if ((flags & 3) == 3 && !(flags & 4))
+	flags |= 16;
       return pad (buf, i, sign_len, width, flags);
     }
   int t = type;
