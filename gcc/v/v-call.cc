@@ -2184,6 +2184,14 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    {
 	      std::vector<Value> args;
 	      const IfaceMethod &im = u->iface->methods[idx];
+	      /* As V's documentation has it, a method that @[unsafe] marks is
+		 called only in unsafe code, also through an interface, which
+		 the official compiler warns about.  */
+	      if (im.is_unsafe && fc.unsafe_depth == 0 && !fc.discard
+		  && !c_interop_code (fc))
+		stricter_rule (loc, Upstream::warning,
+			       "method %qs must be called from an %<unsafe%> "
+			       "block", (u->name + "." + mname).c_str ());
 	      /* As the official V compiler has it, but for an immutable
 		 field of a mutable struct.  */
 	      if (im.is_mut && obj.lvalue && !obj.is_mut

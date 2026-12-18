@@ -3198,6 +3198,17 @@ type_implements (VType *t, VType *iface, std::string *why)
 	    *why = "missing method `" + m.name + "`";
 	  return false;
 	}
+      /* As V's documentation has it, an @[unsafe] method implements
+	 only an @[unsafe] method of the interface.  */
+      FnDecl *fd = f->decl ? f->decl
+		   : f->generic_of ? f->generic_of->decl : nullptr;
+      if (fd && find_attr (fd->attrs, "unsafe") && !m.is_unsafe)
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` is @[unsafe], but that of the "
+		   "interface is not";
+	  return false;
+	}
       if (f->is_generic && f->generic_params.size () > 0 && !f->generic_of)
 	continue;
       resolve_fn (f);
