@@ -1897,7 +1897,7 @@ find_struct_field (VType *t, const std::string &name,
 
 Value
 field_access (FnCtx &fc, Value obj, const std::string &name,
-	      location_t loc, bool quiet)
+	      location_t loc, bool quiet, const std::vector<int> *only)
 {
   if (!obj.ok ())
     return error_value ();
@@ -2034,14 +2034,23 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
       }
     case TK_SUM:
       {
-	/* A field shared by all variants.  */
+	/* A field shared by all variants, or, as with the official
+	   compiler, by those that a match branch of several narrows the
+	   value to, ONLY.  */
 	const std::vector<VType *> &vs = sum_variants (t);
 	if (vs.empty ())
 	  break;
+	std::vector<int> idx;
+	if (only)
+	  idx = *only;
+	else
+	  for (size_t i = 0; i < vs.size (); i++)
+	    idx.push_back ((int) i);
 	VType *ft = nullptr;
 	bool all = true;
-	for (auto *vv : vs)
+	for (int k : idx)
 	  {
+	    VType *vv = k >= 0 && (size_t) k < vs.size () ? vs[k] : nullptr;
 	    std::vector<const FieldInfo *> path;
 	    if (!vv || !find_struct_field (vv, name, path))
 	      {
@@ -2057,9 +2066,13 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	  break;
 	tree s = obj.lvalue ? obj.t : save_to_tmp (fc, obj.t);
 	tree res = fc.tmp (gcc_type (ft));
-	tree sw = NULL_TREE;
-	for (size_t i = vs.size (); i-- > 0;)
+	/* Another variant, which the value of a narrowed match subject was
+	   since replaced with, has no such field.  */
+	tree sw = only ? build_panic ("the value has no field " + name
+				      + " any more", loc) : NULL_TREE;
+	for (size_t n = idx.size (); n-- > 0;)
 	  {
+	    size_t i = (size_t) idx[n];
 	    Value pv (sum_payload (s, t, (int) i), vs[i]);
 	    pv.lvalue = true;
 	    Value fv = field_access (fc, pv, name, loc, true);
@@ -2461,7 +2474,14 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
   Value obj = lower_expr (fc, a);
   if (!obj.ok ())
     return obj;
-  Value f = field_access (fc, obj, e->name, e->loc, true);
+  /* The subject of a match branch of several variants.  */
+  const std::vector<int> *vset = nullptr;
+  {
+    std::string vp;
+    if (unalias (obj.type)->kind == TK_SUM && expr_path (e->a, vp))
+      vset = fc.find_variant_set (vp);
+  }
+  Value f = field_access (fc, obj, e->name, e->loc, true, vset);
   if (f.ok ())
     {
       report_field_deprecation (fc, obj.type, e->name, e->loc);

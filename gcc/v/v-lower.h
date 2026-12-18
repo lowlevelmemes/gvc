@@ -137,6 +137,9 @@ struct Scope
   std::vector<SmartCast> casts;
   /* Locked shared variables: name -> pointer to the value.  */
   std::map<std::string, tree> locked;
+  /* The variants of a sum that a match branch of several narrows its
+     subject to, by the subject's path.  */
+  std::map<std::string, std::vector<int> > variant_sets;
 };
 
 struct LoopInfo
@@ -258,6 +261,7 @@ public:
 		     bool is_mut, location_t loc);
   LocalVar *lookup_var (const std::string &name);
   const SmartCast *find_cast (const std::string &path);
+  const std::vector<int> *find_variant_set (const std::string &path);
 
   VType *resolve (TypeRef *t) { return resolve_type (t, tctx ()); }
   VType *subst_type (VType *t) { return substitute (t, subst); }
@@ -335,7 +339,8 @@ Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
 const std::vector<VType *> &sum_variants (VType *t);
 Value field_access (FnCtx &fc, Value obj, const std::string &name,
-		    location_t loc, bool quiet = false);
+		    location_t loc, bool quiet = false,
+		    const std::vector<int> *only = nullptr);
 Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
 		   bool check = true, bool store = false);
 tree array_data_ptr (tree arr, VType *elem);

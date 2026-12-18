@@ -401,6 +401,18 @@ FnCtx::lookup_var (const std::string &name)
   return nullptr;
 }
 
+const std::vector<int> *
+FnCtx::find_variant_set (const std::string &path)
+{
+  for (auto it = scopes.rbegin (); it != scopes.rend (); ++it)
+    {
+      auto f = it->variant_sets.find (path);
+      if (f != it->variant_sets.end ())
+	return &f->second;
+    }
+  return nullptr;
+}
+
 const SmartCast *
 FnCtx::find_cast (const std::string &path)
 {

@@ -602,6 +602,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     tree cond = NULL_TREE;
     VType *cast_to = nullptr;
     int cast_variant = -1;
+    std::vector<int> branch_variants;
     for (Expr *p : br.patterns)
       {
 	tree c = NULL_TREE;
@@ -626,6 +627,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		c = build2 (EQ_EXPR, boolean_type_node,
 			    component (s, "_typ"),
 			    build_int_cst (unsigned_type_node, variant));
+		branch_variants.push_back (variant);
 	      }
 	    else
 	      {
@@ -702,6 +704,15 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       cond = boolean_false_node;
     fc.push_stmts ();
     fc.push_scope ();
+    /* A branch of several variants narrows the subject to them, for the
+       fields that they all have.  */
+    if (type_match && st->kind == TK_SUM && br.patterns.size () > 1
+	&& branch_variants.size () == br.patterns.size ())
+      {
+	std::string path;
+	if (expr_path (e->a, path))
+	  fc.scopes.back ().variant_sets[path] = branch_variants;
+      }
     if (cast_to && unalias (cast_to)->kind != TK_VOID)
       {
 	/* A named variant binds its payload to a name, and leaves the
