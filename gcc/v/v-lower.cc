@@ -3677,7 +3677,21 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
   std::vector<Value> vals;
   for (size_t i = 0; i < s->rhs.size (); i++)
     {
+      /* As with the official compiler, a variable alone that only the
+	 statements before narrow gives its declared type.  */
+      std::string saved_uncast = fc.uncast_path;
+      if (s->rhs[i]->kind == E_IDENT && fc.find_cast (s->rhs[i]->name))
+	{
+	  bool all = true;
+	  for (auto &sc : fc.scopes)
+	    for (auto &c : sc.casts)
+	      if (c.path == s->rhs[i]->name && !c.fallthrough)
+		all = false;
+	  if (all)
+	    fc.uncast_path = s->rhs[i]->name;
+	}
       Value v = lower_expr (fc, s->rhs[i]);
+      fc.uncast_path = saved_uncast;
       v = default_literal (v);
       if (v.ok () && v.type->kind == TK_VOID)
 	{
@@ -3988,7 +4002,11 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
 	  rt = bt.f64;
 	VType *elem = unalias (lt)->elem;
 	if (unalias (rt) == unalias (elem) && unalias (elem)->kind != TK_VOID)
-	  push_cast (fc, l, lt, elem, -1);
+	  {
+	    fc.fallthrough_casts = true;
+	    push_cast (fc, l, lt, elem, -1);
+	    fc.fallthrough_casts = false;
+	  }
       }
 }
 
@@ -4477,6 +4495,23 @@ lower_for_c (FnCtx &fc, Stmt *s)
   fc.pop_scope ();
 }
 
+/* The smart casts of the statements after `assert COND`, as with the
+   official compiler: what COND narrows where it holds, unless it is
+   itself a comparison of an option with none, which narrows nothing.  */
+
+static void
+assert_casts (FnCtx &fc, Expr *cond)
+{
+  if (cond->kind == E_INFIX && (cond->op == T_EQ || cond->op == T_NE)
+      && (cond->a->kind == E_NONE || cond->b->kind == E_NONE
+	  || cond->a->kind == E_NIL || cond->b->kind == E_NIL))
+    return;
+  extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
+  fc.fallthrough_casts = true;
+  add_cond_smartcasts (fc, cond, true);
+  fc.fallthrough_casts = false;
+}
+
 static void
 lower_for_cond (FnCtx &fc, Stmt *s)
 {
@@ -4945,7 +4980,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
 	if (!flag_assert && !flag_v_test)
 	  {
-	    add_cond_smartcasts (fc, s->expr, true);
+	    assert_casts (fc, s->expr);
 	    break;
 	  }
 	Expr *e = s->expr;
@@ -5031,7 +5066,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	fc.add (build3 (COND_EXPR, void_type_node,
 			build1 (TRUTH_NOT_EXPR, boolean_type_node, cond.t),
 			fail, build_empty_stmt (s->loc)));
-	add_cond_smartcasts (fc, s->expr, true);
+	assert_casts (fc, s->expr);
 	break;
       }
     case S_GOTO:

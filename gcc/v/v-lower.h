@@ -148,6 +148,11 @@ struct SmartCast
   bool is_mut = false;
   /* Made by the else part of an if chain for what a condition tests.  */
   bool in_else_chain = false;
+  /* Made for the statements after an `if` whose body leaves, other than
+     `if x == none`, or after an assert: as with the official compiler, a
+     new variable declared from the narrowed variable alone has its
+     declared type.  */
+  bool fallthrough = false;
 };
 
 struct Scope
@@ -226,6 +231,9 @@ public:
   bool implicit_call = false;
   /* Making the smart casts of the else part of an if chain.  */
   bool else_chain_casts = false;
+  /* Making the smart casts of the statements after an `if` or an assert
+     (see SmartCast::fallthrough).  */
+  bool fallthrough_casts = false;
   /* The options that are none where code is lowered: those of the
      enclosing `if x == none` branches and `if x != none` else branches,
      which a value assigned to them narrows, as with the official

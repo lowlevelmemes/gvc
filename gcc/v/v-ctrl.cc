@@ -100,6 +100,7 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
   c.to = to;
   c.variant = variant;
   c.in_else_chain = fc.else_chain_casts;
+  c.fallthrough = fc.fallthrough_casts;
   if (fc.scopes.empty ())
     fc.push_scope ();
   fc.scopes.back ().casts.push_back (c);
@@ -834,7 +835,15 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	 nothing.  */
       if (e->ifs.size () == 1 && !e->ifs[0].is_guard
 	  && block_exits (e->ifs[0].body))
-	add_cond_casts (fc, e->ifs[0].cond, false, false);
+	{
+	  Expr *x = strip_parens (e->ifs[0].cond);
+	  bool saved = fc.fallthrough_casts;
+	  fc.fallthrough_casts = !(x->kind == E_INFIX && x->op == T_EQ
+				   && x->a->kind == E_IDENT
+				   && x->b->kind == E_NONE);
+	  add_cond_casts (fc, e->ifs[0].cond, false, false);
+	  fc.fallthrough_casts = saved;
+	}
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
   if (!res.var)
