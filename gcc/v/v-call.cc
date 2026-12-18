@@ -3360,7 +3360,6 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      std::vector<std::string> names = cond->names;
 	      for (auto &n : names)
 		check_shadowing (fc, n, cond->loc, ShadowKind::lambda, et);
-	      cmp = sort_compare_fn (fc, et, nullptr, false);
 	      /* Build a dedicated comparator binding the lambda names.  */
 	      tree egt = gcc_type (et);
 	      tree fntype = build_function_type_list (integer_type_node,
