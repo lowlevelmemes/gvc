@@ -213,7 +213,8 @@ zero_val (VType *t)
 	{
 	  VType *ft = unalias (f.type);
 	  if (ft && (ft->kind == TK_STRING || ft->kind == TK_STRUCT
-		     || ft->kind == TK_OPTION || ft->kind == TK_FIXED))
+		     || ft->kind == TK_OPTION || ft->kind == TK_FIXED
+		     || ft->kind == TK_SUM))
 	    {
 	      Value z = zero_val (f.type);
 	      if (z.ok () && !(TREE_CODE (z.t) == CONSTRUCTOR
@@ -233,6 +234,18 @@ zero_val (VType *t)
       TREE_CONSTANT (c) = 1;
       TREE_STATIC (c) = 1;
       return Value (c, t);
+    }
+  /* A sum holds the zero value of its first variant, as with the
+     official compiler: none for an option, also in a struct.  */
+  if (u->kind == TK_SUM)
+    {
+      const std::vector<VType *> &vs = sum_variants (u);
+      if (!vs.empty () && vs[0] && unalias (vs[0])->kind != TK_STRING)
+	{
+	  Value z = zero_val (vs[0]);
+	  if (z.ok () && z.t && !initializer_zerop (z.t))
+	    return make_sum (t, 0, z.t);
+	}
     }
   if (AGGREGATE_TYPE_P (gt))
     return Value (build_constructor (gt, NULL), t);

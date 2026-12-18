@@ -3160,7 +3160,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT
 		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED
-		   && ft->kind != TK_CHAN)
+		   && ft->kind != TK_CHAN && ft->kind != TK_SUM)
 	    continue;
 	  else
 	    v = lower_field_default (fc, f, u);
