@@ -6246,7 +6246,29 @@ lower_typeof (FnCtx &fc, Expr *e)
     {
       fc.push_stmts ();
       Value v = lower_expr (fc, e->a);
-      fc.pop_stmts ();
+      tree pre = fc.pop_stmts ();
+      /* As with the official compiler, typeof of a sum, read from a
+	 place, is the name of the variant it holds, and that of a literal
+	 is `int literal` or `float literal`.  */
+      if (v.ok () && unalias (v.type)->kind == TK_SUM && v.lvalue
+	  && expr_path (e->a, vpath))
+	{
+	  fc.add (pre);
+	  VType *st = unalias (v.type);
+	  const std::vector<VType *> &vs = sum_variants (st);
+	  tree res = build_v_string (v.type->name);
+	  for (size_t i = vs.size (); i-- > 0;)
+	    if (vs[i])
+	      res = build3 (COND_EXPR, gcc_string_type (),
+			    build2 (EQ_EXPR, boolean_type_node, sum_tag (v.t),
+				    build_int_cst (unsigned_type_node, i)),
+			    build_v_string (vs[i]->name), res);
+	  return Value (res, bt.string);
+	}
+      if (v.ok () && v.type->kind == TK_INT_LIT)
+	return Value (build_v_string ("int literal"), bt.string);
+      if (v.ok () && v.type->kind == TK_FLOAT_LIT)
+	return Value (build_v_string ("float literal"), bt.string);
       t = default_literal (v).type;
     }
   if (is_error (t))
