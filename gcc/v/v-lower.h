@@ -406,6 +406,7 @@ Value field_access (FnCtx &fc, Value obj, const std::string &name,
 Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
 		   bool check = true, bool store = false);
 tree gated_index (FnCtx &fc, tree i, tree len);
+bool mut_ref_number_param (FnCtx &fc, Expr *e);
 tree array_data_ptr (tree arr, VType *elem);
 std::string qualified_type_name (VType *t);
 tree arr_field (tree arr, const char *name);

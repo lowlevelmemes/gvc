@@ -3327,6 +3327,8 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   Value lv = auto_deref_target (fc, le, lower_lvalue (fc, le), nullptr);
   if (!lv.ok ())
     return;
+  if ((op == T_PLUS || op == T_MINUS) && mut_ref_number_param (fc, le))
+    lv = deref (lv);
   if (!writable_ok (fc, lv, le, s->loc, s->op))
     return;
   bool atomic = atomic_ref_p (lv.t);

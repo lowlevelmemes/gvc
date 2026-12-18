@@ -5613,12 +5613,30 @@ auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs)
   return d;
 }
 
+/* Whether E names a `mut p &N` parameter of an integer N, which, as with
+   the official compiler, ++, --, += and -= change the integer of.  */
+
+bool
+mut_ref_number_param (FnCtx &fc, Expr *e)
+{
+  e = strip_parens (e);
+  if (e->kind != E_IDENT)
+    return false;
+  LocalVar *lv = fc.lookup_var (e->name);
+  if (!lv || !lv->is_mut_param || !lv->is_ref || !lv->type)
+    return false;
+  VType *u = unalias (lv->type);
+  return u->kind == TK_PTR && u->elem && is_integer (unalias (u->elem));
+}
+
 static Value
 lower_postfix (FnCtx &fc, Expr *e)
 {
   Value v = auto_deref_target (fc, e->a, lower_lvalue (fc, e->a), nullptr);
   if (!v.ok ())
     return v;
+  if (mut_ref_number_param (fc, e->a))
+    v = deref (v);
   check_alias_write (fc, e->a, true);
   if (!v.lvalue)
     {
