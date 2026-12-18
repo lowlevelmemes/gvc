@@ -544,10 +544,18 @@ typeinfo_decl (VType *t)
 	VType *uu = unalias (tt);
 	FnInfo *custom;
 	Value s;
-	if (!has_custom_str (tt, &custom)
-	    && (uu->kind == TK_STRUCT || uu->kind == TK_ARRAY
-		|| uu->kind == TK_MAP || uu->kind == TK_SUM
-		|| uu->kind == TK_FIXED))
+	bool has_custom = has_custom_str (tt, &custom);
+	FnDecl *cd = has_custom && custom ? custom->decl : nullptr;
+	if (has_custom && cd && find_attr (cd->attrs, "unsafe"))
+	  /* As V's documentation has it, the formatting of an interface
+	     value skips an @[unsafe] str() of what it holds, which prints
+	     as an empty value of its type, as with the official
+	     compiler.  */
+	  s = Value (build_v_string (tt->name + "{}"), bt.string);
+	else if (!has_custom
+		 && (uu->kind == TK_STRUCT || uu->kind == TK_ARRAY
+		     || uu->kind == TK_MAP || uu->kind == TK_SUM
+		     || uu->kind == TK_FIXED))
 	  s = Value (build_call_n (str_fn_decl (tt), 2, v.t, pi), bt.string);
 	else
 	  s = to_string (fc, v, UNKNOWN_LOCATION, true, 0);

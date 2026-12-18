@@ -1847,8 +1847,11 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
     }
   if (has_custom_str (t, &custom))
     {
+      bool saved = fc.implicit_call;
+      fc.implicit_call = true;
       Value r = call_method_value (fc, custom, v, std::vector<Value> (),
 				   loc);
+      fc.implicit_call = saved;
       return r;
     }
   /* An interface that declares str() prints as it gives, as with the
@@ -2090,9 +2093,11 @@ iface_declares_str (VType *t)
   if (u->kind != TK_IFACE || (bt.ierror && u == unalias (bt.ierror)))
     return false;
   resolve_iface (u);
+  /* But for an @[unsafe] one, which formatting skips, as V's
+     documentation has it.  */
   for (auto &m : u->iface->methods)
     if (m.name == "str" && m.params.empty () && m.ret
-	&& unalias (m.ret) == unalias (bt.string))
+	&& unalias (m.ret) == unalias (bt.string) && !m.is_unsafe)
       return true;
   return false;
 }

@@ -1383,6 +1383,8 @@ Parser::parse_interface_body (InterfaceDecl *id)
 {
   expect (T_LBRACE);
   bool sec_mut = false;
+  /* The attributes of the next member.  */
+  Attrs attrs;
   while (!at (T_RBRACE) && !at (T_EOF))
     {
       if (accept (T_SEMI) || accept (T_COMMA))
@@ -1408,13 +1410,14 @@ Parser::parse_interface_body (InterfaceDecl *id)
 	  next ();
 	  continue;
 	}
-      Attrs attrs;
       if (at (T_ATTR_OPEN))
 	{
 	  parse_attrs (attrs);
 	  continue;
 	}
       location_t l = loc ();
+      Attrs member_attrs = attrs;
+      attrs = Attrs ();
       /* Embedded interface, of this module or another one.  */
       bool qualified_embed
 	= at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
@@ -1450,7 +1453,7 @@ Parser::parse_interface_body (InterfaceDecl *id)
 	  FnDecl *m = new FnDecl ();
 	  m->loc = l;
 	  m->name = n;
-	  m->attrs = attrs;
+	  m->attrs = member_attrs;
 	  m->is_interface_method = true;
 	  m->iface_mut = sec_mut;
 	  m->file = fu_;

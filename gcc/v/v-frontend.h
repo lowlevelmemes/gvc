@@ -129,6 +129,7 @@ struct IfaceMethod
   VType *ret = nullptr;
   bool is_mut = false;
   bool variadic = false;
+  bool is_unsafe = false;	/* @[unsafe].  */
 };
 
 struct IfaceInfo

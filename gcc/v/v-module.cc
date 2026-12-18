@@ -2530,6 +2530,7 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
       IfaceMethod im;
       im.name = md->name;
       im.is_mut = md->iface_mut;
+      im.is_unsafe = find_attr (md->attrs, "unsafe") != nullptr;
       TypeCtx mctx = ctx;
       for (auto &p : md->sig.params)
 	{

@@ -194,6 +194,9 @@ public:
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
   bool discard = false;		/* Throw-away lowering (for typing).  */
+  /* Lowering a call that the program does not write, as of str() in a
+     string conversion.  */
+  bool implicit_call = false;
   /* Lowering the operand of typeof, which is not evaluated, so it reads
      no shared value.  */
   int type_only = 0;

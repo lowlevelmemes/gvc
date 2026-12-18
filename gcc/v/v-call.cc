@@ -1404,7 +1404,10 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
     {
       VType *r = f->recv;
       std::string n = (r->decl ? r->decl->name : r->name) + "." + f->name;
-      stricter_rule (loc, Upstream::warning,
+      /* The official compiler says nothing of the calls that it makes
+	 itself, as of str() in string conversions.  */
+      stricter_rule (loc, fc.implicit_call ? Upstream::none
+		     : Upstream::warning,
 		     "method %qs must be called from an %<unsafe%> block",
 		     n.c_str ());
     }
