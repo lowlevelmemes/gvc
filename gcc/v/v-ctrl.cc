@@ -799,16 +799,32 @@ propagate (FnCtx &fc, tree o, VType *ot, location_t loc, bool is_result)
     }
   else
     {
-      /* In main (or a function without an option), panic.  */
+      /* In main (or a function without an option), panic, as the
+	 official compiler does, with the error or `option not set ()`,
+	 and where.  */
+      tree msg = NULL_TREE;
       if (is_result)
 	{
-	  Value err (res_err (o), bt.ierror);
-	  Value msg = to_string (fc, err, loc);
-	  if (msg.ok ())
-	    fc.add (build_panic_str (msg.t, loc));
+	  /* The message alone, without the code.  */
+	  Value err (save_to_tmp (fc, res_err (o)), bt.ierror);
+	  err.lvalue = true;
+	  Value m = call_iface_method (fc, err, "msg", std::vector<Value> (),
+				       loc);
+	  if (m.ok ())
+	    msg = m.t;
 	}
       else
-	fc.add (build_panic ("none", loc));
+	msg = build_v_string ("option not set ()");
+      if (msg)
+	{
+	  tree call = build_call_n (rt ("__v_panic_at"), 4, msg,
+				    build_v_string (loc_file (loc)),
+				    isize_cst (loc_line (loc)),
+				    build_v_string (fn_display_name (fc)
+						    + "()"));
+	  SET_EXPR_LOCATION (call, loc);
+	  fc.add (call);
+	}
     }
   tree fail = fc.pop_stmts ();
   fc.add (build3 (COND_EXPR, void_type_node, fail_cond, fail,
