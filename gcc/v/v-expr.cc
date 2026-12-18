@@ -1208,6 +1208,18 @@ int_argument_promotes (VType *f, VType *t)
   return int_implicitly_widens (f, t);
 }
 
+/* Whether the fixed array type F (or a reference to one) can be passed
+   to a reference to the array type A, by borrowing its elements.  */
+
+static bool
+fixed_borrows_array (VType *f, VType *a)
+{
+  if (f->kind == TK_PTR && f->elem)
+    f = unalias (f->elem);
+  return f->kind == TK_FIXED && a->kind == TK_ARRAY && f->elem && a->elem
+	 && unalias (f->elem) == unalias (a->elem);
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -1327,6 +1339,32 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  if (!c.ok ())
 	    return error_value ();
 	  return Value (fold_convert (gt, heap_box (fc, c).t), to);
+	}
+      /* A fixed array passed to a reference to an array of its elements
+	 is borrowed, as V's documentation has it: a header on the heap,
+	 which the callee may keep, refers to its elements.  */
+      if (VType *fx = f->kind == TK_FIXED ? f
+		      : f->kind == TK_PTR && f->elem
+			&& unalias (f->elem)->kind == TK_FIXED
+		      ? unalias (f->elem) : nullptr)
+      if (ctx && strcmp (ctx, "argument") == 0
+	  && fixed_borrows_array (fx, unalias (t->elem)))
+	{
+	  /* A value without storage of its own gets a copy on the heap.  */
+	  tree data = f->kind == TK_PTR ? v.t
+		      : v.lvalue ? addr_of (fc, v) : heap_box (fc, v).t;
+	  tree at_g = gcc_array_type ();
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "data"),
+				  fold_convert (ptr_type_node, data));
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "len"),
+				  isize_cst (fx->len));
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "cap"),
+				  isize_cst (fx->len));
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "element_size"),
+				  elem_size_tree (fx->elem));
+	  Value hdr (build_constructor (at_g, ce), t->elem);
+	  return Value (fold_convert (gt, heap_box (fc, hdr).t), to);
 	}
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed), a struct, and as
@@ -1496,7 +1534,8 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	 reference, as with the official compiler.  */
       if (ctx && strcmp (ctx, "argument") == 0 && t->elem
 	  && unalias (t->elem)->kind == TK_PTR && unalias (t->elem)->elem
-	  && unalias (unalias (t->elem)->elem) == f)
+	  && (unalias (unalias (t->elem)->elem) == f
+	      || fixed_borrows_array (f, unalias (unalias (t->elem)->elem))))
 	{
 	  Value r = convert_to (fc, v, t->elem, loc, ctx);
 	  if (!r.ok ())
@@ -1549,6 +1588,24 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	 of its elements converted to them.  */
       if (t->kind == TK_ARRAY && elems_to_iface (f, t->elem))
 	return array_to_ifaces (fc, v, to, loc);
+      /* A fixed array passes where an array of its elements is expected,
+	 as with the official compiler, as a copy of its elements.  */
+      if (t->kind == TK_ARRAY && f->kind == TK_FIXED && ctx && t->elem
+	  && f->elem && unalias (t->elem) == unalias (f->elem))
+	{
+	  tree addr = v.lvalue ? addr_of (fc, v)
+		      : build_fold_addr_expr (save_to_tmp (fc, v.t));
+	  if (!v.lvalue)
+	    v_mark_addressable (TREE_OPERAND (addr, 0));
+	  return Value (build_call_n (rt ("__v_array_from"), 4,
+				      isize_cst (f->len),
+				      elem_size_tree (f->elem),
+				      fold_convert (ptr_type_node, addr),
+				      build_int_cst (integer_type_node,
+						     !type_contains_pointers
+						       (f->elem))),
+			to);
+	}
       if (f->kind == TK_NIL && t->kind == TK_STRUCT && fc.unsafe_depth)
 	return Value (build_constructor (gt, NULL), to);
       if (t->kind == TK_TUPLE && f->kind == TK_TUPLE

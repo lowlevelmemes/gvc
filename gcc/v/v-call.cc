@@ -1162,6 +1162,38 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		  vec_safe_push (av, heap_box (fc, c).t);
 		  continue;
 		}
+	      /* As V's documentation has it, a fixed array passed to a mut
+		 array of its elements is borrowed: the array refers to its
+		 elements, until it grows.  */
+	      VType *vu = unalias (v.type), *pu = unalias (pt);
+	      if (vu->kind == TK_FIXED && pu->kind == TK_ARRAY && vu->elem
+		  && pu->elem && unalias (vu->elem) == unalias (pu->elem))
+		{
+		  tree at_g = gcc_array_type ();
+		  vec<constructor_elt, va_gc> *ce = NULL;
+		  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "data"),
+					  fold_convert (ptr_type_node,
+							addr_of (fc, v)));
+		  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "len"),
+					  isize_cst (vu->len));
+		  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "cap"),
+					  isize_cst (vu->len));
+		  CONSTRUCTOR_APPEND_ELT (ce, find_field (at_g, "element_size"),
+					  elem_size_tree (vu->elem));
+		  /* On the heap if the callee may keep a reference to it,
+		     as V's documentation has it.  */
+		  Value hv (build_constructor (at_g, ce), pt);
+		  if (v_fn_may_keep_param (f, (int) i))
+		    {
+		      vec_safe_push (av, heap_box (fc, hv).t);
+		      continue;
+		    }
+		  tree hdr = fc.tmp (at_g);
+		  v_mark_addressable (hdr);
+		  fc.add (build2 (MODIFY_EXPR, at_g, hdr, hv.t));
+		  vec_safe_push (av, build_fold_addr_expr (hdr));
+		  continue;
+		}
 	      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
 			v.type->name.c_str (), pt->name.c_str ());
 	      ok = false;
@@ -1207,7 +1239,29 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  && unalias (unalias (pt)->elem)->kind == TK_STRUCT
 	  && (sa->kind == E_UNSAFE || sa->kind == E_IF || sa->kind == E_MATCH))
 	want = nullptr;
+      /* A range of a fixed array passed to a reference to an array
+	 borrows its elements, as V's documentation has it.  */
+      bool view = false;
+      if (is_slice_expr (sa))
+	{
+	  VType *pu = unalias (pt);
+	  if (pu->kind == TK_OPTION && pu->elem)
+	    pu = unalias (pu->elem);
+	  if (pu->kind == TK_PTR && pu->elem
+	      && unalias (pu->elem)->kind == TK_ARRAY)
+	    if (VType *st = expr_type_quiet (fc, sa->a))
+	      {
+		st = unalias (st);
+		if (st->kind == TK_PTR && st->elem)
+		  st = unalias (st->elem);
+		view = st->kind == TK_FIXED;
+	      }
+	}
+      bool saved_view = fc.slice_view;
+      if (view)
+	fc.slice_view = true;
       Value v = lower_expr (fc, a, want);
+      fc.slice_view = saved_view;
       if (f->is_c)
 	fc.null_ok.pop_back ();
       if (!v.ok ())

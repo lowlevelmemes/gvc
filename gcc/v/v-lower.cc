@@ -1465,6 +1465,10 @@ struct EscapeScan
   std::set<std::string> by_value;
   std::set<std::string> locals;		/* Declared in the body.  */
   std::set<std::string> params;		/* The parameters and receiver.  */
+  /* What is followed is the elements of a fixed array that an array
+     parameter borrows: copies of the array, and slices of it, refer to
+     them too.  */
+  bool whole = false;
   /* The variadic parameter, whose elements are the arguments.  */
   std::string variadic;
   bool escapes = false;
@@ -1635,13 +1639,20 @@ derives (EscapeScan &sc, Expr *e)
 	  return (r && r->kind == E_IDENT && sc.tainted.count (r->name))
 		 || derives (sc, e->a);
 	}
-      /* A value read through the reference is not the reference.  */
-      return false;
+      /* A value read through the reference is not the reference, but
+	 for a borrowed array, which refers to the same elements.  */
+      return sc.whole && e->op == T_STAR && derives (sc, e->a);
     case E_INDEX:
       /* An element of the variadic parameter is an argument.  */
       if (!sc.variadic.empty () && e->a && e->a->kind == E_IDENT
 	  && e->a->name == sc.variadic)
 	return true;
+      if (sc.whole && is_slice_expr (e))
+	{
+	  Expr *r = place_root (e->a);
+	  return (r && r->kind == E_IDENT && sc.tainted.count (r->name))
+		 || derives (sc, e->a);
+	}
       return false;
     case E_SELECTOR:
       /* A value read from what the reference refers to, or a pointer
@@ -1816,7 +1827,7 @@ scan_block (EscapeScan &sc, Block *b)
    parameter IDX, -1 for the receiver, is or holds.  */
 
 static bool
-fn_keeps_param (FnInfo *f, int idx)
+fn_keeps_param (FnInfo *f, int idx, bool whole = false)
 {
   if (f->generic_of)
     f = f->generic_of;
@@ -1830,7 +1841,7 @@ fn_keeps_param (FnInfo *f, int idx)
   if (!p || p->name.empty () || p->name == "_")
     return false;
   static std::map<std::pair<FnDecl *, int>, bool> memo;
-  auto key = std::make_pair (d, idx);
+  auto key = std::make_pair (d, whole ? -2 - idx : idx);
   auto it = memo.find (key);
   if (it != memo.end ())
     /* Recursion assumes the worst until the answer is known.  */
@@ -1841,9 +1852,10 @@ fn_keeps_param (FnInfo *f, int idx)
   sc.mod = f->mod;
   sc.file = d->file;
   sc.tainted.insert (p->name);
+  sc.whole = whole;
   if (p->is_variadic)
     sc.variadic = p->name;
-  if (param_names_value (*p))
+  if (param_names_value (*p) && !whole)
     {
       /* But for an interface, whose copies refer to what it holds, the
 	 argument that a `mut` interface parameter refers to, and for what
@@ -1886,6 +1898,28 @@ v_fn_may_keep_param (FnInfo *f, int idx)
   if (!(f->generic_of ? f->generic_of : f)->decl)
     return true;
   return fn_keeps_param (f, idx);
+}
+
+/* Whether the parameter IDX of F is an array that a fixed array passed to
+   it lends its elements to: `mut a []T`, `a &[]T` or `a ?&[]T`.  */
+
+static bool
+array_borrowing_param (FnInfo *f, int idx)
+{
+  VType *pt = nullptr;
+  if (idx >= 0 && (size_t) idx < f->params.size ())
+    pt = f->params[idx];
+  else if (idx >= 0 && f->variadic && !f->params.empty ()
+	   && f->params.back ())
+    pt = f->params.back ()->elem;
+  if (!pt)
+    return false;
+  VType *u = unalias (pt);
+  if (u->kind == TK_OPTION && u->elem)
+    u = unalias (u->elem);
+  if (u->kind == TK_PTR && u->elem)
+    u = unalias (u->elem);
+  return u->kind == TK_ARRAY;
 }
 
 /* Whether the callee of CALL may keep the reference that its argument
@@ -1942,6 +1976,9 @@ struct BorrowSite
 {
   /* The functions that may keep it: none for a function value.  */
   std::vector<FnInfo *> cands;
+  /* The functions that may keep the elements of a fixed array passed to
+     an array parameter, by keeping a copy of the array.  */
+  std::vector<FnInfo *> whole_cands;
   int idx = 0;			/* The argument, -1 for the receiver.  */
   bool direct = false;		/* The local itself, not a part of it.  */
   bool elem = false;		/* An element of it.  */
@@ -2095,16 +2132,22 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 	    for (FnInfo *cf : cands)
 	      {
 		const Param *p = fn_param (cf, (int) i);
-		if (!p || !param_borrows (cf, *p, (int) i)
-		    || !fn_keeps_param (cf, (int) i))
+		if (!p || !param_borrows (cf, *p, (int) i))
 		  continue;
+		if (!fn_keeps_param (cf, (int) i))
+		  {
+		    if (array_borrowing_param (cf, (int) i)
+			&& fn_keeps_param (cf, (int) i, true))
+		      b.whole_cands.push_back (cf);
+		    continue;
+		  }
 		if (!param_names_value (*p) && p->is_mut && b.direct)
 		  /* `mut p &T` takes the local's own storage.  */
 		  heap.insert (r->name);
 		else
 		  b.cands.push_back (cf);
 	      }
-	    if (!b.cands.empty ())
+	    if (!b.cands.empty () || !b.whole_cands.empty ())
 	      borrows[r->name].push_back (b);
 	  }
       }
@@ -2168,6 +2211,11 @@ type_fits (VType *p, VType *t, int depth = 0)
       p = pu->elem;
       pu = unalias (p);
     }
+  /* A fixed array passed to an array of its elements, which borrows
+     them.  */
+  if (pu->kind == TK_ARRAY && tu->kind == TK_FIXED && pu->elem && tu->elem
+      && unalias (pu->elem) == unalias (tu->elem))
+    return true;
   if (has_type_param (pu) || pu->kind == TK_IFACE || pu->kind == TK_SUM
       || pu->kind == TK_ERROR || pu->kind == TK_VOIDPTR)
     return true;
@@ -2190,6 +2238,19 @@ static bool
 borrow_applies (const BorrowSite &b, VType *t)
 {
   VType *u = unalias (t);
+  if (!b.whole_cands.empty ())
+    {
+      /* The elements of a fixed array, or of one in the local, that an
+	 array parameter borrows.  */
+      if (!b.direct && (u->kind == TK_FIXED || u->kind == TK_STRUCT))
+	return true;
+      if (b.direct && u->kind == TK_FIXED)
+	for (FnInfo *f : b.whole_cands)
+	  if (array_borrowing_param (f, b.idx))
+	    return true;
+      if (b.cands.empty ())
+	return false;
+    }
   if (b.elem)
     /* The elements of other containers are not in the local.  */
     return u->kind == TK_FIXED || u->kind == TK_STRUCT;
@@ -2868,7 +2929,14 @@ aliases_immutable_p (FnCtx &fc, Expr *rhs, VType *t)
   if (!rhs || rhs->kind != E_IDENT || !holds_shared_storage (t))
     return false;
   if (LocalVar *lv = fc.lookup_var (rhs->name))
-    return !lv->is_mut;
+    {
+      /* A fixed array that becomes an array is copied: only arrays or
+	 maps in its elements are shared.  */
+      VType *lu = lv->type ? unalias (lv->type) : nullptr;
+      if (lu && lu->kind == TK_FIXED && unalias (t)->kind == TK_ARRAY)
+	return !lv->is_mut && lu->elem && holds_shared_storage (lu->elem);
+      return !lv->is_mut;
+    }
   return fc.mod && find_const (fc.mod, rhs->name);
 }
 
