@@ -124,4 +124,5 @@ __v_panic_resume (void)
   if (!p)
     __v_panic_cstr ("internal error: no panic to resume");
   _Unwind_Resume (&p->ue);
+  __builtin_unreachable ();
 }
