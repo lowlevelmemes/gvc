@@ -250,7 +250,24 @@ struct IfResult
      shorthand values of the later branches their type, as with the
      official compiler.  */
   VType *enum_hint = nullptr;
+  /* Whether a branch's value is a float literal, to which the integer
+     literals of the others promote.  */
+  bool float_arms = false;
 };
+
+/* Whether the value of block B is a float literal.  */
+
+static bool
+float_lit_value (Block *b)
+{
+  if (!b || b->stmts.empty () || b->stmts.back ()->kind != S_EXPR
+      || !b->stmts.back ()->expr)
+    return false;
+  Expr *x = strip_parens (b->stmts.back ()->expr);
+  if (x->kind == E_PREFIX && x->op == T_MINUS && x->a)
+    x = strip_parens (x->a);
+  return x->kind == E_FLOAT;
+}
 
 static void
 branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
@@ -294,6 +311,14 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       res.type = t;
       res.var = fc.tmp_for (t);
     }
+  /* As with the official compiler, the integer literals of the arms
+     promote to f64 with a float literal of another, or for a sum without
+     integers but with f64.  */
+  if (v.type->kind == TK_INT_LIT && unalias (res.type)->kind == TK_SUM
+      && sum_variant_index (unalias (res.type), bt.f64) >= 0
+      && (res.float_arms
+	  || sum_variant_index (unalias (res.type), bt.int_) < 0))
+    v = convert_to (fc, v, bt.f64, body ? body->loc : UNKNOWN_LOCATION);
   v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION);
   if (!v.ok ())
     return;
@@ -426,6 +451,9 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
   IfResult res;
+  for (auto &br : e->ifs)
+    if (float_lit_value (br.body))
+      res.float_arms = true;
   if (!as_stmt && expected && unalias (expected)->kind != TK_VOID)
     res.type = nullptr;
   lower_if_chain (fc, e, 0, res, as_stmt, as_stmt ? nullptr : expected);
@@ -582,6 +610,9 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   if (type_match && !DECL_P (s))
     v_mark_addressable (s);
   IfResult res;
+  for (auto &br : e->matches)
+    if (float_lit_value (br.body))
+      res.float_arms = true;
   /* Exhaustive matches without else: the last branch needs no test.  */
   bool has_else = false;
   for (auto &br : e->matches)
@@ -883,6 +914,24 @@ Value
 lower_or (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *x = e->a;
+  /* As with the official compiler, `match x {...} or {...}` of an option
+     or a result X is `match (x or {...}) {...}`.  */
+  if (x->kind == E_MATCH && e->or_kind == OR_BLOCK && x->a)
+    {
+      VType *st = expr_type_quiet (fc, x->a);
+      if (st && (unalias (st)->kind == TK_OPTION
+		 || unalias (st)->kind == TK_RESULT))
+	{
+	  Expr *sub = new_expr (E_OR, e->loc);
+	  sub->a = x->a;
+	  sub->or_kind = OR_BLOCK;
+	  sub->block = e->block;
+	  Expr *m = new_expr (E_MATCH, x->loc);
+	  *m = *x;
+	  m->a = sub;
+	  return lower_match (fc, m, expected, false);
+	}
+    }
   /* Map/array lookups with or blocks.  */
   if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE
       && e->or_kind == OR_BLOCK)
