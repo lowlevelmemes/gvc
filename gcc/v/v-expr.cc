@@ -376,9 +376,10 @@ string_literal (Expr *e)
 {
   if (e->str_kind == 'c')
     {
-      /* C string literal: &char.  */
-      return Value (fold_convert (gcc_type (bt.charptr),
-				  make_string_cst (e->name)), bt.charptr);
+      /* C string literal: &u8, as with the official compiler.  */
+      VType *t = ptr_to (bt.u8);
+      return Value (fold_convert (gcc_type (t), make_string_cst (e->name)),
+		    t);
     }
   return Value (build_v_string (e->name), bt.string);
 }
@@ -1259,7 +1260,7 @@ static bool
 shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
 	       bool write)
 {
-  if (fc.discard || locked_shared (fc, n))
+  if (fc.discard || fc.type_only || locked_shared (fc, n))
     return true;
   VType *u = unalias (t);
   if (u->kind == TK_CHAN)
@@ -2182,9 +2183,12 @@ comptime_type_expr (FnCtx &fc, Expr *e)
 	t = rt_;
       else if (e->a)
 	{
+	  /* typeof does not evaluate its operand.  */
+	  fc.type_only++;
 	  fc.push_stmts ();
 	  Value v = lower_expr (fc, e->a);
 	  fc.pop_stmts ();
+	  fc.type_only--;
 	  t = v.ok () ? default_literal (v).type : nullptr;
 	}
     }
@@ -2374,9 +2378,11 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  /* Evaluate for the type only.  Like V, an integer literal is an
 	  `int literal', but a float literal is an `f64'.  */
+	  fc.type_only++;
 	  fc.push_stmts ();
 	  Value v = lower_expr (fc, a->a);
 	  fc.pop_stmts ();
+	  fc.type_only--;
 	  bool lit = a->a->kind == E_INT;
 	  t = lit ? v.type : default_literal (v).type;
 	}
@@ -2404,6 +2410,20 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 		}
 	    }
 	}
+      /* As the official compiler, the name of a mutable parameter's or
+	 receiver's type is that of a reference to it, which it is.  */
+      if (e->name == "name" && a->a && a->a->kind == E_IDENT)
+	if (LocalVar *lv = fc.lookup_var (a->a->name))
+	  {
+	    if (lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
+	      t = ptr_to (t);
+	    /* And that of a shared variable is `shared T`, `shared &T`
+	       when it was made with a reference.  */
+	    if (lv->is_shared)
+	      return Value (build_v_string ("shared "
+					    + (lv->shared_ref ? ptr_to (t)
+					       : t)->name), bt.string);
+	  }
       Value r;
       if (type_property (t, e->name, &r))
 	return r;

@@ -84,6 +84,9 @@ struct LocalVar
   bool is_mut = false;
   bool is_ref = false;
   bool is_shared = false;	/* decl is a shared block pointer.  */
+  /* A shared variable made with a reference, which shares a copy of
+     what it refers to.  */
+  bool shared_ref = false;
   bool is_atomic = false;	/* `atomic x := ...`.  */
   /* A mut parameter, receiver or loop variable, which refers to a value
      elsewhere.  */
@@ -177,6 +180,9 @@ public:
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
   bool discard = false;		/* Throw-away lowering (for typing).  */
+  /* Lowering the operand of typeof, which is not evaluated, so it reads
+     no shared value.  */
+  int type_only = 0;
   /* Lowering the zero value of an array element or a global, made without
      a struct literal, whose null fields are reported as such.  */
   bool implicit_zero = false;
