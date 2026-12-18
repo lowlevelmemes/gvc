@@ -675,15 +675,13 @@ __v_f32_str (float v)
 
 /* Fixed notation of A (positive or zero) with PREC decimals, the way V's
    C backend writes it: the digits are those of the shortest
-   representation, padded with zeros; a rounding inside them is done on
-   the exact value, halves away from zero.  Returns the length written to
-   OUT.  */
+   representation, padded with zeros; where they do not fit, those of the
+   shortest representation of A plus half a unit of the last decimal, cut
+   there.  Returns the length written to OUT.  */
 
 static int
 fixed_digits (double a, int is_f32, int prec, char *out)
 {
-  char d[1600];
-  int n, k;
   int len = 0;
   char sd[40];
   int sk;
@@ -694,70 +692,34 @@ fixed_digits (double a, int is_f32, int prec, char *out)
       sd[0] = '0';
       sk = 1;
     }
-  if (prec >= sn - sk)
+  if (prec < sn - sk)
     {
-      /* The shortest digits, then zeros.  */
-      if (sk <= 0)
-	out[len++] = '0';
-      else
-	for (int z = 0; z < sk; z++)
-	  out[len++] = z < sn ? sd[z] : '0';
-      if (prec > 0)
-	{
-	  out[len++] = '.';
-	  for (int z = 0; z < prec; z++)
-	    {
-	      int idx = sk + z;
-	      out[len++] = idx >= 0 && idx < sn ? sd[idx] : '0';
-	    }
-	}
-      return len;
+      /* 5e-(PREC + 1), as V's 0.5 * pow (10.0, -PREC), at most 35.  */
+      char r[8];
+      int rl = 0;
+      int cp = (prec > 35 ? 35 : prec) + 1;
+      r[rl++] = '5';
+      r[rl++] = 'e';
+      r[rl++] = '-';
+      if (cp >= 10)
+	r[rl++] = (char) ('0' + cp / 10);
+      r[rl++] = (char) ('0' + cp % 10);
+      bool ok;
+      sn = __v_dtoa_shortest (a + __v_parse_f64 (r, rl, &ok), 0, sd, &sk);
     }
-  /* Round the exact expansion at PREC decimals, halves up.  */
-  n = __v_dtoa_fixed (a, 'f', 700, d, &k);
-  /* The digits of the integer part and of PREC + 1 decimals.  */
-  char t[1600];
-  int tl = 0;
-  int ipart = k > 0 ? k : 0;
-  for (int z = 0; z < ipart; z++)
-    t[tl++] = z < n ? d[z] : '0';
-  for (int z = 0; z <= prec; z++)
-    {
-      int idx = k + z;
-      t[tl++] = idx >= 0 && idx < n ? d[idx] : '0';
-    }
-  bool up = t[tl - 1] >= '5';
-  tl--;
-  if (up)
-    {
-      int z = tl - 1;
-      for (; z >= 0; z--)
-	{
-	  if (t[z] == '9')
-	    t[z] = '0';
-	  else
-	    {
-	      t[z]++;
-	      break;
-	    }
-	}
-      if (z < 0)
-	{
-	  __builtin_memmove (t + 1, t, (size_t) tl);
-	  t[0] = '1';
-	  tl++;
-	  ipart++;
-	}
-    }
-  if (ipart == 0)
+  if (sk <= 0)
     out[len++] = '0';
-  for (int z = 0; z < ipart; z++)
-    out[len++] = t[z];
+  else
+    for (int z = 0; z < sk; z++)
+      out[len++] = z < sn ? sd[z] : '0';
   if (prec > 0)
     {
       out[len++] = '.';
       for (int z = 0; z < prec; z++)
-	out[len++] = t[ipart + z];
+	{
+	  int idx = sk + z;
+	  out[len++] = idx >= 0 && idx < sn ? sd[idx] : '0';
+	}
     }
   return len;
 }
