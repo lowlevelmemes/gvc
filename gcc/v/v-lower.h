@@ -76,6 +76,10 @@ enum class Upstream { error, warning, note, none };
    the element that it is made from.  */
 bool may_back_iface (VType *t);
 
+/* The type index of T, as typeof(T).idx has it: a stable hash of its
+   name.  */
+tree type_index_cst (VType *t);
+
 bool stricter_rule (location_t loc, Upstream upstream, const char *gmsgid,
 		    ...) ATTRIBUTE_GCC_DIAG (3, 4);
 

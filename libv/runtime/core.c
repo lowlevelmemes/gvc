@@ -964,6 +964,23 @@ __v_iface_nil (const void *p)
   return ((void *const *) p)[1] == NULL;
 }
 
+/* The index of the type that the interface value at P holds, as
+   `typeof(T).idx` has it, a hash of its name, or 0 if it holds
+   nothing.  */
+
+v_int
+__v_iface_type_idx (const void *p)
+{
+  const void *itab = ((void *const *) p)[1];
+  if (!itab)
+    return 0;
+  const v_typeinfo *t = *(const v_typeinfo *const *) itab;
+  unsigned h = 0;
+  for (v_int i = 0; i < t->name.len; i++)
+    h = h * 31 + t->name.str[i];
+  return (v_int) (h & 0x7fffffff);
+}
+
 int
 __v_str_enter (const void *p)
 {

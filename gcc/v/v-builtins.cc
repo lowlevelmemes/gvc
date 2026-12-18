@@ -68,6 +68,7 @@ static const RtDecl rt_table[] = {
   { "__v_str_leave", "V:P" },
   { "__v_panic_as", "!V:SS" },
   { "__v_panic_as_iface", "!V:PS" },
+  { "__v_iface_type_idx", "I:P" },
   { "__v_panic_none", "!V:S" },
   { "__v_panic_err", "!V:SS" },
   { "__v_exit", "!V:i" },

@@ -2794,6 +2794,28 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
       *handled = false;
       return error_value ();
     }
+  /* The index of the type held, as typeof(T).idx has it, 0 for an
+     interface value that holds nothing.  */
+  if (name == "type_idx" && args.empty ()
+      && (t->kind == TK_SUM || t->kind == TK_IFACE))
+    {
+      tree s = save_to_tmp (fc, r.t);
+      if (t->kind == TK_IFACE)
+	{
+	  v_mark_addressable (s);
+	  return Value (build_call_n (rt ("__v_iface_type_idx"), 1,
+				      build_fold_addr_expr (s)), bt.int_);
+	}
+      const std::vector<VType *> &vs = sum_variants (t);
+      tree res = isize_cst (0);
+      for (size_t i = vs.size (); i-- > 0;)
+	res = fold_build3 (COND_EXPR, v_int_type (),
+			   build2 (EQ_EXPR, boolean_type_node,
+				   component (s, "_typ"),
+				   build_int_cst (unsigned_type_node, i)),
+			   vs[i] ? type_index_cst (vs[i]) : isize_cst (0), res);
+      return Value (res, bt.int_);
+    }
   if (name == "type_name" && args.empty ()
       && (t->kind == TK_SUM || t->kind == TK_IFACE))
     {

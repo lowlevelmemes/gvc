@@ -928,7 +928,7 @@ attr_text (const Attr &a)
 /* The type index of T, as typeof(T).idx has it: a stable hash of its
    name.  */
 
-static tree
+tree
 type_index_cst (VType *t)
 {
   unsigned h = 0;
