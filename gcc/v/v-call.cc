@@ -3730,7 +3730,20 @@ lower_spawn (FnCtx &fc, Expr *e)
 	    }
 	}
     }
-  if (!f && !fval.ok ())
+  /* spawn print(x), and the other printing builtins, as with the
+     official compiler: the thread prints the string that X makes now.  */
+  int print_fd = 0;
+  bool print_nl = false;
+  if (!f && callee->kind == E_IDENT && !fc.lookup_var (callee->name))
+    {
+      const std::string &n = callee->name;
+      if (n == "print" || n == "println")
+	print_fd = 1;
+      else if (n == "eprint" || n == "eprintln")
+	print_fd = 2;
+      print_nl = n == "println" || n == "eprintln";
+    }
+  if (!f && !fval.ok () && !print_fd)
     {
       fval = lower_expr (fc, callee);
       if (!fval.ok ())
@@ -3756,7 +3769,26 @@ lower_spawn (FnCtx &fc, Expr *e)
   vec<tree, va_gc> *av = NULL;
   VType *ret;
   tree fnaddr;
-  if (f)
+  if (print_fd)
+    {
+      if (c->args.size () != 1)
+	{
+	  error_at (c->loc, "%qs takes one argument", callee->name.c_str ());
+	  return error_value ();
+	}
+      Value v = lower_expr (fc, c->args[0], bt.string);
+      if (!v.ok ())
+	return v;
+      Value s = to_string (fc, v, c->loc);
+      if (!s.ok ())
+	return s;
+      vec_safe_push (av, s.t);
+      vec_safe_push (av, build_int_cst (integer_type_node, print_fd));
+      vec_safe_push (av, build_int_cst (integer_type_node, print_nl));
+      ret = bt.void_;
+      fnaddr = build_fold_addr_expr (rt ("__v_print"));
+    }
+  else if (f)
     {
       resolve_fn (f);
       if (have_recv)
