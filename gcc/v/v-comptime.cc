@@ -827,6 +827,62 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	}
       return;
     }
+  /* `$for attr in f.attributes` of a function, a static method, or an
+     immutable variable given one, as with the official compiler.  */
+  if (what == "attributes")
+    {
+      std::function<const Attrs *(Expr *, int)> fn_attrs
+	= [&] (Expr *x, int depth) -> const Attrs * {
+	    x = strip_parens (x);
+	    if (!x || depth > 4)
+	      return nullptr;
+	    if (x->kind == E_IDENT)
+	      {
+		if (LocalVar *lv = fc.lookup_var (x->name))
+		  return !lv->is_mut && lv->init_expr
+			 ? fn_attrs (lv->init_expr, depth + 1) : nullptr;
+		if (fc.mod && fc.mod->fns.count (x->name)
+		    && fc.mod->fns[x->name]->decl)
+		  return &fc.mod->fns[x->name]->decl->attrs;
+		return nullptr;
+	      }
+	    /* A static method only through a variable given it.  */
+	    if (x->kind == E_SELECTOR && depth > 0 && x->a
+		&& x->a->kind == E_IDENT && !fc.lookup_var (x->a->name))
+	      if (VType *tt = lookup_type_name ("", x->a->name, fc.tctx (),
+						x->loc, true))
+		{
+		  auto it = tt->methods.find ("static:" + x->name);
+		  if (it != tt->methods.end () && it->second->decl)
+		    return &it->second->decl->attrs;
+		}
+	    return nullptr;
+	  };
+      Expr *sx = strip_parens (src->a);
+      if (sx->kind == E_SELECTOR && sx->a && sx->a->kind == E_IDENT
+	  && !fc.lookup_var (sx->a->name)
+	  && lookup_type_name ("", sx->a->name, fc.tctx (), sx->loc, true))
+	{
+	  error_at (sx->loc, "%<$for%> expects a type name or variable name "
+		    "to be used here, but %qs is not a type or variable name",
+		    expr_to_string (sx).c_str ());
+	  return;
+	}
+      if (const Attrs *as = fn_attrs (src->a, 0))
+	{
+	  Attrs copy = *as;
+	  for (auto &a : copy)
+	    {
+	      FnCtx::ComptimeBinding b;
+	      b.kind = "attr";
+	      b.owner = nullptr;
+	      b.attr = &a;
+	      b.str = a.name;
+	      run (b);
+	    }
+	  return;
+	}
+    }
   VType *t = comptime_subject_type (fc, src->a);
   if (!t || is_error (t))
     {
