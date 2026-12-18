@@ -931,6 +931,27 @@ attr_text (const Attr &a)
 tree
 type_index_cst (VType *t)
 {
+  /* As with the official compiler, the builtin types have fixed indexes,
+     to which a reference to one adds 65536 times its depth.  */
+  static const std::map<std::string, int> fixed = {
+    { "voidptr", 2 }, { "i8", 5 }, { "i16", 6 }, { "i32", 7 }, { "int", 8 },
+    { "i64", 9 }, { "isize", 10 }, { "u8", 11 }, { "u16", 12 }, { "u32", 13 },
+    { "u64", 14 }, { "uint", 15 }, { "usize", 15 }, { "f32", 16 },
+    { "f64", 17 }, { "char", 18 }, { "bool", 19 }, { "none", 20 },
+    { "string", 21 }, { "rune", 22 } };
+  int depth = 0;
+  VType *b = t;
+  while (b && b->kind == TK_PTR && b->elem && depth < 255)
+    {
+      b = b->elem;
+      depth++;
+    }
+  if (b)
+    {
+      auto it = fixed.find (b->name);
+      if (it != fixed.end ())
+	return isize_cst (it->second + (depth << 16));
+    }
   unsigned h = 0;
   std::string tn = t ? t->name : "";
   for (char ch : tn)

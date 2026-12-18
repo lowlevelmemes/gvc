@@ -2937,11 +2937,9 @@ static bool
 type_property (VType *t, const std::string &name, Value *r)
 {
   auto idx_of = [] (VType *x) {
-    /* A stable per-name hash serves as the type index.  */
-    unsigned h = 0;
-    for (char ch : x->name)
-      h = h * 31 + (unsigned char) ch;
-    return Value (isize_cst (h & 0x7fffffff), bt.int_);
+    /* The official indexes of the builtin types, and a stable hash of the
+       name of the others.  */
+    return Value (type_index_cst (x), bt.int_);
   };
   if (name == "name")
     *r = Value (build_v_string (t->name), bt.string);
