@@ -1406,6 +1406,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_THREAD:
       if (f->kind == TK_NIL)
 	return Value (fold_convert (gt, v.t), to);
+      /* As with the official compiler, a channel of a type under another
+	 alias is the same channel.  */
+      if (t->kind == TK_CHAN && f->kind == TK_CHAN && f->elem && t->elem
+	  && unalias (f->elem) == unalias (t->elem))
+	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_OPTION:
       if (f->kind == TK_NONE)
