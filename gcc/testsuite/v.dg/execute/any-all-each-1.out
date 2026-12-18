@@ -1,0 +1,14 @@
+false 4
+true 4
+check 1
+check -2
+check 3
+false
+check -1
+check 2
+check 3
+true
+false 4
+false 5
+true
+false

@@ -3792,20 +3792,18 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  tree res = fc.tmp (boolean_type_node);
 	  fc.add (build2 (MODIFY_EXPR, boolean_type_node, res,
 			  build_bool (!is_any)));
-	  for_each (fc, a, loc, [&] (Value el, tree, tree brk) {
+	  /* As with the official compiler, the condition is tested for
+	     every element, also after one decides the result.  */
+	  for_each (fc, a, loc, [&] (Value el, tree, tree) {
 	    Value c = lower_with_it (fc, args[0], el, bt.bool_);
 	    c = convert_to (fc, c, bt.bool_, loc);
 	    if (!c.ok ())
 	      return;
-	    tree hit = alloc_stmt_list ();
-	    append_to_statement_list_force
-	      (build2 (MODIFY_EXPR, boolean_type_node, res,
-		       build_bool (is_any)), &hit);
-	    append_to_statement_list_force
-	      (build1 (GOTO_EXPR, void_type_node, brk), &hit);
 	    tree cond = is_any ? c.t : build1 (TRUTH_NOT_EXPR,
 					       boolean_type_node, c.t);
-	    fc.add (build3 (COND_EXPR, void_type_node, cond, hit,
+	    fc.add (build3 (COND_EXPR, void_type_node, cond,
+			    build2 (MODIFY_EXPR, boolean_type_node, res,
+				    build_bool (is_any)),
 			    build_empty_stmt (loc)));
 	  });
 	  return Value (res, bt.bool_);
