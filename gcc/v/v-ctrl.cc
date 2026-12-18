@@ -2290,6 +2290,10 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 			    present));
 	    return Value (res, bt.string);
 	  }
+	/* As the official compiler: a reference to a function, as `&foo`,
+	   is the function's type.  */
+	if (depth == 1 && e->kind == TK_FN)
+	  return Value (build_v_string (u->elem->name), bt.string);
 	if (depth == 1 && e->kind == TK_IFACE && u->elem == e)
 	  {
 	    /* As the official compiler: `&` and the interface value with
