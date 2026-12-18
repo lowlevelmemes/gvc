@@ -5071,6 +5071,27 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (!v.ok ())
 		  return v;
 		VType *pt = ptr_to (t);
+		/* &T(i) of an interface value reads what it holds as a T, as
+		   with the official compiler, which takes it outside unsafe
+		   code too, whatever the interface holds.  */
+		if (unalias (v.type)->kind == TK_IFACE)
+		  {
+		    if (fc.unsafe_depth == 0 && !v.unsafe_value
+			&& !c_interop_code (fc) && !fc.discard
+			&& stricter_rule (e->loc, Upstream::none,
+					  "reading the interface value as a "
+					  "%qs, which it may not hold, is only "
+					  "allowed in %<unsafe%> code",
+					  t->name.c_str ()))
+		      return error_value ();
+		    tree o = save_to_tmp (fc, v.t);
+		    return Value (fold_convert (gcc_type (pt),
+						component (o, "_object")), pt);
+		  }
+		/* &T(x) of an interface value that a smart cast narrows to T
+		   refers to what it holds.  */
+		if (v.lvalue && v.mut_ref && unalias (v.type) == unalias (t))
+		  return Value (fold_convert (gcc_type (pt), addr_of (fc, v)), pt);
 		if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
 		  return error_value ();
 		if (is_ptr_like (v.type) || is_integer (v.type)

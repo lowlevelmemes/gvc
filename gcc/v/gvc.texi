@@ -684,8 +684,9 @@ any:
 A conversion to a pointer from an incompatible type, which V's
 documentation lists among the operations that need @code{unsafe}: to a
 reference from a @code{voidptr}, a reference to another type (references
-to bytes, such as @code{&u8} and @code{&char}, are compatible), an array
-or a function; to a reference to a struct from a computed address; and
+to bytes, such as @code{&u8} and @code{&char}, are compatible), an array,
+a function or an interface value, which may hold another type; to a
+reference to a struct from a computed address; and
 to a function from a pointer or a number.  Passing or assigning a
 @code{voidptr} where a reference is expected is such a conversion too,
 except for the arguments of C functions, and so is using a function
