@@ -175,8 +175,63 @@ invalidate_casts (FnCtx &fc, Expr *x, bool self)
       }
 }
 
-void
-add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
+/* Whether the place PATH is HOLDER or in it.  */
+
+static bool
+path_in (const std::string &path, const std::string &holder)
+{
+  return path == holder
+	 || (path.size () > holder.size ()
+	     && path.compare (0, holder.size (), holder) == 0
+	     && (path[holder.size ()] == '.' || path[holder.size ()] == '['));
+}
+
+/* Whether evaluating E may replace the value at PATH: E passes it, or
+   what holds it, as a `mut` argument, or calls a `mut` method on it, as
+   the official compiler checks in the right operand of ||.  */
+
+static bool
+cond_may_replace (FnCtx &fc, Expr *e, const std::string &path)
+{
+  if (!e || e->kind == E_FN_LIT || e->kind == E_LAMBDA)
+    return false;
+  if (e->kind == E_CALL)
+    {
+      for (Expr *a : e->args)
+	{
+	  std::string ap;
+	  if (a && a->is_mut && expr_path (a, ap) && path_in (path, ap))
+	    return true;
+	}
+      std::string rp;
+      if (e->a && e->a->kind == E_SELECTOR && expr_path (e->a->a, rp)
+	  && path_in (path, rp))
+	{
+	  VType *rt = expr_static_type (fc, e->a->a);
+	  while (rt && unalias (rt)->kind == TK_PTR)
+	    rt = unalias (rt)->elem;
+	  FnInfo *m = rt ? find_method (rt, e->a->name, nullptr) : nullptr;
+	  if (m && m->recv_mut)
+	    return true;
+	}
+    }
+  if (cond_may_replace (fc, e->a, path) || cond_may_replace (fc, e->b, path)
+      || cond_may_replace (fc, e->c, path))
+    return true;
+  for (Expr *a : e->args)
+    if (cond_may_replace (fc, a, path))
+      return true;
+  return false;
+}
+
+/* The smart casts of the condition COND where it holds (WHEN) or where it
+   does not, as with the official compiler: where it holds, `x is T`,
+   `x != none` and both operands of &&; where it does not, `x !is T`,
+   `x == none` and, with DISJUNCTIONS, both operands of ||, except for
+   what the right one may replace.  No other negation narrows.  */
+
+static void
+add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
 {
   if (!cond)
     return;
@@ -184,17 +239,23 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
     cond = cond->a;
   if (cond->kind == E_INFIX && cond->op == T_AND && when)
     {
-      add_cond_smartcasts (fc, cond->a, true);
-      add_cond_smartcasts (fc, cond->b, true);
+      add_cond_casts (fc, cond->a, true, disjunctions);
+      add_cond_casts (fc, cond->b, true, disjunctions);
       return;
     }
-  /* As with the official compiler, tests joined by || narrow nothing,
-     neither where the condition holds nor where it does not.  */
-  if (cond->kind == E_INFIX && cond->op == T_OR)
-    return;
-  if (cond->kind == E_PREFIX && cond->op == T_NOT)
+  if (cond->kind == E_INFIX && cond->op == T_OR && !when && disjunctions)
     {
-      add_cond_smartcasts (fc, cond->a, !when);
+      if (fc.scopes.empty ())
+	fc.push_scope ();
+      size_t before = fc.scopes.back ().casts.size ();
+      add_cond_casts (fc, cond->a, false, true);
+      auto &casts = fc.scopes.back ().casts;
+      for (size_t i = before; i < casts.size ();)
+	if (cond_may_replace (fc, cond->b, casts[i].path))
+	  casts.erase (casts.begin () + i);
+	else
+	  i++;
+      add_cond_casts (fc, cond->b, false, true);
       return;
     }
   if (cond->kind == E_IS && cond->flag != when)
@@ -273,14 +334,24 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
       push_cast (fc, cond->a, from, to, variant);
       return;
     }
-  /* x != none (when true) or x == none (when false).  */
+  /* x != none (when true) or x == none (when false), or none on the
+     left, or nil for an option of a reference.  */
+  auto none_p = [] (Expr *x) { return x->kind == E_NONE || x->kind == E_NIL; };
   if (cond->kind == E_INFIX && (cond->op == T_NE || cond->op == T_EQ)
-      && (cond->b->kind == E_NONE) && ((cond->op == T_NE) == when))
+      && (none_p (cond->b) || none_p (cond->a))
+      && ((cond->op == T_NE) == when))
     {
-      VType *st = expr_static_type (fc, cond->a);
+      Expr *x = none_p (cond->b) ? cond->a : cond->b;
+      VType *st = expr_static_type (fc, x);
       if (st && unalias (st)->kind == TK_OPTION)
-	push_cast (fc, cond->a, st, unalias (st)->elem, -1);
+	push_cast (fc, x, st, unalias (st)->elem, -1);
     }
+}
+
+void
+add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
+{
+  add_cond_casts (fc, cond, when, true);
 }
 
 static bool
@@ -735,10 +806,12 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   lower_if_chain (fc, e, 0, res, as_stmt, as_stmt ? nullptr : expected);
   if (as_stmt)
     {
-      /* `if x !is T { return }` narrows x afterwards.  */
+      /* `if x !is T { return }` narrows x afterwards; a condition with
+	 ||, as the official compiler has the declarations after it,
+	 nothing.  */
       if (e->ifs.size () == 1 && !e->ifs[0].is_guard
 	  && block_exits (e->ifs[0].body))
-	add_cond_smartcasts (fc, e->ifs[0].cond, false);
+	add_cond_casts (fc, e->ifs[0].cond, false, false);
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
   if (!res.var)

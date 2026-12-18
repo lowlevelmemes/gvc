@@ -7434,8 +7434,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    fc.push_scope ();
 	    /* Smart casts from the left operand apply to the right one.  */
 	    extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
-	    if (e->op == T_AND)
-	      add_cond_smartcasts (fc, e->a, true);
+	    add_cond_smartcasts (fc, e->a, e->op == T_AND);
 	    Value b = lower_expr (fc, e->b, bt.bool_);
 	    fc.pop_scope ();
 	    tree pre = fc.pop_stmts ();
