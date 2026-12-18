@@ -1,0 +1,7 @@
+1 Box[int]
+x Box[string]
+[]Box[int]
+2.5
+two 2 Foo[string, int]
+Foo[int, string]
+Wrap[u8]

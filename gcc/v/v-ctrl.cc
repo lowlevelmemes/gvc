@@ -3398,6 +3398,45 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       error_at (e->loc, "%qs is not a struct", t->name.c_str ());
       return error_value ();
     }
+  /* A literal of a generic struct without its type arguments takes them
+     from the types of its fields, as V's documentation has it.  */
+  if (u->is_generic_template && !e->args.empty ())
+    {
+      resolve_struct (u);
+      std::map<std::string, VType *> got;
+      if (u->st)
+	for (size_t i = 0; i < e->args.size (); i++)
+	  {
+	    const FieldInfo *fi = nullptr;
+	    if (e->positional)
+	      fi = i < u->st->fields.size () ? &u->st->fields[i] : nullptr;
+	    else if (i < e->names.size ())
+	      for (auto &f : u->st->fields)
+		if (f.name == e->names[i])
+		  fi = &f;
+	    if (!fi || !fi->type)
+	      continue;
+	    VType *at = expr_type_quiet (fc, e->args[i]);
+	    if (!at)
+	      continue;
+	    if (at->kind == TK_INT_LIT)
+	      at = bt.int_;
+	    else if (at->kind == TK_FLOAT_LIT)
+	      at = bt.f64;
+	    unify (fi->type, at, got);
+	  }
+      std::vector<VType *> targs;
+      for (auto &gp : u->generic_params)
+	if (got.count (gp) && got[gp])
+	  targs.push_back (got[gp]);
+      if (targs.size () == u->generic_params.size ())
+	if (VType *inst = instantiate_struct (u, targs, e->loc))
+	  if (!is_error (inst))
+	    {
+	      t = inst;
+	      u = unalias (t);
+	    }
+    }
   if (u->is_generic_template)
     {
       error_at (e->loc, "generic struct %qs needs type arguments",
