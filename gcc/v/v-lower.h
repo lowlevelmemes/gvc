@@ -388,6 +388,7 @@ tree save_to_tmp (FnCtx &fc, tree t);
 tree addr_of (FnCtx &fc, Value v);
 Value deref (Value v);
 Value build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc);
+bool slice_index_arg (FnCtx &fc, FnInfo *ov, Expr *e, Value &out);
 Value atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,
 		     location_t loc);
 Value build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne);

@@ -4065,6 +4065,72 @@ pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
 			 vt->kind == TK_PTR ? "a pointer" : "an interface");
 }
 
+/* For E, an index expression of a type that overloads `[]' or `[]=' with
+   the method OV, whose first parameter is SliceIndex or []SliceIndex,
+   that argument, *OUT: of each part of the index, `t[1..3, ..]' say,
+   `is_range', `low', `high', `has_low' and `has_high' for a range,
+   and `value' for an index.  False where OV takes neither.  */
+
+bool
+slice_index_arg (FnCtx &fc, FnInfo *ov, Expr *e, Value &out)
+{
+  resolve_fn (ov);
+  VType *si = comp.builtin && comp.builtin->types.count ("SliceIndex")
+	      ? comp.builtin->types["SliceIndex"] : nullptr;
+  VType *pt = ov->params.empty () ? nullptr : unalias (ov->params[0]);
+  bool many = si && pt && pt->kind == TK_ARRAY
+	      && unalias (pt->elem) == unalias (si);
+  bool one = si && pt && pt == unalias (si);
+  if (many || (one && e->args.empty ()))
+    {
+      VType *usi = unalias (si);
+      resolve_struct (usi);
+      tree sg = gcc_type (si);
+      std::vector<Expr *> parts;
+      parts.push_back (e->b);
+      for (auto *x : e->args)
+	parts.push_back (x);
+      std::vector<tree> elems;
+      for (auto *p : parts)
+	{
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  auto set = [&] (const char *name, tree v) {
+	    for (auto &f : usi->st->fields)
+	      if (f.name == name)
+		CONSTRUCTOR_APPEND_ELT (ce, f.field,
+					fold_convert (TREE_TYPE (f.field),
+						      v));
+	  };
+	  auto ival = [&] (Expr *x) -> tree {
+	    Value v = convert_to (fc, lower_expr (fc, x, bt.int_),
+				  bt.int_, x->loc);
+	    return v.ok () ? v.t : isize_cst (0);
+	  };
+	  if (p->kind == E_RANGE)
+	    {
+	      set ("is_range", boolean_true_node);
+	      if (p->a)
+		{
+		  set ("low", ival (p->a));
+		  set ("has_low", boolean_true_node);
+		}
+	      if (p->b)
+		{
+		  set ("high", ival (p->b));
+		  set ("has_high", boolean_true_node);
+		}
+	    }
+	  else
+	    set ("value", ival (p));
+	  elems.push_back (build_constructor (sg, ce));
+	}
+      out = many ? make_array_from (fc, array_of (si), elems)
+		 : Value (elems[0], si);
+      return true;
+    }
+  return false;
+}
+
 static Value
 lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 {
@@ -4112,61 +4178,11 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   if ((t->kind == TK_STRUCT || base.type->kind == TK_ALIAS) && !want_lvalue)
     if (FnInfo *ov = find_method (base.type, "[]", nullptr))
       {
-	resolve_fn (ov);
-	VType *si = comp.builtin && comp.builtin->types.count ("SliceIndex")
-		    ? comp.builtin->types["SliceIndex"] : nullptr;
-	VType *pt = ov->params.empty () ? nullptr : unalias (ov->params[0]);
-	bool many = si && pt && pt->kind == TK_ARRAY
-		    && unalias (pt->elem) == unalias (si);
-	bool one = si && pt && pt == unalias (si);
-	if (many || (one && e->args.empty ()))
+	Value idx;
+	if (slice_index_arg (fc, ov, e, idx))
 	  {
-	    VType *usi = unalias (si);
-	    resolve_struct (usi);
-	    tree sg = gcc_type (si);
-	    std::vector<Expr *> parts;
-	    parts.push_back (e->b);
-	    for (auto *x : e->args)
-	      parts.push_back (x);
-	    std::vector<tree> elems;
-	    for (auto *p : parts)
-	      {
-		vec<constructor_elt, va_gc> *ce = NULL;
-		auto set = [&] (const char *name, tree v) {
-		  for (auto &f : usi->st->fields)
-		    if (f.name == name)
-		      CONSTRUCTOR_APPEND_ELT (ce, f.field,
-					      fold_convert (TREE_TYPE (f.field),
-							    v));
-		};
-		auto ival = [&] (Expr *x) -> tree {
-		  Value v = convert_to (fc, lower_expr (fc, x, bt.int_),
-					bt.int_, x->loc);
-		  return v.ok () ? v.t : isize_cst (0);
-		};
-		if (p->kind == E_RANGE)
-		  {
-		    set ("is_range", boolean_true_node);
-		    if (p->a)
-		      {
-			set ("low", ival (p->a));
-			set ("has_low", boolean_true_node);
-		      }
-		    if (p->b)
-		      {
-			set ("high", ival (p->b));
-			set ("has_high", boolean_true_node);
-		      }
-		  }
-		else
-		  set ("value", ival (p));
-		elems.push_back (build_constructor (sg, ce));
-	      }
 	    std::vector<Value> args;
-	    if (many)
-	      args.push_back (make_array_from (fc, array_of (si), elems));
-	    else
-	      args.push_back (Value (elems[0], si));
+	    args.push_back (idx);
 	    return call_method_value (fc, ov, base, args, e->loc);
 	  }
       }
@@ -4568,8 +4584,10 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	{
 	  FnInfo *ov = find_method (base.type, "[]=", nullptr);
 	  resolve_fn (ov);
-	  Value idx = lower_expr (fc, lhs->b, ov->params.empty () ? nullptr
-						 : ov->params[0]);
+	  Value idx;
+	  if (!slice_index_arg (fc, ov, lhs, idx))
+	    idx = lower_expr (fc, lhs->b, ov->params.empty () ? nullptr
+						   : ov->params[0]);
 	  std::vector<Value> args;
 	  args.push_back (idx);
 	  args.push_back (rhs);
