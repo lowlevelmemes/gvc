@@ -2732,6 +2732,33 @@ Parser::parse_unary ()
 	    *base = e;
 	    return r;
 	  }
+	/* &Foo{...}.method(): as with the official compiler, the method
+	   of the struct made on the heap, which the rest of the chain then
+	   applies to; a member of it alone is refused.  */
+	Expr **root = &e->a;
+	Expr *parent = nullptr, *grand = nullptr;
+	while (*root
+	       && ((*root)->kind == E_SELECTOR || (*root)->kind == E_INDEX
+		   || ((*root)->kind == E_CALL && (*root)->a
+		       && (*root)->a->kind == E_SELECTOR))
+	       && (*root)->a)
+	  {
+	    grand = parent;
+	    parent = *root;
+	    root = &(*root)->a;
+	  }
+	if (parent && *root && (*root)->kind == E_STRUCT_INIT)
+	  {
+	    if (parent->kind == E_SELECTOR && grand && grand->kind == E_CALL
+		&& grand->a == parent)
+	      {
+		e->a = *root;
+		*root = e;
+		return r;
+	      }
+	    error_at (l, "should not create object instance on the heap to "
+			 "simply access a member");
+	  }
 	return e;
       }
     case T_POW:
