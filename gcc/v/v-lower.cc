@@ -4280,6 +4280,59 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
 		       Value *left)
 {
   TokKind op = compound_op (s->op);
+  /* `l[i] op= v` of a type that overloads `[]` and `[]=`: read through the
+     one, and write through the other, the index evaluated once, as with
+     the official compiler.  */
+  if (le->kind == E_INDEX && !le->flag && !pre && !left)
+    if (VType *bt0 = expr_type_quiet (fc, le->a))
+      {
+	FnInfo *get = find_method (bt0, "[]", nullptr);
+	FnInfo *set = find_method (bt0, "[]=", nullptr);
+	VType *ub = unalias (bt0);
+	if (get && set && (ub->kind == TK_STRUCT || bt0->kind == TK_ALIAS))
+	  {
+	    Value base = lower_lvalue (fc, le->a);
+	    if (!base.ok ())
+	      return;
+	    if (base.lvalue)
+	      {
+		bool m = base.is_mut;
+		tree p = save_to_tmp (fc, addr_of (fc, base));
+		base = Value (build_simple_mem_ref (p), base.type);
+		base.lvalue = true;
+		base.is_mut = m;
+	      }
+	    resolve_fn (get);
+	    Value idx;
+	    if (!slice_index_arg (fc, get, le, idx))
+	      idx = lower_expr (fc, le->b, get->params.empty () ? nullptr
+					      : get->params[0]);
+	    if (!idx.ok ())
+	      return;
+	    idx = Value (save_to_tmp (fc, idx.t), idx.type);
+	    std::vector<Value> gargs;
+	    gargs.push_back (idx);
+	    Value cur = call_method_value (fc, get, base, gargs, s->loc);
+	    if (!cur.ok ())
+	      return;
+	    Value rhs = lower_expr (fc, s->rhs[0], cur.type);
+	    if (!rhs.ok ())
+	      return;
+	    Value res = build_binop (fc, op, cur, rhs, s->loc);
+	    if (!res.ok ())
+	      return;
+	    res = convert_to (fc, res, cur.type, s->loc);
+	    if (!res.ok ())
+	      return;
+	    std::vector<Value> sargs;
+	    sargs.push_back (idx);
+	    sargs.push_back (res);
+	    Value done = call_method_value (fc, set, base, sargs, s->loc);
+	    if (done.ok () && done.t)
+	      fc.add (done.t);
+	    return;
+	  }
+      }
   /* Map element: m[k] op= v.  */
   Value lv = auto_deref_target (fc, le, lower_lvalue (fc, le), nullptr);
   if (!lv.ok ())
