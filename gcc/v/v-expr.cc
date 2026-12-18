@@ -4500,6 +4500,43 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 	return r;
       return res (r.t);
     }
+  /* A reference to a number compared with a number compares the address
+     with it, as with the official compiler, which takes a number other
+     than 0, for nil, only in unsafe code.  */
+  {
+    bool ref_a = ta->kind == TK_PTR && ta->elem
+		 && is_numeric (unalias (ta->elem)) && is_numeric (tb);
+    bool ref_b = tb->kind == TK_PTR && tb->elem
+		 && is_numeric (unalias (tb->elem)) && is_numeric (ta);
+    /* But a C string literal compared with a byte compares its first
+       byte, as with the official compiler.  */
+    Value cp = ref_a ? a : b;
+    Expr *cs = cp.src ? strip_parens (cp.src) : nullptr;
+    if ((ref_a || ref_b) && cs && cs->kind == E_STRING && cs->str_kind == 'c')
+      ref_a = ref_b = false;
+    if (ref_a || ref_b)
+      {
+	Value p = ref_a ? a : b, n = ref_a ? b : a;
+	tree nt = fold (n.t);
+	bool zero = TREE_CODE (tree_strip_nop_conversions (nt)) == INTEGER_CST
+		    && integer_zerop (tree_strip_nop_conversions (nt));
+	if (!zero && fc.unsafe_depth == 0 && !c_interop_code (fc))
+	  {
+	    error_at (loc, "cannot use %qs as %qs outside %<unsafe%> code",
+		      n.type->name.c_str (), p.type->name.c_str ());
+	    return error_value ();
+	  }
+	if (!is_integer (unalias (n.type)))
+	  {
+	    error_at (loc, "cannot compare %qs with %qs",
+		      p.type->name.c_str (), n.type->name.c_str ());
+	    return error_value ();
+	  }
+	return res (build2 (EQ_EXPR, boolean_type_node,
+			    fold_convert (pointer_sized_int_node, p.t),
+			    fold_convert (pointer_sized_int_node, n.t)));
+      }
+  }
   if (is_numeric (ta) && is_numeric (tb))
     {
       VType *ct = common_type (a.type, b.type);
