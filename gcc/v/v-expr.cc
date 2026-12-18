@@ -5071,8 +5071,29 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		r = error_value ();
 		break;
 	      }
-	    Value v = lower_expr (fc, e->b, ct->elem);
-	    v = convert_to (fc, v, ct->elem, e->b->loc);
+	    /* `ch <- v or { ... }`: unless V is an option or a result, the
+	       or block is the send's, which runs it when the channel is
+	       closed, as with the official compiler.  */
+	    Expr *val = e->b;
+	    Block *or_block = nullptr;
+	    if (val->kind == E_OR && val->or_kind == OR_BLOCK && val->a)
+	      {
+		/* Its type only.  */
+		bool saved = fc.discard;
+		fc.discard = true;
+		fc.push_stmts ();
+		Value tv = lower_expr (fc, val->a, ct->elem);
+		fc.pop_stmts ();
+		fc.discard = saved;
+		VType *vu = tv.ok () ? unalias (tv.type) : nullptr;
+		if (vu && vu->kind != TK_OPTION && vu->kind != TK_RESULT)
+		  {
+		    or_block = val->block;
+		    val = val->a;
+		  }
+	      }
+	    Value v = lower_expr (fc, val, ct->elem);
+	    v = convert_to (fc, v, ct->elem, val->loc);
 	    if (!v.ok ())
 	      {
 		r = v;
@@ -5090,12 +5111,18 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 						     ch.t,
 						     build_fold_addr_expr
 						       (tmp)));
+	    tree closed = build_panic ("cannot push on a closed channel",
+				       e->loc);
+	    if (or_block)
+	      {
+		fc.push_stmts ();
+		lower_block_value (fc, or_block, bt.void_);
+		closed = fc.pop_stmts ();
+	      }
 	    fc.add (build3 (COND_EXPR, void_type_node,
 			    build2 (NE_EXPR, boolean_type_node, st,
 				    integer_zero_node),
-			    build_panic ("cannot push on a closed channel",
-					 e->loc),
-			    build_empty_stmt (e->loc)));
+			    closed, build_empty_stmt (e->loc)));
 	    r = Value (build_empty_stmt (e->loc), bt.void_);
 	    break;
 	  }
