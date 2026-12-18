@@ -1837,6 +1837,9 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		rv = unalias (rv)->elem;
 	      unify (rtp, rv, inferred);
 	    }
+	  /* The untyped number literals passed for each type parameter, a
+	     float one before an integer one.  */
+	  std::map<std::string, VType *> lits;
 	  for (size_t i = 0; i < args.size () && i < ps.size (); i++)
 	    {
 	      if (!type_has_generic (ps[i]))
@@ -1866,9 +1869,39 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  VType *at = v.type;
 		  if (mut_generic && unalias (at)->kind == TK_PTR)
 		    at = unalias (at)->elem;
-		  unify (pt, at, inferred);
+		  if (pt->kind == TK_GENERIC
+		      && (at->kind == TK_INT_LIT || at->kind == TK_FLOAT_LIT))
+		    {
+		      VType *&l = lits[pt->name];
+		      if (!l || at->kind == TK_FLOAT_LIT)
+			l = at;
+		    }
+		  else
+		    unify (pt, at, inferred);
 		}
 	    }
+	  /* As with the official compiler, literals give a type parameter its
+	     type only where no typed argument does: `f64` where one of them is
+	     a float, else `int`, or the payload type of the option expected of
+	     a declared option result, as V's documentation has it.  */
+	  for (auto &l : lits)
+	    if (!inferred.count (l.first))
+	      {
+		VType *t = l.second->kind == TK_FLOAT_LIT ? bt.f64 : bt.int_;
+		if (expected && unalias (f->ret)->kind == TK_OPTION
+		    && unalias (expected)->kind == TK_OPTION)
+		  {
+		    std::map<std::string, VType *> ctx;
+		    unify (unalias (f->ret)->elem, unalias (expected)->elem, ctx);
+		    auto it = ctx.find (l.first);
+		    VType *u = it != ctx.end () ? unalias (it->second) : nullptr;
+		    if (u && (u->kind == TK_FLOAT
+			      || (u->kind == TK_INT
+				  && l.second->kind == TK_INT_LIT)))
+		      t = it->second;
+		  }
+		inferred[l.first] = t;
+	      }
 	  /* Then from the function literals and lambdas, whose parameter
 	     types the other arguments settle.  */
 	  for (size_t i = 0; i < args.size () && i < ps.size (); i++)
