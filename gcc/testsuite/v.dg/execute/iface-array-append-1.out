@@ -1,0 +1,6 @@
+[Foo(1), Foo('x')]
+[Foo('a'), Foo('b')]
+[Foo(['a', 'b'])]
+[Foo(1), Foo(2), Foo(3)]
+[Foo('abc'), Foo(0)]
+[Foo('abc'), Foo(0), Foo(1)]

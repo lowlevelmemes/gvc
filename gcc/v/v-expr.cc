@@ -7111,7 +7111,13 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		if (!many && rhs->kind == E_ARRAY_LIT && !rhs->args.empty ())
 		  {
 		    VType *ft = expr_static_type (fc, rhs->args[0]);
-		    if (ft && !is_error (ft) && assignable (ft, at->elem))
+		    /* Of an interface that they implement too.  */
+		    if (!ft && unalias (at->elem)->kind == TK_IFACE)
+		      ft = expr_type_quiet (fc, rhs->args[0]);
+		    if (ft && !is_error (ft)
+			&& (assignable (ft, at->elem)
+			    || (unalias (at->elem)->kind == TK_IFACE
+				&& type_implements (ft, unalias (at->elem)))))
 		      many = true;
 		  }
 		/* So is an if or a match whose branches are arrays of the
@@ -7152,7 +7158,6 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  many = false;
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem)
-		    && unalias (at->elem)->kind != TK_IFACE
 		    && !(unalias (at->elem)->kind == TK_SUM
 			 && holds_whole (v.type, at->elem)
 			 && !(strip_parens (rhs)->kind == E_CALL
@@ -7161,7 +7166,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 				  && strip_parens (rhs)->a->kind == E_CALL))))
 		  /* As with the official compiler, an array that is a
 		     variant of the sum is one element, but for the result of
-		     a call, which appends its elements.  */
+		     a call, which appends its elements.  An array of an
+		     interface appends its elements, also of an interface
+		     that the array implements.  */
 		  many = true;
 		/* As with the official compiler, an array whose elements
 		   implement the interface that the elements are of, but
