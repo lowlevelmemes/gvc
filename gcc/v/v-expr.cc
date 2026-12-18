@@ -4420,10 +4420,24 @@ build_shift (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   b = default_literal (b);
   tree uct = unsigned_type_for (TREE_TYPE (b.t));
   tree cnt_u = fold_convert (uct, b.t);
+  /* As V's documentation has it, >> of a negative i128 by all of its
+     bits or more gives -1.  */
+  bool sign_fill = op == T_SHR && t->is_signed && bits == 128;
   if (TREE_CODE (cnt_u) == INTEGER_CST)
     {
       if (!tree_fits_uhwi_p (cnt_u) || tree_to_uhwi (cnt_u) >= bits)
-	return Value (build_int_cst (gt, 0), a.type);
+	{
+	  if (sign_fill)
+	    {
+	      tree x = save_to_tmp (fc, a.t);
+	      return Value (build3 (COND_EXPR, gt,
+				    build2 (LT_EXPR, boolean_type_node, x,
+					    build_int_cst (gt, 0)),
+				    build_int_cst (gt, -1),
+				    build_int_cst (gt, 0)), a.type);
+	    }
+	  return Value (build_int_cst (gt, 0), a.type);
+	}
       tree cnt = fold_convert (unsigned_type_node, cnt_u);
       tree_code code = op == T_SHL ? LSHIFT_EXPR : RSHIFT_EXPR;
       tree x = a.t;
@@ -4442,6 +4456,11 @@ build_shift (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   tree c32 = fold_convert (unsigned_type_node, c);
   tree normal;
   tree over = build_int_cst (gt, 0);
+  if (sign_fill)
+    over = build3 (COND_EXPR, gt,
+		   build2 (LT_EXPR, boolean_type_node, x,
+			   build_int_cst (gt, 0)),
+		   build_int_cst (gt, -1), build_int_cst (gt, 0));
   if (op == T_SHL)
     normal = build2 (LSHIFT_EXPR, gt, x, c32);
   else if (op == T_USHR || !t->is_signed)
