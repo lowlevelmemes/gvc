@@ -5491,6 +5491,23 @@ compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b)
 }
 
 
+/* Whether a cast of the array FROM to the array TO converts its elements:
+   boxes them, or the elements of its elements, in interfaces or sums.  */
+
+static bool
+array_cast_converts (VType *from, VType *to)
+{
+  VType *uf = unalias (from), *ut = unalias (to);
+  if (ut->kind != TK_ARRAY
+      || (uf->kind != TK_ARRAY && uf->kind != TK_FIXED))
+    return false;
+  if (elems_to_iface (from, ut->elem))
+    return true;
+  if (unalias (uf->elem) == unalias (ut->elem))
+    return false;
+  return array_cast_converts (uf->elem, ut->elem);
+}
+
 Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
@@ -5724,6 +5741,12 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
     case TK_MAP:
     case TK_STRING:
     case TK_FIXED:
+      /* []Named(items) boxes each element, as with the official
+	 compiler, as where a []Named is expected, also in arrays of
+	 arrays.  */
+      if (ut->kind == TK_ARRAY && uf->kind == TK_ARRAY
+	  && array_cast_converts (v.type, to))
+	return array_to_ifaces (fc, v, to, loc);
       if (uf->kind == ut->kind)
 	return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
       if (ut->kind == TK_STRING && uf->kind == TK_PTR)

@@ -1,0 +1,11 @@
+['item1', 'item2']
+['item1', 'item2', 'item3'] 2
+['item4', 'item5']
+['item1', 'item2']
+[['item7'], ['item8', 'item9']]
+[Shape(Circle{
+    r: 1
+}), Shape(Circle{
+    r: 2
+})]
+3
