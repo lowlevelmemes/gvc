@@ -6005,6 +6005,38 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    if (xt && unalias (xt)->kind == TK_FN)
 	      return lower_expr (fc, x, expected);
 	  }
+	/* &&T(x), &&&T(x)...: a cast of a pointer or an integer to a
+	   reference of that depth, as with the official compiler.  */
+	{
+	  int depth = 1;
+	  Expr *y = x;
+	  while (y->kind == E_PREFIX && y->op == T_AMP && y->a)
+	    {
+	      depth++;
+	      y = y->a;
+	    }
+	  VType *t = nullptr;
+	  if (depth > 1 && y->kind == E_CALL && y->args.size () == 1 && y->a
+	      && is_type_expr (fc, y->a, &t) && t
+	      && unalias (t)->kind != TK_SUM && unalias (t)->kind != TK_IFACE)
+	    {
+	      Value v = lower_expr (fc, y->args[0]);
+	      if (!v.ok ())
+		return v;
+	      if (is_ptr_like (v.type) || is_integer (v.type)
+		  || v.type->kind == TK_NIL)
+		{
+		  VType *pe = t;
+		  for (int i = 1; i < depth; i++)
+		    pe = ptr_to (pe);
+		  if (!pointer_cast_ok (fc, pe, v, y->args[0], e->loc))
+		    return error_value ();
+		  VType *pt = ptr_to (pe);
+		  return Value (fold_convert (gcc_type (pt),
+					      default_literal (v).t), pt);
+		}
+	    }
+	}
 	/* &Type(expr): a pointer cast.  */
 	if (x->kind == E_CALL && x->args.size () == 1 && x->a)
 	  {
@@ -6057,6 +6089,23 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		  return Value (fold_convert (gcc_type (pt), addr_of (fc, v)), pt);
 		if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
 		  return error_value ();
+		/* &Variant(p) of a reference P to a sum refers to the value of
+		   that variant that the sum holds, as with the official
+		   compiler.  */
+		VType *vu = unalias (v.type);
+		if (vu->kind == TK_PTR && vu->elem
+		    && unalias (vu->elem)->kind == TK_SUM)
+		  {
+		    VType *su = unalias (vu->elem);
+		    int idx = sum_variant_index (su, t);
+		    tree pl = idx >= 0
+			      ? sum_payload (build_simple_mem_ref (v.t), su, idx)
+			      : NULL_TREE;
+		    if (pl)
+		      return Value (fold_convert (gcc_type (pt),
+						  build_fold_addr_expr (pl)),
+				    pt);
+		  }
 		if (is_ptr_like (v.type) || is_integer (v.type)
 		    || v.type->kind == TK_NIL)
 		  return Value (fold_convert (gcc_type (pt),
