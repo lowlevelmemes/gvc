@@ -5662,6 +5662,12 @@ lower_postfix (FnCtx &fc, Expr *e)
     }
   if (t->kind == TK_PTR || t->kind == TK_VOIDPTR)
     {
+      /* Pointer arithmetic, which the official compiler warns about
+	 outside unsafe code.  */
+      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc)
+	  && stricter_rule (e->loc, Upstream::warning, "pointer arithmetic is "
+			    "only allowed in %<unsafe%> blocks"))
+	return error_value ();
       tree esz = t->kind == TK_PTR && gcc_type (t->elem) != void_type_node
 		 ? TYPE_SIZE_UNIT (gcc_type (t->elem)) : size_one_node;
       tree off = e->op == T_INC ? esz : fold_build1 (NEGATE_EXPR, sizetype,

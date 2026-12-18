@@ -718,6 +718,10 @@ field or element (@code{= unsafe @{ nil @}} makes a null one).
 @item
 An @code{asm} block, as inline assembly does what it will with memory.
 @item
+Incrementing or decrementing a pointer with @code{++} or @code{--}, which
+is pointer arithmetic, as @code{+} and @code{-} of pointers are, outside
+@code{unsafe}.  The official compiler only warns about it.
+@item
 Taking the address of the payload of a sum type that may be modified, or
 of a part of it, which a variant assigned to the sum would replace, and
 that of a field of an element of a mutable array, which moves when the
