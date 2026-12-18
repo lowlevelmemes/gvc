@@ -1324,6 +1324,10 @@ param_borrows (FnInfo *f, const Param &p, int idx)
 {
   if (param_by_ref (p))
     return true;
+  /* An option of a reference takes a value by reference too.  */
+  if (p.type && p.type->kind == TR_OPTION && p.type->elem
+      && p.type->elem->kind == TR_PTR && !f->is_c)
+    return true;
   if (f->is_c || idx < 0)
     return false;
   VType *pt = (size_t) idx < f->params.size () ? f->params[idx] : nullptr;
@@ -2095,6 +2099,11 @@ type_fits (VType *p, VType *t, int depth = 0)
   if (!p || !t || depth > 8)
     return true;
   VType *pu = unalias (p), *tu = unalias (t);
+  if (pu->kind == TK_OPTION && pu->elem)
+    {
+      p = pu->elem;
+      pu = unalias (p);
+    }
   if (pu->kind == TK_PTR && tu->kind != TK_PTR && pu->elem)
     {
       p = pu->elem;

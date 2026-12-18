@@ -1112,7 +1112,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    x = x->a;
 	  fc.null_ok.push_back (x);
 	}
-      Value v = lower_expr (fc, a, pt);
+      /* The value of an unsafe block, an if or a match passed to a
+	 reference to a struct gets its type from its branches, so that a
+	 value is passed by reference as it would be by itself.  */
+      VType *want = pt;
+      Expr *sa = strip_parens (a);
+      if (unalias (pt)->kind == TK_PTR && unalias (pt)->elem
+	  && unalias (unalias (pt)->elem)->kind == TK_STRUCT
+	  && (sa->kind == E_UNSAFE || sa->kind == E_IF || sa->kind == E_MATCH))
+	want = nullptr;
+      Value v = lower_expr (fc, a, want);
       if (f->is_c)
 	fc.null_ok.pop_back ();
       if (!v.ok ())

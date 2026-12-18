@@ -1488,6 +1488,17 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	}
       if (f->kind == TK_OPTION)
 	break;
+      /* A value passed to an option of a reference to it is passed by
+	 reference, as with the official compiler.  */
+      if (ctx && strcmp (ctx, "argument") == 0 && t->elem
+	  && unalias (t->elem)->kind == TK_PTR && unalias (t->elem)->elem
+	  && unalias (unalias (t->elem)->elem) == f)
+	{
+	  Value r = convert_to (fc, v, t->elem, loc, ctx);
+	  if (!r.ok ())
+	    return r;
+	  return wrap_option (fc, r, to, loc);
+	}
       if (f->kind == TK_IFACE && f == unalias (bt.ierror)
 	  && unalias (t->elem) != f)
 	return result_error (fc, v, to, loc);
