@@ -1069,7 +1069,20 @@ gen_str_body (tree decl, VType *t)
     pv.lvalue = DECL_P (p);
     tree r = fc.tmp (gcc_string_type ());
     fc.push_stmts ();
-    fc.add (build2 (MODIFY_EXPR, gcc_string_type (), r, elem_str (pv)));
+    /* As with the official compiler, an element that refers to a value of
+       a type with a str() of its own prints as that, without `&`.  */
+    VType *pe = unalias (el.type)->elem;
+    FnInfo *custom;
+    if (pe && has_custom_str (pe, &custom))
+      {
+	Value d (build_simple_mem_ref (p), pe);
+	d.lvalue = true;
+	Value ds = to_string (fc, d, UNKNOWN_LOCATION);
+	fc.add (build2 (MODIFY_EXPR, gcc_string_type (), r,
+			ds.ok () ? ds.t : build_v_string ("?")));
+      }
+    else
+      fc.add (build2 (MODIFY_EXPR, gcc_string_type (), r, elem_str (pv)));
     tree some = fc.pop_stmts ();
     fc.add (build3 (COND_EXPR, void_type_node,
 		    build2 (EQ_EXPR, boolean_type_node, p, null_pointer_node),

@@ -2633,6 +2633,23 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  if (!e->targs.empty ())
 	    callee->targs = e->targs;
+	  /* As with the official compiler, str() of a reference to a value
+	     whose str() takes a value is `&` and what that gives.  */
+	  if (mname == "str" && e->args.empty () && m->decl
+	      && m->decl->receiver.type
+	      && m->decl->receiver.type->kind != TR_PTR
+	      && !m->decl->receiver.is_mut
+	      && unalias (recv.type)->kind == TK_PTR
+	      && unalias (recv.type)->elem
+	      && unalias (unalias (recv.type)->elem)->kind != TK_PTR)
+	    {
+	      Value r = call_fn (fc, m, &recv, e->args, loc, expected, e);
+	      if (!r.ok ())
+		return r;
+	      return Value (build_call_n (rt ("__v_string_concat"), 2,
+					  build_v_string ("&"), r.t),
+			    bt.string);
+	    }
 	  return call_fn (fc, m, &recv, e->args, loc, expected, e);
 	}
       VType *u = unalias (rt0);
