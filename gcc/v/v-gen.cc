@@ -994,6 +994,13 @@ gen_str_body (tree decl, VType *t)
   auto elem_str_at = [&] (Value v, tree ind, bool quote_rune = true,
 			  bool quote_string = true) -> tree {
     VType *eu = unalias (v.type);
+    /* A shared value prints as what it holds, as with the official
+       compiler.  */
+    if (eu->kind == TK_SHARED && eu->elem)
+      {
+	v = Value (component (build_simple_mem_ref (v.t), "val"), eu->elem);
+	eu = unalias (v.type);
+      }
     /* References inside other values print as `&` and what they refer
        to, or `&nil`.  */
     bool nested = eu->kind == TK_STRUCT || eu->kind == TK_ARRAY
