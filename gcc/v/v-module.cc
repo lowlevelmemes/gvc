@@ -588,7 +588,7 @@ load_imports (Module *m)
   for (auto *fu : m->files)
     for (auto &imp : fu->imports)
       {
-	Module *dep = load_module (imp.path, imp.loc);
+	Module *dep = load_module (imp.path, imp.loc, dir_of (fu->path));
 	if (!dep)
 	  continue;
 	bool have = false;
@@ -642,8 +642,14 @@ file_scope (FileUnit *fu)
   return comp.scopes[fu];
 }
 
+static std::string find_module_dir (const std::string &path,
+				    const std::string &rel,
+				    const std::string &importer,
+				    bool *from_vlib);
+
 Module *
-load_module (const std::string &path, location_t loc)
+load_module (const std::string &path, location_t loc,
+	     const std::string &importer)
 {
   auto it = comp.modules.find (path);
   if (it != comp.modules.end ())
@@ -671,23 +677,14 @@ load_module (const std::string &path, location_t loc)
   std::string rel;
   for (char c : path)
     rel += c == '.' ? '/' : c;
-  std::string found;
   bool from_vlib = false;
-  for (size_t di = 0; di < comp.search_dirs.size (); di++)
-    {
-      std::string cand = comp.search_dirs[di] + "/" + rel;
-      if (is_dir (cand))
-	{
-	  found = cand;
-	  from_vlib = comp.lib_dirs[di];
-	  break;
-	}
-    }
+  std::string found = find_module_dir (path, rel, importer, &from_vlib);
   if (found.empty ())
     {
       error_at (loc, "cannot find module %qs", path.c_str ());
-      inform (loc, "searched in the directory of the source files, the "
-		   "%<-I%> directories and the V library directories");
+      inform (loc, "searched beside the importing file, in its project, "
+		   "in the %<-I%> directories and the V library "
+		   "directories, and above the importing file");
       return nullptr;
     }
   DIR *dir = opendir (found.c_str ());
@@ -771,6 +768,172 @@ real_dir (const std::string &dir)
   std::string r = rp ? rp : dir;
   free (rp);
   return r;
+}
+
+static bool
+path_exists (const std::string &p)
+{
+  struct stat st;
+  return stat (p.c_str (), &st) == 0;
+}
+
+/* Whether directory DIR holds V files of a module for this build: a
+   directory that only holds tests or other modules is none, as with the
+   official compiler.  */
+
+static bool
+module_has_sources (const std::string &dir)
+{
+  DIR *d = opendir (dir.c_str ());
+  if (!d)
+    return false;
+  std::vector<std::string> names;
+  while (struct dirent *de = readdir (d))
+    {
+      std::string n = de->d_name;
+      if (ends_with (n, ".v"))
+	names.push_back (n);
+    }
+  closedir (d);
+  for (auto &n : names)
+    if (file_selected (n, names))
+      return true;
+  return false;
+}
+
+/* The project that DIR is part of: the nearest directory at or above it
+   with a v.mod, or "".  As with the official compiler, a .v.mod.stop file
+   or a .git, .hg or .svn entry ends the search.  */
+
+static std::string
+project_root_of (const std::string &dir)
+{
+  std::string cur = real_dir (dir);
+  for (;;)
+    {
+      if (path_exists (cur + "/v.mod"))
+	return cur;
+      if (path_exists (cur + "/.v.mod.stop") || path_exists (cur + "/.git")
+	  || path_exists (cur + "/.hg") || path_exists (cur + "/.svn"))
+	return "";
+      std::string up = dir_of (cur);
+      if (up == cur)
+	return "";
+      cur = up;
+    }
+}
+
+/* The name that the v.mod of directory ROOT gives its package, or "".  */
+
+static std::string
+vmod_name (const std::string &root)
+{
+  std::string buf;
+  if (!read_file (root + "/v.mod", buf))
+    return "";
+  size_t i = buf.find ("name:");
+  if (i == std::string::npos)
+    return "";
+  i = buf.find_first_of ("'\"", i);
+  if (i == std::string::npos)
+    return "";
+  size_t e = buf.find (buf[i], i + 1);
+  return e == std::string::npos ? "" : buf.substr (i + 1, e - i - 1);
+}
+
+static bool
+inside (const std::string &dir, const std::string &root)
+{
+  return dir == root || dir.compare (0, root.size () + 1, root + "/") == 0;
+}
+
+/* Whether the module directory CAND, found above an importer of project
+   ROOT, belongs to another project, as a directory that only shares the
+   module's name: one outside ROOT whose v.mod does not name MOD.  */
+
+static bool
+module_of_other_project (const std::string &cand, const std::string &root,
+			 const std::string &mod)
+{
+  if (root.empty () || inside (real_dir (cand), root))
+    return false;
+  std::string r = cand;
+  while (!path_exists (r + "/v.mod"))
+    {
+      std::string up = dir_of (r);
+      if (up == r)
+	return true;
+      r = up;
+    }
+  std::string name = vmod_name (r);
+  return name.empty ()
+	 || !(name == mod || mod.compare (0, name.size () + 1, name + ".") == 0);
+}
+
+/* The directory of module PATH, whose directory path under a lookup root
+   is REL, for an import in a file of directory IMPORTER (or "" for the
+   program's own imports), as the official compiler finds it: beside the
+   importing file, in the program's project, in the -I directories and the
+   V library, and then in the directories above the importing file, up to
+   one with a .v.mod.stop file.  Only a directory with V files for this
+   build is a module.  *FROM_VLIB tells whether it is in a library
+   directory.  */
+
+static std::string
+find_module_dir (const std::string &path, const std::string &rel,
+		 const std::string &importer, bool *from_vlib)
+{
+  auto in_lib = [] (const std::string &d) {
+    std::string rd = real_dir (d);
+    for (size_t i = 0; i < comp.search_dirs.size (); i++)
+      if (comp.lib_dirs[i] && inside (rd, real_dir (comp.search_dirs[i])))
+	return true;
+    return false;
+  };
+  std::string from = importer.empty () ? comp.search_dirs[0] : importer;
+  std::string cand = from + "/" + rel;
+  if (module_has_sources (cand))
+    {
+      *from_vlib = in_lib (cand);
+      return cand;
+    }
+  static std::string project = project_root_of (comp.search_dirs[0]);
+  if (!project.empty () && !in_lib (from))
+    {
+      cand = project + "/" + rel;
+      if (module_has_sources (cand))
+	{
+	  *from_vlib = false;
+	  return cand;
+	}
+    }
+  for (size_t di = 0; di < comp.search_dirs.size (); di++)
+    {
+      cand = comp.search_dirs[di] + "/" + rel;
+      if (module_has_sources (cand))
+	{
+	  *from_vlib = comp.lib_dirs[di];
+	  return cand;
+	}
+    }
+  std::string own = project_root_of (from);
+  for (std::string cur = real_dir (from);;)
+    {
+      cand = cur + "/" + rel;
+      if (module_has_sources (cand)
+	  && !module_of_other_project (cand, own, path))
+	{
+	  *from_vlib = in_lib (cand);
+	  return cand;
+	}
+      if (path_exists (cur + "/.v.mod.stop"))
+	break;
+      std::string up = dir_of (cur);
+      if (up == cur)
+	break;
+      cur = up;
+    }
+  return "";
 }
 
 /* The module that the source text BUF declares in its module clause, or

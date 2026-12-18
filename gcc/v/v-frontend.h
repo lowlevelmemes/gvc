@@ -386,7 +386,9 @@ struct Compiler
 extern Compiler comp;
 
 /* v-module.cc */
-Module *load_module (const std::string &path, location_t loc);
+/* Load module PATH, imported in a file of directory IMPORTER, if any.  */
+Module *load_module (const std::string &path, location_t loc,
+		     const std::string &importer = "");
 Module *load_module_declaring_global (const std::string &name,
 				      location_t loc);
 bool program_declares_global (const std::string &name);
