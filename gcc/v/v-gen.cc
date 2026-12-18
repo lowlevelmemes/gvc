@@ -1764,7 +1764,20 @@ gen_eq_body (tree decl, VType *t)
 	tree vgt = gcc_type (vt);
 	tree cbt = build_function_type_list (boolean_type_node, ptr_type_node,
 					     ptr_type_node, NULL_TREE);
-	tree cb = new_function ("__v_eqp_" + sanitize (vt->cname), cbt, true);
+	/* One for each type of values, which maps of other keys share.  */
+	static std::map<std::string, tree> eqps;
+	std::string cbname = "__v_eqp_" + sanitize (vt->cname);
+	tree &cb_slot = eqps[cbname];
+	bool made = cb_slot != NULL_TREE;
+	if (!made)
+	  cb_slot = new_function (cbname, cbt, true);
+	tree cb = cb_slot;
+	if (made)
+	  {
+	    require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,
+				   build_fold_addr_expr (cb)));
+	    break;
+	  }
 	queue_job ([=] () {
 	  current_function_decl = cb;
 	  allocate_struct_function (cb, false);
