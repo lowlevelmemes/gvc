@@ -5801,6 +5801,37 @@ lower_as (FnCtx &fc, Expr *e)
       c.to = t;
       return smartcast_value (fc, Value (o, v.type), c);
     }
+  /* `opt as T` of an option of T: its value, as with the official
+     compiler, which reads the zero value of a none; where that would be a
+     null reference, a none panics.  */
+  if (vt->kind == TK_OPTION && vt->elem
+      && unalias (vt->elem) == unalias (t))
+    {
+      tree o = save_to_tmp (fc, v.t);
+      tree res = fc.tmp_for (t);
+      std::string fld;
+      const char *kind;
+      VType *ue = unalias (t);
+      tree none_v;
+      if (null_zero_kind (ue) || zero_struct_null_field (ue, &fld, &kind))
+	{
+	  none_v = build_panic ("an option that is none cast with `as`",
+				e->loc);
+	}
+      else
+	{
+	  Value z = zero_val (t);
+	  none_v = build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			   fold_convert (TREE_TYPE (res), z.t));
+	}
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			      build_int_cst (unsigned_char_type_node, 0)),
+		      build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			      fold_convert (TREE_TYPE (res), opt_data (o))),
+		      none_v));
+      return Value (res, t);
+    }
   /* Plain conversion.  */
   return convert_to (fc, v, t, e->loc, "`as` cast");
 }
