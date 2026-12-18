@@ -2113,7 +2113,8 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		return call_fn (fc, sm->second, nullptr, e->args, loc,
 				expected, e);
 	      VType *u = unalias (t);
-	      if (u->kind == TK_ENUM && (mname == "from" || mname == "zero"))
+	      if (u->kind == TK_ENUM && (mname == "from" || mname == "zero"
+					 || mname == "from_string"))
 		{
 		  bool handled;
 		  std::vector<Expr *> args = e->args;
@@ -2655,26 +2656,36 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
   VType *u = unalias (t);
   tree gt = gcc_type (u);
   *handled = true;
-  if (name == "static:from")
+  if (name == "static:from" || name == "static:from_string")
     {
-      /* Enum.from(int or string) returns a result.  */
+      /* Enum.from(int or string) returns a result, and, as with the
+	 official compiler, Enum.from_string(string) an option.  */
+      bool opt = name == "static:from_string";
       if (args.size () != 1)
 	return error_value ();
-      Value v = lower_expr (fc, args[0]);
+      Value v = lower_expr (fc, args[0], opt ? bt.string : nullptr);
+      if (opt && v.ok ())
+	v = convert_to (fc, v, bt.string, args[0]->loc, "argument");
       if (!v.ok ())
 	return v;
-      VType *rt_ = result_of (t);
+      VType *rt_ = opt ? option_of (t) : result_of (t);
       tree res = fc.tmp (gcc_type (rt_));
       resolve_enum (u);
       tree x = save_to_tmp (fc, default_literal (v).t);
       bool is_str = unalias (v.type)->kind == TK_STRING;
-      before_vinit_check_call (fc, comp.builtin->fns["error"], call->loc);
-      Value fail = result_error (fc, Value (build_call_n
-					    (get_fn_decl (comp.builtin->fns
-							  ["error"]), 1,
-					     build_v_string ("invalid value for "
-							     "enum " + t->name)),
-					    bt.ierror), rt_, call->loc);
+      Value fail;
+      if (opt)
+	fail = option_none (rt_);
+      else
+	{
+	  before_vinit_check_call (fc, comp.builtin->fns["error"],
+				   call->loc);
+	  fail = result_error (fc, Value (build_call_n
+					  (get_fn_decl (comp.builtin->fns
+							["error"]), 1,
+					   build_v_string ("invalid value")),
+					  bt.ierror), rt_, call->loc);
+	}
       tree chain = build2 (MODIFY_EXPR, TREE_TYPE (res), res, fail.t);
       for (size_t i = u->en->names.size (); i-- > 0;)
 	{
