@@ -1556,12 +1556,40 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
       return Value (build_call_n (rt ("__v_bool_str"), 1, v.t), bt.string);
     case TK_VOIDPTR:
     case TK_NIL:
-    case TK_FN:
-    case TK_CHAN:
-    case TK_THREAD:
       return Value (build_call_n (rt ("__v_ptr_str"), 1,
 				  fold_convert (ptr_type_node, v.t)),
 		    bt.string);
+    case TK_FN:
+      /* As the official compiler: the function's type.  */
+      return Value (build_v_string (u->name), bt.string);
+    case TK_THREAD:
+      return Value (build_v_string ("thread("
+				    + (u->elem && unalias (u->elem)->kind
+						  != TK_VOID
+				       ? u->elem->name : std::string ("void"))
+				    + ")"), bt.string);
+    case TK_CHAN:
+      {
+	/* chan int{
+	       cap: 0, closed: false
+	   }  */
+	tree ch = save_to_tmp (fc, v.t);
+	std::string in0 (4 * indent, ' '), in1 (4 * (indent + 1), ' ');
+	tree s = build_v_string (u->name + "{\n" + in1 + "cap: ");
+	tree cap = build_call_n (rt ("__v_i64_str"), 1,
+				 fold_convert (gcc_type (bt.i64),
+					       build_call_n (rt ("__v_chan_cap"),
+							     1, ch)));
+	tree closed = build_call_n (rt ("__v_bool_str"), 1,
+				    build_call_n (rt ("__v_chan_closed"), 1,
+						  ch));
+	auto cat = [] (tree a, tree b) {
+	  return build_call_n (rt ("__v_string_concat"), 2, a, b);
+	};
+	s = cat (cat (cat (cat (s, cap), build_v_string (", closed: ")),
+		      closed), build_v_string ("\n" + in0 + "}"));
+	return Value (s, bt.string);
+      }
     case TK_NONE:
       return Value (build_v_string ("none"), bt.string);
     case TK_VOID:
@@ -1569,16 +1597,70 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
       return error_value ();
     case TK_PTR:
       {
+	/* As the official compiler: a reference to an aggregate prints as
+	   `&` and the value, at any depth; one to an enum as the value;
+	   one to a string or enum further down as `&&` and the value; and
+	   other references as their address, without 0x.  */
 	VType *e = unalias (u->elem);
-	if (e->kind == TK_STRUCT || e->kind == TK_ARRAY || e->kind == TK_MAP
-	    || e->kind == TK_SUM || e->kind == TK_FIXED)
+	VType *base = e;
+	int depth = 1;
+	while (base->kind == TK_PTR)
+	  {
+	    base = unalias (base->elem);
+	    depth++;
+	  }
+	bool aggregate = base->kind == TK_STRUCT || base->kind == TK_ARRAY
+			 || base->kind == TK_MAP || base->kind == TK_SUM
+			 || base->kind == TK_FIXED;
+	bool deeper = depth > 1 && (base->kind == TK_STRING
+				    || base->kind == TK_ENUM);
+	if (aggregate && depth == 1 && u->elem != e)
+	  {
+	    /* As the official compiler, a reference to an alias shows as
+	       the alias's value, without `&`.  */
+	    tree p = save_to_tmp (fc, v.t);
+	    Value d (build_simple_mem_ref (p), u->elem);
+	    d.lvalue = true;
+	    tree res = fc.tmp (gcc_string_type ());
+	    fc.push_stmts ();
+	    Value s = to_string (fc, d, loc, quote, indent);
+	    if (s.ok ())
+	      fc.add (build2 (MODIFY_EXPR, gcc_string_type (), res, s.t));
+	    tree some = fc.pop_stmts ();
+	    if (!s.ok ())
+	      return s;
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node, p,
+				    null_pointer_node),
+			    build2 (MODIFY_EXPR, gcc_string_type (), res,
+				    build_v_string ("&nil")),
+			    some));
+	    return Value (res, bt.string);
+	  }
+	if (aggregate || deeper)
 	  {
 	    tree fn = str_fn_decl (t);
 	    return Value (build_call_n (fn, 2, v.t,
 					build_int_cst (integer_type_node,
 						       indent)), bt.string);
 	  }
-	return Value (build_call_n (rt ("__v_ptr_str"), 1,
+	if (e->kind == TK_ENUM)
+	  {
+	    tree p = save_to_tmp (fc, v.t);
+	    Value d (build_simple_mem_ref (p), u->elem);
+	    d.lvalue = true;
+	    Value s = to_string (fc, d, loc, quote, indent);
+	    if (!s.ok ())
+	      return s;
+	    return Value (build3 (COND_EXPR, gcc_string_type (),
+				  build2 (EQ_EXPR, boolean_type_node, p,
+					  null_pointer_node),
+				  build_call_n (rt ("__v_ptr_hex"), 1,
+						fold_convert (ptr_type_node,
+							      p)),
+				  s.t), bt.string);
+	  }
+	return Value (build_call_n (rt ("__v_ptr_hex"), 1,
 				    fold_convert (ptr_type_node, v.t)),
 		      bt.string);
       }
@@ -1785,8 +1867,14 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	    return error_value ();
 	  const std::string &fmt = i < e->fmts.size () ? e->fmts[i]
 						      : std::string ();
-	  Value s = fmt.empty () ? to_string (fc, v, e->args[i]->loc)
-				 : format_value (fc, v, fmt, e->args[i]->loc);
+	  /* As the official compiler, a voidptr interpolates as its
+	     address without 0x.  */
+	  Value s = fmt.empty () && unalias (v.type)->kind == TK_VOIDPTR
+		    ? Value (build_call_n (rt ("__v_ptr_hex"), 1,
+					   fold_convert (ptr_type_node, v.t)),
+			     bt.string)
+		    : fmt.empty () ? to_string (fc, v, e->args[i]->loc)
+		    : format_value (fc, v, fmt, e->args[i]->loc);
 	  if (!s.ok ())
 	    return error_value ();
 	  parts.push_back (s.t);

@@ -121,6 +121,9 @@ official compiler leaves some of those references dangling.
   `zoneinfo.zip` of a V installation to fall back on.
 - A union prints without its members, which the official compiler reads
   all of, whichever holds the value.
+- A `?&T` that is `none` prints as `&Option(none)`, as it does in a
+  struct field, where the official compiler shows `&Option(&nil)` for a
+  variable.
 - `T{}` of a generic `T` that is a reference to a number or a string
   refers to a zero value, rather than being the null reference of the
   official compiler, as safe code has no null references.

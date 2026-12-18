@@ -1,0 +1,21 @@
+Holder{
+    s: Shape(Square{
+        sides: 4
+    })
+    n: 1
+}
+[Shape(Square{
+    sides: 4
+})]
+Point(Quad{
+    x: 1.0
+    y: 2.0
+})
+Point(Quad{
+    x: 1.0
+    y: 2.0
+})
+&&Point(Quad{
+    x: 1.0
+    y: 2.0
+})

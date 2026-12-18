@@ -442,7 +442,18 @@ typeinfo_decl (VType *t)
 				       (build_pointer_type (gcc_type (tt)), p)),
 		 tt);
 	v.lvalue = true;
-	Value s = to_string (fc, v, UNKNOWN_LOCATION, true, 0);
+	/* An aggregate is indented as the value that holds the interface
+	   is.  */
+	VType *uu = unalias (tt);
+	FnInfo *custom;
+	Value s;
+	if (!has_custom_str (tt, &custom)
+	    && (uu->kind == TK_STRUCT || uu->kind == TK_ARRAY
+		|| uu->kind == TK_MAP || uu->kind == TK_SUM
+		|| uu->kind == TK_FIXED))
+	  s = Value (build_call_n (str_fn_decl (tt), 2, v.t, pi), bt.string);
+	else
+	  s = to_string (fc, v, UNKNOWN_LOCATION, true, 0);
 	if (s.ok ())
 	  fc.add (build_return (fc, s.t));
 	tree body = fc.pop_stmts ();
@@ -808,16 +819,44 @@ gen_str_body (tree decl, VType *t)
   auto elem_str_at = [&] (Value v, tree ind, bool quote_rune = true,
 			  bool quote_string = true) -> tree {
     VType *eu = unalias (v.type);
+    /* References inside other values print as `&` and what they refer
+       to, or `&nil`.  */
     bool nested = eu->kind == TK_STRUCT || eu->kind == TK_ARRAY
 		  || eu->kind == TK_MAP || eu->kind == TK_SUM
 		  || eu->kind == TK_FIXED || eu->kind == TK_OPTION
-		  || (eu->kind == TK_PTR
-		      && unalias (eu->elem)->kind == TK_STRUCT);
+		  || eu->kind == TK_PTR
+		  || (eu->kind == TK_IFACE && eu != unalias (bt.ierror));
     FnInfo *custom;
     if (nested && !has_custom_str (v.type, &custom))
       {
 	tree fn = str_fn_decl (v.type);
 	return build_call_n (fn, 2, v.t, ind);
+      }
+    /* A voidptr inside another value is its address without 0x.  */
+    if (eu->kind == TK_VOIDPTR)
+      return build_call_n (rt ("__v_ptr_hex"), 1,
+			   fold_convert (ptr_type_node, v.t));
+    if (eu->kind == TK_CHAN)
+      {
+	/* chan int{ cap: 0, closed: false }, on lines of their own at the
+	   indentation of IND.  */
+	tree ch = save_to_tmp (fc, v.t);
+	tree in0 = build_call_n (rt ("__v_string_repeat"), 2,
+				 build_v_string ("    "),
+				 fold_convert (v_int_type (), ind));
+	tree in1 = cat (in0, build_v_string ("    "));
+	tree cap = build_call_n (rt ("__v_i64_str"), 1,
+				 fold_convert (gcc_type (bt.i64),
+					       build_call_n (rt ("__v_chan_cap"),
+							     1, ch)));
+	tree closed = build_call_n (rt ("__v_bool_str"), 1,
+				    build_call_n (rt ("__v_chan_closed"), 1,
+						  ch));
+	tree s = cat (build_v_string (eu->name + "{\n"), in1);
+	s = cat (cat (cat (s, build_v_string ("cap: ")), cap),
+		 build_v_string (", closed: "));
+	return cat (cat (cat (cat (s, closed), build_v_string ("\n")), in0),
+		    build_v_string ("}"));
       }
     bool q = eu->kind == TK_INT && eu->is_rune ? quote_rune : quote_string;
     Value s = to_string (fc, v, UNKNOWN_LOCATION, q, 0);
@@ -867,6 +906,14 @@ gen_str_body (tree decl, VType *t)
 	for (auto &fi : u->st->fields)
 	  {
 	    if (u->st->is_union)
+	      continue;
+	    /* Fields marked @[str: skip] are left out.  */
+	    bool skip = false;
+	    if (fi.attrs)
+	      for (auto &a : *fi.attrs)
+		if (a.name == "str" && a.arg == "skip")
+		  skip = true;
+	    if (skip)
 	      continue;
 	    append (ind1);
 	    append (build_v_string (fi.name + ": "));
@@ -1008,7 +1055,8 @@ gen_str_body (tree decl, VType *t)
 	if (has_custom_str (e, &custom))
 	  inner = to_string (fc, d, UNKNOWN_LOCATION).t;
 	else
-	  inner = build_call_n (str_fn_decl (e), 2, d.t, pi);
+	  /* What it refers to as an element: quoted strings, &42.  */
+	  inner = elem_str_at (d, pi);
 	/* A reference already being printed is a cycle.  */
 	tree vp = fold_convert (ptr_type_node, px);
 	fc.push_stmts ();
@@ -1129,6 +1177,23 @@ gen_str_body (tree decl, VType *t)
 	    set (wrap (kind, wrap (u->elem->name,
 				   elem_str_at (d, pi, false, false))));
 	  }
+	else if (u->kind == TK_OPTION && unalias (u->elem)->kind == TK_PTR)
+	  {
+	    /* As the official compiler: &Option(42) for a ?&int.  */
+	    tree p = component (px, "data");
+	    Value d (build_simple_mem_ref (p), unalias (u->elem)->elem);
+	    d.lvalue = true;
+	    fc.push_stmts ();
+	    set (cat (cat (build_v_string ("&Option("),
+			   elem_str (d, false, false)), build_v_string (")")));
+	    tree some = fc.pop_stmts ();
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node, p,
+				    null_pointer_node),
+			    build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				    build_v_string ("&Option(&nil)")),
+			    some));
+	  }
 	else
 	  {
 	    Value d (component (px, "data"), u->elem);
@@ -1147,7 +1212,8 @@ gen_str_body (tree decl, VType *t)
 		      build_v_string (")")));
 	  }
 	else
-	  set (build_v_string ("Option(none)"));
+	  set (build_v_string (unalias (u->elem)->kind == TK_PTR
+			       ? "&Option(none)" : "Option(none)"));
 	tree nob = fc.pop_stmts ();
 	fc.add (build3 (COND_EXPR, void_type_node, ok, okb, nob));
 	break;

@@ -231,6 +231,7 @@ v_string __v_f32_str (float v);
 v_string __v_bool_str (bool b);
 v_string __v_rune_str (uint32_t r);
 v_string __v_ptr_str (const void *p);
+v_string __v_ptr_hex (const void *p);
 v_string __v_byte_ascii_str (uint32_t b);
 v_string __v_fmt_int (int64_t v, int is_signed, int base, int upper,
 		      v_int width, int flags);

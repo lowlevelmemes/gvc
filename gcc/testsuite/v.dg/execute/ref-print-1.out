@@ -1,0 +1,47 @@
+&Point{
+    x: 3
+}
+&&Point{
+    x: 3
+}
+green
+&&green
+&&'hi'
+&Point{
+    x: 3
+} green &&green &&'hi'
+true
+true
+true
+0x2a
+2a
+[2a]
+0
+&nil
+Refs{
+    pi: &42
+    pp: &Point{
+        x: 3
+    }
+    pc: &green
+    ppi: &&42
+    oi: &Option(42)
+    on: &Option(none)
+    ps: &'hi'
+    vp: 2a
+    np: &nil
+    f: fn ()
+    g: fn (int) string
+    t: thread(void)
+    ts: thread(string)
+    ch: chan int{
+        cap: 2, closed: false
+    }
+    vs: [2a]
+}
+{'a': &42}
+[&42, &42]
+[&'hi']
+fn (int) string
+fn () string
+done

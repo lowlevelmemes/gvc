@@ -444,6 +444,14 @@ __v_ptr_str (const void *p)
   return __v_fmt_int ((int64_t) (uintptr_t) p, 0, 16, 0, 0, 8);
 }
 
+/* The address P in hexadecimal without 0x, as V prints references to
+   scalars, and pointers inside other values.  */
+v_string
+__v_ptr_hex (const void *p)
+{
+  return __v_fmt_int ((int64_t) (uintptr_t) p, 0, 16, 0, 0, 0);
+}
+
 /* FLAGS: 1 left align, 2 zero pad, 4 always show the sign, 8 0x prefix.  */
 
 static v_string
