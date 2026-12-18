@@ -6261,6 +6261,12 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (!v.ok ())
 		  return v;
 		VType *pt = ptr_to (t);
+		/* And so does &T(p) of a reference P to an interface value,
+		   which refers to what the interface holds.  */
+		if (unalias (v.type)->kind == TK_PTR && unalias (v.type)->elem
+		    && unalias (unalias (v.type)->elem)->kind == TK_IFACE
+		    && unalias (t)->kind != TK_IFACE)
+		  v = deref (v);
 		/* &T(i) of an interface value reads what it holds as a T, as
 		   with the official compiler, which takes it outside unsafe
 		   code too, whatever the interface holds.  */
