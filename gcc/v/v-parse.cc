@@ -1684,8 +1684,15 @@ Parser::parse_type_name ()
   if (t->mod.empty () && n == "thread")
     {
       t->kind = TR_THREAD;
-      if (!cur ().nl_before && type_start () && !at (T_LPAREN)
-	  && !at (T_LBRACKET))
+      /* `thread (int, int)`, the `(` apart from `thread`: of a function
+	 that returns several values.  */
+      bool tuple = at (T_LPAREN) && !cur ().nl_before && pos_ > 0
+		   && LOCATION_LINE (cur ().loc)
+		      == LOCATION_LINE (toks_[pos_ - 1].loc)
+		   && LOCATION_COLUMN (cur ().loc)
+		      > LOCATION_COLUMN (toks_[pos_ - 1].loc) + 6;
+      if (!cur ().nl_before && type_start ()
+	  && (!at (T_LPAREN) || tuple) && !at (T_LBRACKET))
 	t->elem = parse_type ();
       else if (!cur ().nl_before && (at (T_QUESTION) || at (T_NOT)))
 	t->elem = parse_type ();
