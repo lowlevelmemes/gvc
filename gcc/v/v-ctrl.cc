@@ -362,6 +362,56 @@ none_branch_option (FnCtx &fc, const std::vector<Block *> &bodies,
   return option_of (t);
 }
 
+/* The type of the match expression E where nothing else gives it, as
+   with the official compiler: when its first branch gives an integer
+   literal, that of the first later branch that gives something else, if
+   that is a builtin integer of 32 bits or more.  As with the official
+   compiler too, a later branch that converts to a number other than an
+   int or an i32 is then refused.  Null otherwise.  */
+
+static VType *
+literal_first_match_type (FnCtx &fc, Expr *e)
+{
+  std::vector<Expr *> tails;
+  for (auto &br : e->matches)
+    {
+      Block *b = br.body;
+      if (b && !b->stmts.empty () && b->stmts.back ()->kind == S_EXPR
+	  && b->stmts.back ()->expr)
+	tails.push_back (strip_parens (b->stmts.back ()->expr));
+    }
+  if (tails.size () < 2 || tails[0]->kind != E_INT)
+    return nullptr;
+  for (size_t i = 1; i < tails.size (); i++)
+    {
+      Expr *x = tails[i];
+      VType *ct = nullptr;
+      if (x->kind != E_CALL || !x->a
+	  || (x->a->kind != E_TYPE && !is_type_expr (fc, x->a, &ct)))
+	continue;
+      VType *t = expr_type_quiet (fc, x);
+      if (t && t->kind != TK_ALIAS
+	  && (t->kind == TK_INT || t->kind == TK_FLOAT)
+	  && t != bt.int_ && t != bt.i32)
+	error_at (x->loc, "the type of the last expression of the first "
+		  "match branch was %<int literal%>, which is not compatible "
+		  "with %qs", t->name.c_str ());
+      break;
+    }
+  for (size_t i = 1; i < tails.size (); i++)
+    {
+      if (tails[i]->kind == E_INT)
+	continue;
+      VType *t = expr_type_quiet (fc, tails[i]);
+      if (t == bt.i32 || t == bt.i64 || t == bt.i128 || t == bt.u32
+	  || t == bt.u64 || t == bt.u128 || t == bt.int_ || t == bt.uint
+	  || t == bt.rune)
+	return t;
+      return nullptr;
+    }
+  return nullptr;
+}
+
 /* Whether the value of block B is a float literal.  */
 
 static bool
@@ -1030,6 +1080,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       for (auto &br : e->matches)
 	bodies.push_back (br.body);
       res.type = none_branch_option (fc, bodies, expected, res);
+      if (!res.type && (!expected || unalias (expected)->kind == TK_VOID))
+	res.type = literal_first_match_type (fc, e);
     }
   /* Exhaustive matches without else: the last branch needs no test.  */
   bool has_else = false;
