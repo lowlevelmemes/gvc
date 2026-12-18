@@ -166,6 +166,10 @@ comptime_type_of (FnCtx &fc, Expr *x)
   VType *t = nullptr;
   if (is_type_expr (fc, x, &t))
     return t;
+  /* T.unaliased_typ, what the type T, a parameter say, is an alias of.  */
+  if (x->kind == E_SELECTOR && x->name == "unaliased_typ" && x->a
+      && is_type_expr (fc, x->a, &t) && t)
+    return unalias (t);
   if (x->kind == E_IDENT)
     {
       LocalVar *lv = fc.lookup_var (x->name);
