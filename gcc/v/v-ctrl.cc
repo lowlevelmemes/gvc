@@ -2842,6 +2842,13 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	  Value v = lower_expr (fc, e->args[i]);
 	  if (!v.ok ())
 	    return error_value ();
+	  if (unalias (v.type) == unalias (bt.char_))
+	    {
+	      error_at (e->args[i]->loc, "expression returning type %<char%> "
+			"cannot be used in string interpolation directly, "
+			"print its address or cast it to an integer instead");
+	      return error_value ();
+	    }
 	  const std::string &fmt = i < e->fmts.size () ? e->fmts[i]
 						      : std::string ();
 	  /* As the official compiler, a voidptr interpolates as its

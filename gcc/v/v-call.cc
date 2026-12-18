@@ -2042,6 +2042,22 @@ call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
   return Value (call, ft->ret);
 }
 
+/* As with the official compiler, a char, which C may make of anything, is
+   printed only by its address or as an integer: an error for the value V
+   given to the printing builtin NAME.  */
+
+static bool
+refuse_char_print (Value v, const char *name, location_t loc)
+{
+  if (v.type && v.type == bt.char_)
+    {
+      error_at (loc, "%qs cannot print type %<char%> directly, print its "
+		"address or cast it to an integer instead", name);
+      return true;
+    }
+  return false;
+}
+
 Value
 lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
 {
@@ -2059,6 +2075,9 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
       Value v = lower_expr (fc, e->args[0]);
       if (!v.ok ())
 	return v;
+      if (refuse_char_print (v, fd == 1 ? (nl ? "println" : "print")
+				 : (nl ? "eprintln" : "eprint"), e->loc))
+	return error_value ();
       Value str = to_string (fc, v, e->args[0]->loc);
       if (!str.ok ())
 	return str;
@@ -4440,6 +4459,8 @@ lower_spawn (FnCtx &fc, Expr *e)
       Value v = lower_expr (fc, c->args[0], bt.string);
       if (!v.ok ())
 	return v;
+      if (refuse_char_print (v, callee->name.c_str (), c->loc))
+	return error_value ();
       Value s = to_string (fc, v, c->loc);
       if (!s.ok ())
 	return s;
