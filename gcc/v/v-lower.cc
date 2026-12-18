@@ -852,6 +852,9 @@ atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,
   fc.add (build1 (LABEL_EXPR, void_type_node, top));
   Value cur (fold_build1 (VIEW_CONVERT_EXPR, gt, old), vt);
   Value nv = build_binop (fc, op, cur, rhs, loc);
+  /* x >>>= n keeps the type of x.  */
+  if (nv.ok () && op == T_USHR)
+    nv = Value (fold_convert (gcc_type (vt), nv.t), vt);
   if (nv.ok ())
     nv = convert_to (fc, nv, vt, loc);
   if (!nv.ok ())
@@ -3341,6 +3344,9 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   Value res = build_binop (fc, op, cur, rhs, s->loc);
   if (!res.ok ())
     return;
+  /* x >>>= n keeps the type of x.  */
+  if (op == T_USHR)
+    res = Value (fold_convert (gcc_type (lv.type), res.t), lv.type);
   res = convert_to (fc, res, lv.type, s->loc);
   if (!res.ok ())
     return;

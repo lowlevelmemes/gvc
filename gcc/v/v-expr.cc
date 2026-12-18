@@ -4385,11 +4385,25 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 	  if (wi::ltu_p (w, wi::lshift (widest_int (1), 64)))
 	    return Value (wide_int_to_tree (gcc_type (bt.u64), w), bt.int_lit);
 	}
+      /* As with the official compiler, `>>>` reads a literal as an i32.  */
+      if (op == T_USHR && ta->kind == TK_INT_LIT)
+	{
+	  a = Value (fold_convert (gcc_type (bt.i32), a.t), bt.i32);
+	  ta = unalias (a.type);
+	}
       Value r = build_shift (fc, op, a, b, loc);
-      /* `>>>` on an i128 reads its bits as a u128.  */
-      if (op == T_USHR && r.ok () && ta->kind == TK_INT && ta->bits == 128
-	  && ta->is_signed)
-	r = Value (fold_convert (gcc_type (bt.u128), r.t), bt.u128);
+      /* As with the official compiler, `>>>` reads the bits of a signed
+	 integer as those of the unsigned one of its width, which is its
+	 type.  */
+      if (op == T_USHR && r.ok () && ta->kind == TK_INT && ta->is_signed
+	  && !ta->is_char)
+	{
+	  VType *ut = ta->bits == 8 ? bt.u8 : ta->bits == 16 ? bt.u16
+		      : ta->bits == 32 ? bt.u32 : ta->bits == 64 ? bt.u64
+		      : ta->bits == 128 ? bt.u128 : nullptr;
+	  if (ut)
+	    r = Value (fold_convert (gcc_type (ut), r.t), ut);
+	}
       return r;
     }
   /* String concatenation.  */
