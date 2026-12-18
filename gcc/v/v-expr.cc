@@ -4186,6 +4186,19 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	    return call_method_value (fc, ov, base, args, e->loc);
 	  }
       }
+  /* Several parts only for such an overload, as with the official
+     compiler.  */
+  if (!e->args.empty ())
+    {
+      if ((t->kind == TK_STRUCT || base.type->kind == TK_ALIAS)
+	  && find_method (base.type, "[]", nullptr))
+	error_at (e->args[0]->loc, "multi-index expressions on overloaded "
+		  "%<[]%> require a %<[]SliceIndex%> parameter");
+      else
+	error_at (e->args[0]->loc, "index expression accepts one index, "
+		  "got %wu", (unsigned HOST_WIDE_INT) e->args.size () + 1);
+      return error_value ();
+    }
   if (e->b && e->b->kind == E_RANGE)
     return lower_slice (fc, base, e->b, e->flag, e->loc);
   /* Operator overloading [] on structs and aliases.  */
@@ -4586,8 +4599,17 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	  resolve_fn (ov);
 	  Value idx;
 	  if (!slice_index_arg (fc, ov, lhs, idx))
-	    idx = lower_expr (fc, lhs->b, ov->params.empty () ? nullptr
-						   : ov->params[0]);
+	    {
+	      if (!lhs->args.empty ())
+		{
+		  error_at (lhs->args[0]->loc, "multi-index expressions on "
+			    "overloaded %<[]%> require a %<[]SliceIndex%> "
+			    "parameter");
+		  return error_value ();
+		}
+	      idx = lower_expr (fc, lhs->b, ov->params.empty () ? nullptr
+						     : ov->params[0]);
+	    }
 	  std::vector<Value> args;
 	  args.push_back (idx);
 	  args.push_back (rhs);
