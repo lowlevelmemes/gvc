@@ -24,6 +24,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "gimple-expr.h"
 #include "function.h"
 #include "builtins.h"
+#include "diagnostics/buffering.h"
 #include "v-lower.h"
 
 namespace vfe {
@@ -583,6 +584,144 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 /* ---------------------------------------------------------------------
    match.  */
 
+/* The value of the constant pattern P of a match on a T, lowered quietly,
+   if it is an integer constant.  */
+
+static bool
+pattern_constant (FnCtx &fc, Expr *p, VType *t, long long *out)
+{
+  diagnostics::buffer quiet (*global_dc);
+  diagnostics::buffer *saved_buf = global_dc->get_diagnostic_buffer ();
+  global_dc->set_diagnostic_buffer (&quiet);
+  fc.push_stmts ();
+  bool saved_discard = fc.discard;
+  fc.discard = true;
+  Value v = lower_expr (fc, p, t);
+  fc.discard = saved_discard;
+  fc.pop_stmts ();
+  global_dc->clear_diagnostic_buffer (quiet);
+  global_dc->set_diagnostic_buffer (saved_buf);
+  if (!v.ok ())
+    return false;
+  tree c = fold (v.t);
+  STRIP_NOPS (c);
+  if (TREE_CODE (c) != INTEGER_CST)
+    return false;
+  *out = (long long) tree_to_shwi (c);
+  return true;
+}
+
+/* As with the official compiler, a match without else on an enum, a
+   sum or a bool must have a branch for each of their values: report the
+   ones that E leaves out, on a subject of type ST.  */
+
+static void
+check_exhaustive (FnCtx &fc, Expr *e, VType *st)
+{
+  for (auto &br : e->matches)
+    if (br.is_else)
+      return;
+  std::vector<std::string> missing;
+  if (st->kind == TK_ENUM && st->en)
+    {
+      resolve_enum (st);
+      if (st->en->is_flag)
+	{
+	  error_at (e->loc, "match must be exhaustive (add %<else {}%> at "
+		    "the end)");
+	  return;
+	}
+      std::set<long long> seen;
+      for (auto &br : e->matches)
+	for (Expr *p : br.patterns)
+	  {
+	    long long v;
+	    if (p->kind == E_RANGE)
+	      {
+		long long lo, hi;
+		if (pattern_constant (fc, p->a, st, &lo)
+		    && pattern_constant (fc, p->b, st, &hi))
+		  for (size_t i = 0; i < st->en->values.size (); i++)
+		    if (st->en->values[i] >= lo
+			&& (p->flag ? st->en->values[i] <= hi
+				    : st->en->values[i] < hi))
+		      seen.insert (st->en->values[i]);
+	      }
+	    else if (pattern_constant (fc, p, st, &v))
+	      seen.insert (v);
+	    else
+	      /* What the compiler does not know covers what it may.  */
+	      return;
+	  }
+      for (size_t i = 0; i < st->en->names.size (); i++)
+	if (!seen.count (st->en->values[i]))
+	  missing.push_back ("." + st->en->names[i]);
+    }
+  else if (st->kind == TK_SUM)
+    {
+      std::set<std::pair<VType *, int> > seen;
+      for (auto &br : e->matches)
+	for (Expr *p : br.patterns)
+	  {
+	    VType *t = nullptr;
+	    int variant = -1;
+	    if (!type_pattern (fc, p, st, &t, &variant))
+	      return;
+	    VariantPath np;
+	    if (variant >= 0)
+	      seen.insert (std::make_pair (st, variant));
+	    else if (t && nested_variant_path (st, t, np))
+	      seen.insert (np.back ());
+	    else
+	      return;
+	  }
+      std::function<bool (VType *, int)> covered = [&] (VType *s, int depth) {
+	const std::vector<VType *> &vs = sum_variants (s);
+	for (size_t i = 0; i < vs.size (); i++)
+	  if (!seen.count (std::make_pair (s, (int) i))
+	      && !(vs[i] && unalias (vs[i])->kind == TK_SUM && depth < 8
+		   && unalias (vs[i]) != s
+		   && covered (unalias (vs[i]), depth + 1)))
+	    return false;
+	return true;
+      };
+      const std::vector<VType *> &vs = sum_variants (st);
+      for (size_t i = 0; i < vs.size (); i++)
+	if (!seen.count (std::make_pair (st, (int) i))
+	    && !(vs[i] && unalias (vs[i])->kind == TK_SUM
+		 && unalias (vs[i]) != st && covered (unalias (vs[i]), 1)))
+	  {
+	    const std::vector<std::string> &names = sum_variant_names (st);
+	    missing.push_back (i < names.size () && !names[i].empty ()
+			       ? names[i] : vs[i] ? vs[i]->name : "?");
+	  }
+    }
+  else if (st->kind == TK_BOOL)
+    {
+      bool t = false, f = false;
+      for (auto &br : e->matches)
+	for (Expr *p : br.patterns)
+	  {
+	    Expr *x = p;
+	    while (x->kind == E_PAREN)
+	      x = x->a;
+	    if (x->kind == E_BOOL)
+	      (x->flag ? t : f) = true;
+	  }
+      if (!t)
+	missing.push_back ("true");
+      if (!f)
+	missing.push_back ("false");
+    }
+  if (missing.empty ())
+    return;
+  std::string list;
+  for (size_t i = 0; i < missing.size (); i++)
+    list += (i ? ", `" : "`") + missing[i] + "`";
+  error_at (e->loc, "match must be exhaustive (add match branches for: %s "
+	    "or %<else {}%> at the end)", list.c_str ());
+}
+
 Value
 lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
@@ -632,6 +771,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     subj = deref (subj);
   VType *st = unalias (subj.type);
   bool type_match = st->kind == TK_SUM || st->kind == TK_IFACE;
+  if (!fc.discard)
+    check_exhaustive (fc, e, st);
   if (subj.type->kind == TK_INT_LIT)
     subj = default_literal (subj);
   tree s = subj.t;
