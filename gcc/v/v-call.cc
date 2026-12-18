@@ -3265,7 +3265,27 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  VType *cft = fn_type ({ ptr_to (et), ptr_to (et) },
 				{ false, false }, bt.int_, false, false);
 	  Value fv = lower_expr (fc, args[0], cft);
-	  if (fv.ok ())
+	  /* The official compiler declares the parameter fn (voidptr,
+	     voidptr) int, which takes a function comparing references to
+	     any type, read as the elements.  gvc refuses that outside
+	     strictly conforming mode.  */
+	  bool unused = false;
+	  if (fv.ok () && unalias (fv.type)->kind == TK_FN
+	      && !fn_types_compatible (fv.type, cft, &unused)
+	      && fn_types_compatible (fv.type,
+				      fn_type ({ bt.voidptr, bt.voidptr },
+					       { false, false }, bt.int_,
+					       false, false), &unused))
+	    {
+	      if (stricter_rule (args[0]->loc, Upstream::none,
+				 "%qs cannot compare the elements of an "
+				 "array of %qs: it would read them as "
+				 "another type", fv.type->name.c_str (),
+				 et->name.c_str ()))
+		return error_value ();
+	      fv = Value (fold_convert (gcc_type (cft), fv.t), cft);
+	    }
+	  else if (fv.ok ())
 	    fv = convert_to (fc, fv, cft, args[0]->loc);
 	  if (!fv.ok ())
 	    return fv;

@@ -688,11 +688,12 @@ to a function from a pointer or a number.  Passing or assigning a
 except for the arguments of C functions, and so is using a function
 whose parameter is a reference to a type, or @code{mut}, where it would
 be given a @code{voidptr}, or a reference to a reference or a function
-where it would be given a reference to a @code{voidptr}.  The official
-compiler warns about @code{voidptr} variables that become references to
-other types than structs and interfaces, and about numbers that become
-functions.
-Anything may become a @code{voidptr}, as with the official V compiler,
+where it would be given a reference to a @code{voidptr}; so is sorting
+an array with @code{sort_with_compare} and a function that compares
+references to another type than the elements.  The official compiler
+warns about @code{voidptr} variables that become references to other
+types than structs and interfaces, and about numbers that become
+functions.  Anything may become a @code{voidptr}, as with the official V compiler,
 since nothing is read or written through one without such a conversion.
 Files with the @file{.c.v} extension and translated files keep the
 rules of C.

@@ -63,10 +63,11 @@ them:
 
 - conversions to pointers from incompatible types (a `voidptr`, another
   reference, an array, a function, a computed address of a struct),
-  implicit ones included, outside `unsafe`, and functions that take a
+  implicit ones included, outside `unsafe`, functions that take a
   reference used where they would be given a `voidptr` (or a reference
   to a reference or a function where they would be given a reference to
-  a `voidptr`);
+  a `voidptr`), and functions comparing references to another type than
+  the elements given to `sort_with_compare`;
 - arrays whose elements would be null references, functions or
   interfaces, function and interface fields left out of struct literals,
   map values of references or interfaces read without `or {}`, and

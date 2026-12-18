@@ -748,7 +748,7 @@ referred_type (VType *r, bool mut)
    Sets *NEEDS_UNSAFE where A takes a reference to a type where B gives a
    voidptr, which A then reads as such a reference.  */
 
-static bool
+bool
 fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
 {
   a = unalias (a);
