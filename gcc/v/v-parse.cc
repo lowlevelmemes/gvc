@@ -1212,22 +1212,28 @@ Parser::parse_struct_body (StructDecl *sd)
 	  next ();
 	  f.is_volatile = true;
 	}
-      /* Embedded struct of another module: mod.Type alone on a line.  */
+      /* Embedded struct of another module: mod.Type alone on a line, or
+	 with a default value, `mod.Type = mod.Type{...}`.  */
       if (at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
 	  && peek_kind (2) == T_NAME && is_upper_name (peek (2).val)
-	  && (peek (3).nl_before || peek_kind (3) == T_RBRACE))
+	  && (peek (3).nl_before || peek_kind (3) == T_RBRACE
+	      || peek_kind (3) == T_ASSIGN))
 	{
 	  f.type = parse_type ();
 	  f.is_embed = true;
 	  f.name = f.type->name;
 	  f.is_pub = true;
 	  f.is_mut = true;
+	  if (accept (T_ASSIGN))
+	    f.def = parse_expr ();
 	  sd->fields.push_back (f);
 	  continue;
 	}
-      /* Embedded struct: a type name alone on its line.  */
+      /* Embedded struct: a type name alone on its line, or with a default
+	 value, `Type = Type{...}`.  */
       if (at (T_NAME) && is_upper_name (cur ().val)
 	  && (peek ().nl_before || peek_kind () == T_RBRACE
+	      || (peek_kind () == T_ASSIGN && !peek ().nl_before)
 	      || (peek_kind () == T_DOT && peek_kind (2) == T_NAME
 		  && is_upper_name (peek (2).val)
 		  && (peek (3).nl_before || peek_kind (3) == T_RBRACE))
@@ -1249,7 +1255,8 @@ Parser::parse_struct_body (StructDecl *sd)
 		}
 	      while (depth > 0 && i < toks_.size ());
 	      is_embed = i < toks_.size () && (toks_[i].nl_before
-					       || toks_[i].kind == T_RBRACE);
+					       || toks_[i].kind == T_RBRACE
+					       || toks_[i].kind == T_ASSIGN);
 	    }
 	  if (is_embed)
 	    {
@@ -1258,6 +1265,8 @@ Parser::parse_struct_body (StructDecl *sd)
 	      f.name = f.type->name;
 	      f.is_pub = true;
 	      f.is_mut = true;
+	      if (accept (T_ASSIGN))
+		f.def = parse_expr ();
 	      if (at (T_ATTR_OPEN) && !cur ().nl_before)
 		parse_attrs (f.attrs);
 	      sd->fields.push_back (f);

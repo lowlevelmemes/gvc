@@ -3207,6 +3207,31 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
   return zero_val (f.type);
 }
 
+/* The field named N of S, a struct value of the type ST, or of a struct
+   that it embeds, as a place, whose type it sets *FT to; null if none.  */
+
+static tree
+promoted_place (tree s, VType *st, const std::string &n, VType **ft)
+{
+  resolve_struct (st);
+  for (auto &g : st->st->fields)
+    if (g.name == n)
+      {
+	*ft = g.type;
+	return build3 (COMPONENT_REF, TREE_TYPE (g.field), s, g.field,
+		       NULL_TREE);
+      }
+  for (auto &g : st->st->fields)
+    if (g.is_embed && unalias (g.type)->kind == TK_STRUCT)
+      {
+	tree sub = build3 (COMPONENT_REF, TREE_TYPE (g.field), s, g.field,
+			   NULL_TREE);
+	if (tree r = promoted_place (sub, unalias (g.type), n, ft))
+	  return r;
+      }
+  return NULL_TREE;
+}
+
 Value
 lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -3638,6 +3663,36 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 					f.is_mut);
 	      v = convert_to (fc, v, f.type, it->second->loc, "field value");
 	    }
+	}
+      else if (promoted.count (f.name) && f.def)
+	{
+	  /* The default of the embedded struct, of which the literal gives
+	     some fields, as with the official compiler.  */
+	  Value d = lower_field_default (fc, f, u);
+	  if (d.ok () && d.t)
+	    {
+	      tree tmp = fc.tmp (TREE_TYPE (d.t));
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, d.t));
+	      for (auto &p : promoted[f.name])
+		{
+		  VType *pft = nullptr;
+		  tree place = promoted_place (tmp, unalias (f.type), p.first,
+					       &pft);
+		  if (!place)
+		    continue;
+		  Value pv = lower_expr (fc, p.second, pft);
+		  pv = convert_to (fc, pv, pft, p.second->loc, "field value");
+		  if (!pv.ok ())
+		    {
+		      bad = true;
+		      continue;
+		    }
+		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (place), place, pv.t));
+		}
+	      v = Value (tmp, f.type);
+	    }
+	  else
+	    v = d;
 	}
       else if (promoted.count (f.name))
 	{
