@@ -2832,6 +2832,18 @@ Parser::parse_unary ()
     case T_ARROW:
       {
 	TokKind k = kind ();
+	/* `-123.66.str()`: a negative number literal, which the selector
+	   applies to, as with the official compiler.  */
+	if (k == T_MINUS && (peek_kind () == T_INT || peek_kind () == T_FLOAT)
+	    && peek_kind (2) == T_DOT && !peek (2).nl_before
+	    && (peek_kind (3) == T_NAME || tok_is_keyword (peek_kind (3))))
+	  {
+	    next ();
+	    Expr *neg = new_expr (E_PREFIX, l);
+	    neg->op = T_MINUS;
+	    neg->a = parse_primary ();
+	    return parse_postfix (neg);
+	  }
 	next ();
 	Expr *e = new_expr (E_PREFIX, l);
 	e->op = k;
