@@ -4224,7 +4224,12 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.name = c.name;
 	  ci.type = lv->type;
 	  ci.is_mut = c.is_mut;
-	  ci.by_ref = captures_by_ref (lv);
+	  /* As with the official compiler, a dynamic array that a `mut`
+	     parameter refers to is captured without `mut` as a copy of its
+	     header, which later appends to the caller's array do not
+	     change.  */
+	  ci.by_ref = captures_by_ref (lv)
+		      && (c.is_mut || unalias (lv->type)->kind != TK_ARRAY);
 	  /* A variable that a smart cast narrows is captured as it narrows
 	     it, as with the official compiler.  */
 	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name))
