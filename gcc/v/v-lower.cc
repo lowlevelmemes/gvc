@@ -4773,7 +4773,10 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    VType *want = rt_;
 	    Expr *saved_rv = fc.return_value;
 	    fc.return_value = s->rhs[0];
+	    bool saved_rm = fc.returned_match;
+	    fc.returned_match = strip_parens (s->rhs[0])->kind == E_MATCH;
 	    v = lower_expr (fc, s->rhs[0], want);
+	    fc.returned_match = saved_rm;
 	    fc.return_value = saved_rv;
 	    if (!v.ok ())
 	      break;

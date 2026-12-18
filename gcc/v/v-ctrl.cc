@@ -473,12 +473,18 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       res.type = t;
       res.var = fc.tmp_for (t);
     }
+  /* Typed integers too, in an expression of numbers for a sum with an
+     f64 (see promoted_arms), also in the ones nested in its branches.  */
+  if (fc.promote_f64 > 0 && res.type && unalias (res.type) == bt.f64
+      && v.ok ()
+      && unalias (v.type)->kind == TK_INT)
+    v = Value (fold_convert (gcc_type (bt.f64), v.t), bt.f64);
   /* As with the official compiler, the integer literals of the arms
      promote to f64 with a float literal of another, or for a sum without
      integers but with f64.  */
   if (v.type->kind == TK_INT_LIT && unalias (res.type)->kind == TK_SUM
       && sum_variant_index (unalias (res.type), bt.f64) >= 0
-      && (res.float_arms
+      && ((res.float_arms && !fc.returned_match)
 	  || sum_variant_index (unalias (res.type), bt.int_) < 0))
     v = convert_to (fc, v, bt.f64, body ? body->loc : UNKNOWN_LOCATION);
   v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION);
@@ -632,6 +638,66 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
     }
   tree else_t = fc.pop_stmts ();
   fc.add (build3 (COND_EXPR, void_type_node, c.t, then_t, else_t));
+}
+
+/* The type of the value of the branch B, lowered quietly, or null.  */
+
+static VType *
+branch_type_quiet (FnCtx &fc, Block *b)
+{
+  if (!b || b->stmts.empty () || b->stmts.back ()->kind != S_EXPR
+      || !b->stmts.back ()->expr
+      || strip_parens (b->stmts.back ()->expr)->kind == E_FN_LIT)
+    return nullptr;
+  if (b->stmts.size () == 1)
+    return expr_type_quiet (fc, b->stmts.back ()->expr);
+  diagnostics::buffer quiet (*global_dc);
+  diagnostics::buffer *saved_buf = global_dc->get_diagnostic_buffer ();
+  global_dc->set_diagnostic_buffer (&quiet);
+  fc.push_stmts ();
+  fc.push_scope ();
+  bool saved_discard = fc.discard;
+  fc.discard = true;
+  Value v = lower_block_value (fc, b, nullptr, false);
+  fc.discard = saved_discard;
+  fc.pop_scope ();
+  fc.pop_stmts ();
+  global_dc->clear_diagnostic_buffer (quiet);
+  global_dc->set_diagnostic_buffer (saved_buf);
+  return v.ok () && !is_error (v.type) ? v.type : nullptr;
+}
+
+/* Whether a match expression of the branches BODIES for a value of
+   EXPECTED is one of f64, as with the official compiler: EXPECTED is a
+   sum with an f64, the branches give numbers, and one of them a float,
+   to which the integers of the others promote; but for the value that a
+   function returns.  */
+
+static bool
+promoted_arms (FnCtx &fc, const std::vector<Block *> &bodies,
+	       VType *expected)
+{
+  if (fc.discard || fc.returned_match || !expected
+      || unalias (expected)->kind != TK_SUM
+      || sum_variant_index (unalias (expected), bt.f64) < 0)
+    return false;
+  bool any_float = false;
+  for (Block *b : bodies)
+    {
+      if (block_exits (b))
+	continue;
+      VType *t = branch_type_quiet (fc, b);
+      VType *u = t ? unalias (t) : nullptr;
+      if (!u)
+	return false;
+      if (u->kind == TK_FLOAT || u->kind == TK_FLOAT_LIT)
+	any_float = true;
+      else if (!(u->kind == TK_INT_LIT
+		 || (u->kind == TK_INT && !u->is_rune && t->kind != TK_ALIAS
+		     && t != bt.char_)))
+	return false;
+    }
+  return any_float;
 }
 
 Value
@@ -1009,6 +1075,23 @@ check_exhaustive (FnCtx &fc, Expr *e, VType *st)
 Value
 lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
+  if (!as_stmt)
+    {
+      std::vector<Block *> bodies;
+      for (auto &br : e->matches)
+	bodies.push_back (br.body);
+      bool returned = fc.returned_match;
+      fc.returned_match = false;
+      bool promote = !returned && promoted_arms (fc, bodies, expected);
+      fc.returned_match = returned;
+      if (promote)
+	{
+	  fc.promote_f64++;
+	  Value v = lower_match (fc, e, bt.f64, as_stmt);
+	  fc.promote_f64--;
+	  return v.ok () ? convert_to (fc, v, expected, e->loc) : v;
+	}
+    }
   Value subj;
   bool is_path = false;
   {

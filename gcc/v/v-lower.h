@@ -225,6 +225,11 @@ public:
   /* Lowering the operand of typeof, which is not evaluated, so it reads
      no shared value.  */
   int type_only = 0;
+  /* Within a match expression of numbers for a sum with an f64, whose
+     integers promote to f64 (see promoted_arms).  */
+  int promote_f64 = 0;
+  /* While lowering a match that is the value a function returns.  */
+  bool returned_match = false;
   /* The path of a value whose smart cast is not applied, as that of a
      `mut` argument for a parameter of its declared type.  */
   std::string uncast_path;
