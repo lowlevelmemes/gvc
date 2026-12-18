@@ -1,0 +1,5 @@
+map[u8]string
+true | u8 | true | u8
+true | string | true | string
+true | int | int
+[]rune >> true | rune | true | rune

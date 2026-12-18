@@ -3015,6 +3015,12 @@ comptime_type_expr (FnCtx &fc, Expr *e)
 	t = fc.resolve (e->type);
       else if (VType *rt_ = reflected_type (fc, e->a))
 	t = rt_;
+      /* typeof(T.key_type): the type that the property names, as with
+	 the official compiler.  */
+      else if (e->a && e->a->kind == E_SELECTOR
+	       && type_meta_name_p (e->a->name)
+	       && (t = comptime_type_expr (fc, e->a)))
+	;
       else if (e->a)
 	{
 	  /* typeof does not evaluate its operand.  */
@@ -3245,6 +3251,11 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	t = fc.resolve (a->type);
       else if (VType *rt_ = reflected_type (fc, a->a))
 	t = rt_;
+      /* typeof(T.key_type).name: of the type that the property names.  */
+      else if (a->a && a->a->kind == E_SELECTOR
+	       && type_meta_name_p (a->a->name)
+	       && (t = comptime_type_expr (fc, a->a)))
+	;
       else
 	{
 	  /* Evaluate for the type only.  Like V, an integer literal is an
@@ -6637,7 +6648,14 @@ lower_typeof (FnCtx &fc, Expr *e)
 	  }
       }
   VType *t = nullptr;
-  if (e->type)
+  /* typeof(T.key_type), typeof(typeof[T]().value_type)...: the type that
+     the property names, as with the official compiler.  */
+  if (!e->type && e->a && e->a->kind == E_SELECTOR
+      && type_meta_name_p (e->a->name))
+    t = comptime_type_expr (fc, e->a);
+  if (t)
+    ;
+  else if (e->type)
     t = fc.resolve (e->type);
   else if (VType *rt_ = reflected_type (fc, e->a))
     t = rt_;
