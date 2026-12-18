@@ -1320,14 +1320,24 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
     return v;
   if (!fc.uncast_path.empty () && path == fc.uncast_path)
     return v;
-  const SmartCast *c = fc.find_cast (path);
-  if (!c)
+  if (!fc.find_cast (path))
     return v;
-  if (unalias (v.type) != unalias (c->from)
-      && !(unalias (v.type)->kind == TK_PTR
-	   && unalias (unalias (v.type)->elem) == unalias (c->from)))
-    return v;
-  return smartcast_value (fc, v, *c);
+  /* The casts of PATH nest, as in `if x is Iface1 { if x is Iface2 {`:
+     each one narrows what the ones around it give, outermost first.  */
+  for (auto &sc : fc.scopes)
+    for (auto &c : sc.casts)
+      {
+	if (c.path != path)
+	  continue;
+	if (unalias (v.type) != unalias (c.from)
+	    && !(unalias (v.type)->kind == TK_PTR
+		 && unalias (unalias (v.type)->elem) == unalias (c.from)))
+	  continue;
+	v = smartcast_value (fc, v, c);
+	if (!v.ok ())
+	  return v;
+      }
+  return v;
 }
 
 /* The pointer to the value of the shared NAME, if a lock block, or an
@@ -3119,7 +3129,7 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	return v;
       }
     case E_INDEX:
-      return lower_index (fc, e, true);
+      return apply_smartcast (fc, e, lower_index (fc, e, true));
     case E_PAREN:
       return lower_lvalue (fc, e->a);
     case E_CALL:
@@ -4750,6 +4760,7 @@ lower_is (FnCtx &fc, Expr *e)
   Value v = lower_expr (fc, e->a);
   if (!v.ok ())
     return v;
+  bool through_ref = unalias (v.type)->kind == TK_PTR;
   while (unalias (v.type)->kind == TK_PTR
 	 && (unalias (unalias (v.type)->elem)->kind == TK_SUM
 	     || unalias (unalias (v.type)->elem)->kind == TK_IFACE))
@@ -4779,6 +4790,10 @@ lower_is (FnCtx &fc, Expr *e)
 	  if (is_error (t))
 	    return error_value ();
 	  idx = sum_variant_index (vt, t);
+	  /* `r is &V` for a reference R to a sum with the variant V, as
+	     with the official compiler.  */
+	  if (idx < 0 && through_ref && unalias (t)->kind == TK_PTR)
+	    idx = sum_variant_index (vt, unalias (t)->elem);
 	  if (idx < 0)
 	    {
 	      error_at (e->loc, "%qs is not a variant of %qs",
@@ -5212,6 +5227,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_INDEX:
       r = lower_index (fc, e, false);
+      /* A smart cast of an element: `if a[0] is T { a[0].f }`.  */
+      if (r.ok ())
+	r = apply_smartcast (fc, e, r);
       break;
     case E_RANGE:
       error_at (e->loc, "a range is not a value here");

@@ -195,6 +195,15 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 		return;
 	      if (us->kind == TK_SUM)
 		variant = sum_variant_index (us, to);
+	      /* `r is &V` for a reference R to a sum with the variant V.  */
+	      if (us->kind == TK_SUM && variant < 0
+		  && unalias (st)->kind == TK_PTR
+		  && unalias (to)->kind == TK_PTR)
+		{
+		  variant = sum_variant_index (us, unalias (to)->elem);
+		  if (variant >= 0)
+		    to = unalias (to)->elem;
+		}
 	    }
 	}
       if (to && unalias (to)->kind == TK_VOID)
