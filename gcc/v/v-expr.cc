@@ -2905,6 +2905,12 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 				   im.param_mut, im.ret, im.variadic, false,
 				   im.is_mut, e->loc);
     }
+  /* The str() that gvc gives a value of a type without its own, as of a
+     number: as with the official compiler, a value too.  */
+  if (e->name == "str" && u->kind != TK_VOID && u->kind != TK_IFACE
+      && u->kind != TK_STRUCT && u->kind != TK_SUM)
+    return bound_method_closure (fc, obj, e->name, {}, {}, bt.string, false,
+				 false, false, e->loc);
   *found = false;
   return Value ();
 }
