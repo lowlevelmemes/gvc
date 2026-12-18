@@ -3954,6 +3954,72 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
   return conversion_ok (fc, ptr_to (t), v, arg, loc);
 }
 
+static Value cast_value (FnCtx &fc, VType *to, Value v, Expr *arg,
+			location_t loc);
+
+/* A comparison E of A and B, one of them a sum value that a match branch
+   of several variants narrows and the other no sum: as with the official
+   V compiler, the comparison of the variant that the sum holds.  Its
+   value has a null tree when E is no such comparison.  */
+
+static Value
+compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b)
+{
+  Value none;
+  if (!a.ok () || !b.ok ()
+      || (e->op != T_EQ && e->op != T_NE && e->op != T_LT && e->op != T_LE
+	  && e->op != T_GT && e->op != T_GE))
+    return none;
+  bool sum_left = unalias (a.type)->kind == TK_SUM;
+  Value &sv = sum_left ? a : b;
+  Value &ov = sum_left ? b : a;
+  Expr *sx = sum_left ? e->a : e->b;
+  Expr *ox = sum_left ? e->b : e->a;
+  std::string vp;
+  if (unalias (sv.type)->kind != TK_SUM || unalias (ov.type)->kind == TK_SUM
+      || !expr_path (sx, vp))
+    return none;
+  const std::vector<int> *vset = fc.find_variant_set (vp);
+  if (!vset)
+    return none;
+  VType *st = unalias (sv.type);
+  const std::vector<VType *> &vs = sum_variants (st);
+  tree s = sv.lvalue ? sv.t : save_to_tmp (fc, sv.t);
+  /* A literal takes the type of each variant; anything else is evaluated
+     once.  */
+  bool literal = ov.type->kind == TK_INT_LIT || ov.type->kind == TK_FLOAT_LIT;
+  if (!literal)
+    ov = Value (save_to_tmp (fc, ov.t), ov.type);
+  tree res = fc.tmp (boolean_type_node);
+  tree sw = build_panic ("the value is not one of the variants of its match "
+			 "branch any more", e->loc);
+  for (size_t n = vset->size (); n-- > 0;)
+    {
+      int i = (*vset)[n];
+      if (i < 0 || (size_t) i >= vs.size () || !vs[i])
+	continue;
+      Value pv (sum_payload (s, st, i), vs[i]);
+      pv.lvalue = true;
+      fc.push_stmts ();
+      Value o = literal ? lower_expr (fc, ox, vs[i]) : ov;
+      Value c = sum_left ? build_binop (fc, e->op, pv, o, e->loc)
+			 : build_binop (fc, e->op, o, pv, e->loc);
+      tree body = fc.pop_stmts ();
+      if (!c.ok ())
+	return error_value ();
+      append_to_statement_list (build2 (MODIFY_EXPR, boolean_type_node, res,
+					fold_convert (boolean_type_node, c.t)),
+				&body);
+      sw = build3 (COND_EXPR, void_type_node,
+		   build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+			   build_int_cst (unsigned_type_node, i)),
+		   body, sw);
+    }
+  fc.add (sw);
+  return Value (res, bt.bool_);
+}
+
+
 Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
@@ -3999,6 +4065,55 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 				  || ut->kind == TK_OPTION ? nullptr : to);
   if (!v.ok ())
     return error_value ();
+  /* A sum value that a match branch of several variants narrows: as with
+     the official V compiler, the conversion of the variant that it
+     holds.  */
+  std::string vp;
+  const std::vector<int> *vset = nullptr;
+  if (unalias (v.type)->kind == TK_SUM && unalias (v.type) != ut
+      && ut->kind != TK_SUM && ut->kind != TK_IFACE && ut->kind != TK_OPTION
+      && ut->kind != TK_RESULT && expr_path (arg, vp))
+    vset = fc.find_variant_set (vp);
+  if (vset)
+    {
+      VType *st = unalias (v.type);
+      const std::vector<VType *> &vs = sum_variants (st);
+      tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
+      tree res = fc.tmp (gcc_type (to));
+      /* Another variant, which the value was since replaced with.  */
+      tree sw = build_panic ("the value is not one of the variants of its "
+			     "match branch any more", loc);
+      for (size_t n = vset->size (); n-- > 0;)
+	{
+	  int i = (*vset)[n];
+	  if (i < 0 || (size_t) i >= vs.size () || !vs[i])
+	    continue;
+	  Value pv (sum_payload (s, st, i), vs[i]);
+	  pv.lvalue = true;
+	  fc.push_stmts ();
+	  Value c = cast_value (fc, to, pv, arg, loc);
+	  tree body = fc.pop_stmts ();
+	  if (!c.ok ())
+	    return error_value ();
+	  append_to_statement_list (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+					    c.t), &body);
+	  sw = build3 (COND_EXPR, void_type_node,
+		       build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+			       build_int_cst (unsigned_type_node, i)),
+		       body, sw);
+	}
+      fc.add (sw);
+      return Value (res, to);
+    }
+  return cast_value (fc, to, v, arg, loc);
+}
+
+/* The conversion of V to TO, which ARG at LOC wrote.  */
+
+static Value
+cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
+{
+  VType *ut = unalias (to);
   VType *uf = unalias (v.type);
   tree gt = gcc_type (to);
   if (uf == ut)
@@ -5139,7 +5254,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    && is_numeric (b.type)
 	    && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
 	  a = lower_expr (fc, e->a, b.type);
-	r = build_binop (fc, e->op, a, b, e->loc);
+	r = compare_narrowed_sum (fc, e, a, b);
+	if (!r.t)
+	  r = build_binop (fc, e->op, a, b, e->loc);
 	fc.null_ok.resize (n_null_ok);
 	break;
       }
