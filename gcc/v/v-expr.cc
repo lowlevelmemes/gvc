@@ -416,6 +416,55 @@ v_mark_addressable (tree x)
       TREE_ADDRESSABLE (base) = 1;
 }
 
+/* Whether a value of type T holds a reference, as isreftype() tells with
+   the official compiler: a pointer, a dynamic array, a map, a string, a
+   channel, a function or an interface does, and so does an option, a
+   fixed array, a sum or a struct that may hold one.  SEEN holds the
+   structs already looked into.  */
+
+static bool
+type_is_reftype (VType *t, std::set<VType *> &seen)
+{
+  t = unalias (t);
+  if (!t)
+    return false;
+  switch (t->kind)
+    {
+    case TK_PTR:
+    case TK_VOIDPTR:
+    case TK_NIL:
+    case TK_ARRAY:
+    case TK_MAP:
+    case TK_STRING:
+    case TK_CHAN:
+    case TK_FN:
+    case TK_IFACE:
+      return true;
+    case TK_OPTION:
+    case TK_RESULT:
+    case TK_FIXED:
+      return t->elem && type_is_reftype (t->elem, seen);
+    case TK_SUM:
+      if (!seen.insert (t).second)
+	return false;
+      for (VType *v : sum_variants (t))
+	if (type_is_reftype (v, seen))
+	  return true;
+      return false;
+    case TK_STRUCT:
+      if (!seen.insert (t).second)
+	return false;
+      resolve_struct (t);
+      if (t->st)
+	for (auto &f : t->st->fields)
+	  if (f.type && type_is_reftype (f.type, seen))
+	    return true;
+      return false;
+    default:
+      return false;
+    }
+}
+
 /* ---------------------------------------------------------------------
    Type relations and conversions.  */
 
@@ -7155,10 +7204,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    t = lower_expr (fc, e->a).type;
 	    fc.pop_stmts ();
 	  }
-	bool ref = t && (is_ptr_like (t) || unalias (t)->kind == TK_ARRAY
-			 || unalias (t)->kind == TK_STRING
-			 || unalias (t)->kind == TK_IFACE);
-	r = Value (build_bool (ref), bt.bool_);
+	std::set<VType *> seen;
+	r = Value (build_bool (t && type_is_reftype (t, seen)), bt.bool_);
 	break;
       }
     case E_DUMP:
