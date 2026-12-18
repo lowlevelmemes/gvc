@@ -418,6 +418,17 @@ Lexer::lex_number ()
 	  p_++;
 	}
     }
+  else if (p_ < end_ && *p_ == '.'
+	   && (peekc (1) == 'e' || peekc (1) == 'E')
+	   && (ISDIGIT (peekc (2))
+	       || ((peekc (2) == '+' || peekc (2) == '-')
+		   && ISDIGIT (peekc (3)))))
+    {
+      /* `1.e-6`, as with the official compiler: `1.` and an exponent.  */
+      is_float = true;
+      s += *p_++;
+      s += '0';
+    }
   else if (p_ < end_ && *p_ == '.' && peekc (1) != '.'
 	   && !is_name_start (peekc (1)))
     {
