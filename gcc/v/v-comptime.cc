@@ -948,15 +948,21 @@ type_index_cst (VType *t)
   /* As with the official compiler, the builtin types have fixed indexes,
      to which a reference to one adds 65536 times its depth.  */
   static const std::map<std::string, int> fixed = {
-    { "voidptr", 2 }, { "i8", 5 }, { "i16", 6 }, { "i32", 7 }, { "int", 8 },
+    { "void", 1 }, { "voidptr", 2 }, { "byteptr", 3 }, { "charptr", 4 },
+    { "i8", 5 }, { "i16", 6 }, { "i32", 7 }, { "int", 8 },
     { "i64", 9 }, { "isize", 10 }, { "u8", 11 }, { "u16", 12 }, { "u32", 13 },
     { "u64", 14 }, { "uint", 15 }, { "usize", 15 }, { "f32", 16 },
     { "f64", 17 }, { "char", 18 }, { "bool", 19 }, { "none", 20 },
-    { "string", 21 }, { "rune", 22 } };
+    { "string", 21 }, { "rune", 22 }, { "thread", 29 }, { "nil", 31 } };
   /* An option or a result has the index of what it wraps, as with the
      official compiler.  */
   while (t && (t->kind == TK_OPTION || t->kind == TK_RESULT) && t->elem)
     t = t->elem;
+  /* A literal is of the type that it defaults to.  */
+  if (t && t->kind == TK_INT_LIT)
+    t = bt.int_;
+  else if (t && t->kind == TK_FLOAT_LIT)
+    t = bt.f64;
   int depth = 0;
   VType *b = t;
   while (b && b->kind == TK_PTR && b->elem && depth < 255)
