@@ -618,6 +618,8 @@ v_int
 __v_chan_len (void *p)
 {
   v_chan *c = (v_chan *) p;
+  if (!c)
+    return 0;
   g_mutex_lock (chan_mtx);
   v_int n = c->cap ? c->count : 0;
   g_mutex_unlock (chan_mtx);
@@ -627,13 +629,15 @@ __v_chan_len (void *p)
 v_int
 __v_chan_cap (void *p)
 {
-  return ((v_chan *) p)->cap;
+  return p ? ((v_chan *) p)->cap : 0;
 }
 
 bool
 __v_chan_closed (void *p)
 {
   v_chan *c = (v_chan *) p;
+  if (!c)
+    return false;
   g_mutex_lock (chan_mtx);
   bool r = c->closed;
   g_mutex_unlock (chan_mtx);

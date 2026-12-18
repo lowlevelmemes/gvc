@@ -1,0 +1,16 @@
+Abc{
+    def: Def{
+        ch: chan string{
+            cap: 0, closed: false
+        }
+    }
+}
+true
+x
+0
+0
+Def{
+    ch: chan string{
+        cap: 2, closed: false
+    }
+}

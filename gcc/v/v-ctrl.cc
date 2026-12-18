@@ -2024,6 +2024,13 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
       fake.loc = f.loc;
       return lower_struct_init (fc, &fake, f.type);
     }
+  /* As with the official compiler, a channel field starts out as a
+     channel of its own, which has no buffer, like the arrays and maps
+     that fields start out with.  */
+  if (ft->kind == TK_CHAN && ft->elem)
+    return Value (build_call_n (rt ("__v_chan_new"), 2,
+				elem_size_tree (ft->elem), isize_cst (0)),
+		  f.type);
   return zero_val (f.type);
 }
 
@@ -2427,7 +2434,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		  : iv;
 	    }
 	  else if (!f.def && ft->kind != TK_STRING && ft->kind != TK_STRUCT
-		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED)
+		   && ft->kind != TK_OPTION && ft->kind != TK_FIXED
+		   && ft->kind != TK_CHAN)
 	    continue;
 	  else
 	    v = lower_field_default (fc, f, u);
