@@ -123,6 +123,10 @@ comptime_ident_true (const std::string &n, bool is_custom)
 {
   if (is_custom)
     {
+      /* As with the official compiler, `new_int ?` holds where int is as
+	 wide as a pointer, 64 bits.  */
+      if (n == "new_int" && POINTER_SIZE == 64)
+	return true;
       auto it = opts.defines.find (n);
       return it != opts.defines.end () && it->second != "false"
 	     && it->second != "0";
