@@ -2978,7 +2978,22 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
       check_shadowing (fc, l->name, l->loc, ShadowKind::decl, v.type);
       if (l->is_shared || (s->lhs_mut[i] && false))
 	{
-	  /* shared x := value: allocate the shared block.  */
+	  /* shared x := value: allocate the shared block.  As with the
+	     official compiler, a reference to a struct, an array or a map
+	     shares a copy of what it refers to.  */
+	  VType *vu = unalias (v.type);
+	  bool from_ref = false;
+	  if (vu->kind == TK_PTR)
+	    {
+	      VType *eu = unalias (vu->elem);
+	      if (eu->kind == TK_STRUCT || eu->kind == TK_ARRAY
+		  || eu->kind == TK_MAP)
+		{
+		  v = Value (build_simple_mem_ref (save_to_tmp (fc, v.t)),
+			     vu->elem);
+		  from_ref = true;
+		}
+	    }
 	  VType *sh = shared_of (v.type);
 	  tree pt = gcc_type (sh);
 	  tree blk_t = TREE_TYPE (pt);
@@ -2998,6 +3013,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 				  NULL_TREE), v.t));
 	  LocalVar *lv = fc.declare (l->name, v.type, p, true, l->loc);
 	  lv->is_shared = true;
+	  lv->shared_ref = from_ref;
 	  continue;
 	}
       if (s->is_static)
