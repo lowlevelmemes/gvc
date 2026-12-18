@@ -1384,7 +1384,8 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (bt.ierror && unalias (t->elem) != unalias (bt.ierror)
 	  && (f == unalias (bt.ierror)
 	      || (f->kind != TK_IFACE && unalias (t->elem)->kind != TK_IFACE
-		  && type_implements (f->kind == TK_PTR ? f->elem : f,
+		  /* With the methods of an alias too.  */
+		  && type_implements (f->kind == TK_PTR ? f->elem : v.type,
 				      unalias (bt.ierror))
 		  && !assignable (f, unalias (t->elem)))))
 	return result_error (fc, v, to, loc);
