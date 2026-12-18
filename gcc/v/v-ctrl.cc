@@ -348,7 +348,8 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 }
 
 static tree guard_condition (FnCtx &fc, IfBranch &br, Value *payload,
-			     tree *err_out, VType **payload_type);
+			     tree *err_out, VType **payload_type,
+			     bool *map_lookup = nullptr);
 
 static void
 lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
@@ -509,7 +510,7 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 
 static tree
 guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
-		 VType **payload_type)
+		 VType **payload_type, bool *map_lookup)
 {
   Expr *x = br.cond;
   /* Map and array lookups.  */
@@ -523,6 +524,8 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
       VType *t = unalias (base.type);
       if (t->kind == TK_MAP)
 	{
+	  if (map_lookup)
+	    *map_lookup = true;
 	  Value key = lower_expr (fc, x->b, t->elem);
 	  key = convert_to (fc, key, t->elem, x->b->loc);
 	  if (!key.ok ())
@@ -1130,6 +1133,23 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 /* ---------------------------------------------------------------------
    or blocks and propagation.  */
 
+/* A failed result of the result type RT whose error is none, as the
+   official compiler gives for absence propagated with ! or ?.  */
+
+static tree
+none_error_result (FnCtx &fc, VType *rt, location_t loc)
+{
+  tree gt = gcc_type (rt);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
+			  build_int_cst (unsigned_char_type_node, 2));
+  Value err = to_iface (fc, Value (null_pointer_node, bt.none), bt.ierror,
+			loc);
+  if (err.ok ())
+    CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "err"), err.t);
+  return build_constructor (gt, ce);
+}
+
 static Value
 propagate (FnCtx &fc, tree o, VType *ot, location_t loc, bool is_result)
 {
@@ -1151,14 +1171,8 @@ propagate (FnCtx &fc, tree o, VType *ot, location_t loc, bool is_result)
 	  r = Value (build_constructor (gt, ce), fc.ret);
 	}
       else if (ret->kind == TK_RESULT)
-	{
-	  /* none converted to an error.  */
-	  tree gt = gcc_type (fc.ret);
-	  vec<constructor_elt, va_gc> *ce = NULL;
-	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
-				  build_int_cst (unsigned_char_type_node, 2));
-	  r = Value (build_constructor (gt, ce), fc.ret);
-	}
+	/* none converted to an error.  */
+	r = Value (none_error_result (fc, fc.ret, loc), fc.ret);
       else
 	r = option_none (fc.ret);
       fc.add (build_return (fc, r.t));
@@ -1287,21 +1301,33 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       Value payload;
       tree err = NULL_TREE;
       VType *pt = nullptr;
-      tree cond = guard_condition (fc, br, &payload, &err, &pt);
+      bool map_lookup = false;
+      tree cond = guard_condition (fc, br, &payload, &err, &pt, &map_lookup);
       if (cond == error_mark_node)
 	return error_value ();
       fc.push_stmts ();
       VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
       if (ret->kind == TK_OPTION)
 	fc.add (build_return (fc, option_none (fc.ret).t));
-      else if (ret->kind == TK_RESULT)
+      else if (ret->kind == TK_RESULT && map_lookup && comp.builtin
+	       && comp.builtin->fns.count ("error"))
 	{
+	  /* As with the official compiler, a missing key is an error of
+	     its own.  */
+	  FnInfo *ef = comp.builtin->fns["error"];
+	  before_vinit_check_call (fc, ef, e->loc);
 	  tree gt = gcc_type (fc.ret);
 	  vec<constructor_elt, va_gc> *ce = NULL;
 	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
 				  build_int_cst (unsigned_char_type_node, 2));
+	  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "err"),
+				  build_call_n (get_fn_decl (ef), 1,
+						build_v_string ("map key does "
+								"not exist")));
 	  fc.add (build_return (fc, build_constructor (gt, ce)));
 	}
+      else if (ret->kind == TK_RESULT)
+	fc.add (build_return (fc, none_error_result (fc, fc.ret, e->loc)));
       else
 	fc.add (build_panic ("index out of range", e->loc));
       tree fail = fc.pop_stmts ();
