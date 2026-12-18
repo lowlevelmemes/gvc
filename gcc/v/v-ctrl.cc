@@ -3185,7 +3185,18 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (u->kind == TK_OPTION)
     {
-      if (e->args.empty () && !e->c)
+      /* ?T{} is none, as V's documentation has it, but for a generic T
+	 that is no struct, as with the official compiler: the zero value
+	 then, ?int{} of ?T{} say.  */
+      VType *pu = unalias (u->elem);
+      bool generic_payload = e->type && e->type->kind == TR_OPTION
+			     && e->type->elem
+			     && e->type->elem->kind == TR_NAME
+			     && e->type->elem->mod.empty ()
+			     && fc.subst.count (e->type->elem->name);
+      if (e->args.empty () && !e->c
+	  && (!generic_payload || pu->kind == TK_STRUCT
+	      || pu->kind == TK_SUM || pu->kind == TK_IFACE))
 	return option_none (t);
       Value v = inner (u->elem);
       return wrap_option (fc, v, t, e->loc);
