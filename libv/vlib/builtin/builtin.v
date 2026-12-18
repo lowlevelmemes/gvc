@@ -51,6 +51,40 @@ pub fn error_with_code(message string, code int) IError {
 	}
 }
 
+// None__ is the error that `none` stands for where an IError is expected,
+// as with the official V compiler: its message is empty, and it prints as
+// `none`.
+struct None__ {
+	Error
+}
+
+fn (_ None__) str() string {
+	return 'none'
+}
+
+fn C.__v_iface_nil(p voidptr) bool
+
+// str returns the message of the error, with its code when it is
+// positive, `none` for none, or `nil` for no error at all.
+pub fn (err IError) str() string {
+	if C.__v_iface_nil(&err) {
+		return 'nil'
+	}
+	if err is None__ {
+		return 'none'
+	}
+	c := err.code()
+	if c > 0 {
+		return err.msg() + '; code: ' + c.str()
+	}
+	return err.msg()
+}
+
+// none_ierror returns `none` as an IError.
+fn none_ierror() IError {
+	return &None__{}
+}
+
 // ChanState is the result of try_push and try_pop on channels.
 pub enum ChanState {
 	success

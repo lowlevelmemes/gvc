@@ -179,6 +179,7 @@ void __v_panic_slice (v_int lo, v_int hi, v_int len) V_NORETURN;
 void __v_panic_substr (v_int lo, v_int hi, v_string s) V_NORETURN;
 void __v_panic_div0 (void) V_NORETURN;
 void __v_panic_mod0 (void) V_NORETURN;
+bool __v_iface_nil (const void *p);
 int __v_str_enter (const void *p);
 void __v_str_leave (const void *p);
 void __v_panic_as (v_string have, v_string want) V_NORETURN;

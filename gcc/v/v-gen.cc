@@ -1255,7 +1255,7 @@ gen_str_body (tree decl, VType *t)
 			build2 (EQ_EXPR, boolean_type_node, itab,
 				null_pointer_node),
 			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
-				build_v_string (t->name + "(nil)")),
+				build_v_string ("nil")),
 			guarded));
 	break;
       }

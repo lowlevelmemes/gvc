@@ -1507,7 +1507,7 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
   VType *t = v.type;
   VType *u = unalias (t);
   FnInfo *custom = nullptr;
-  if (bt.ierror && u == unalias (bt.ierror))
+  if (bt.ierror && u == unalias (bt.ierror) && !has_custom_str (t, &custom))
     {
       /* Errors print as their message, and their code when it is
 	 positive: `msg; code: 42`.  */

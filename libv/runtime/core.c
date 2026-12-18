@@ -945,6 +945,15 @@ static __thread const void *str_stack[STR_STACK_MAX];
 static __thread int str_depth;
 #endif
 
+/* Whether the interface value at P holds nothing: a zero interface, as
+   one that a struct literal leaves out.  */
+
+bool
+__v_iface_nil (const void *p)
+{
+  return ((void *const *) p)[1] == NULL;
+}
+
 int
 __v_str_enter (const void *p)
 {

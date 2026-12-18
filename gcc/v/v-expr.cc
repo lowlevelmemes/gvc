@@ -673,6 +673,15 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
     return Value (v.t, iface);
   if (vt->kind == TK_NIL)
     return Value (build_constructor (gcc_iface_type (), NULL), iface);
+  /* As with the official compiler, none is an IError: one of builtin's
+     None__, whose message is empty.  */
+  if (vt->kind == TK_NONE && ui == unalias (bt.ierror) && comp.builtin
+      && comp.builtin->fns.count ("none_ierror"))
+    {
+      FnInfo *ne = comp.builtin->fns["none_ierror"];
+      before_vinit_check_call (fc, ne, loc);
+      return Value (build_call_n (get_fn_decl (ne), 0), iface);
+    }
   if (vt->kind == TK_IFACE)
     {
       /* Interface to interface: look up a new method table at run time
@@ -4752,6 +4761,11 @@ lower_is (FnCtx &fc, Expr *e)
       VType *t = fc.resolve (e->type);
       if (is_error (t))
 	return error_value ();
+      /* `err is none`: whether the error is the one that none stands for,
+	 or no value at all, as with the official compiler.  */
+      bool is_none = unalias (t)->kind == TK_NONE;
+      if (is_none && comp.builtin && comp.builtin->types.count ("None__"))
+	t = comp.builtin->types["None__"];
       tree o = v.lvalue ? v.t : save_to_tmp (fc, v.t);
       tree r;
       if (unalias (t)->kind == TK_IFACE)
@@ -4769,11 +4783,14 @@ lower_is (FnCtx &fc, Expr *e)
 	  tree want = build_fold_addr_expr (typeinfo_decl (ct));
 	  r = build2 (EQ_EXPR, boolean_type_node, ti,
 		      fold_convert (ptr_type_node, want));
-	  r = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
-		      build2 (NE_EXPR, boolean_type_node,
-			      fold_convert (ptr_type_node,
-					    component (o, "_itab")),
-			      null_pointer_node), r);
+	  tree nil = build2 (EQ_EXPR, boolean_type_node,
+			     fold_convert (ptr_type_node,
+					   component (o, "_itab")),
+			     null_pointer_node);
+	  r = is_none ? build2 (TRUTH_ORIF_EXPR, boolean_type_node, nil, r)
+		      : build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+				build1 (TRUTH_NOT_EXPR, boolean_type_node,
+					nil), r);
 	}
       if (e->flag)
 	r = build1 (TRUTH_NOT_EXPR, boolean_type_node, r);
