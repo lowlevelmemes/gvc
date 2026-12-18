@@ -3568,6 +3568,35 @@ lower_for_c (FnCtx &fc, Stmt *s)
   fc.loops.push_back (li);
   lower_loop_body (fc, s->body, cont);
   fc.loops.pop_back ();
+  /* `for i := ...; i <= n; i++` on an unsigned i stops after its largest
+     value, rather than wrapping around to go on for ever, and the same
+     of `i >= n; i--` after zero, as with the official compiler.  */
+  Expr *ce = s->expr ? strip_parens (s->expr) : nullptr;
+  Expr *pe = s->post && s->post->kind == S_EXPR ? s->post->expr : nullptr;
+  Expr *cv = ce && ce->kind == E_INFIX ? strip_parens (ce->a) : nullptr;
+  if (cv && cv->kind == E_IDENT && pe && pe->kind == E_POSTFIX && pe->a
+      && strip_parens (pe->a)->kind == E_IDENT
+      && strip_parens (pe->a)->name == cv->name
+      && ((ce->op == T_LE && pe->op == T_INC)
+	  || (ce->op == T_GE && pe->op == T_DEC)))
+    if (LocalVar *lv = fc.lookup_var (cv->name))
+      {
+	VType *u = lv->type ? unalias (lv->type) : nullptr;
+	if (u && u->kind == TK_INT && !u->is_signed)
+	  {
+	    Value iv = lower_expr (fc, cv);
+	    if (iv.ok ())
+	      {
+		tree it = TREE_TYPE (iv.t);
+		tree lim = pe->op == T_INC ? TYPE_MAX_VALUE (it)
+			   : TYPE_MIN_VALUE (it);
+		fc.add (build3 (COND_EXPR, void_type_node,
+				build2 (EQ_EXPR, boolean_type_node, iv.t,
+					fold_convert (it, lim)),
+				goto_label (brk), build_empty_stmt (s->loc)));
+	      }
+	  }
+      }
   if (s->post)
     lower_stmt (fc, s->post);
   fc.add (goto_label (top));
