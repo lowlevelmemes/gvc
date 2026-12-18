@@ -810,6 +810,42 @@ recast_iface (FnCtx &fc, tree v, VType *iface)
   return build_constructor (gt, ce);
 }
 
+Value
+narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx)
+{
+  std::string p;
+  if (!t || is_error (t) || !expr_path (e, p))
+    return Value ();
+  const SmartCast *inner = fc.find_cast (p);
+  if (!inner || unalias (inner->to)->kind != TK_IFACE)
+    return Value ();
+  VType *declared = nullptr;
+  for (auto &sc : fc.scopes)
+    for (auto &c : sc.casts)
+      if (c.path == p && !declared)
+	declared = c.from;
+  if (!declared)
+    return Value ();
+  VType *du = unalias (declared);
+  if (du->kind == TK_PTR)
+    du = unalias (du->elem);
+  if (du->kind != TK_SUM)
+    return Value ();
+  int i = sum_variant_index (du, t);
+  if (i < 0)
+    return Value ();
+  std::string saved = fc.uncast_path;
+  fc.uncast_path = p;
+  Value u = lower_expr (fc, e);
+  fc.uncast_path = saved;
+  while (u.ok () && unalias (u.type)->kind == TK_PTR)
+    u = deref (u);
+  if (!u.ok () || unalias (u.type) != du)
+    return Value ();
+  *idx = i;
+  return u;
+}
+
 bool
 elems_to_iface (VType *a, VType *iface)
 {
@@ -5183,6 +5219,16 @@ lower_is (FnCtx &fc, Expr *e)
       VType *t = fc.resolve (e->type);
       if (is_error (t))
 	return error_value ();
+      int sidx = -1;
+      Value sum = narrowed_sum (fc, e->a, t, &sidx);
+      if (sum.ok ())
+	{
+	  tree s = sum.lvalue ? sum.t : save_to_tmp (fc, sum.t);
+	  return Value (build2 (e->flag ? NE_EXPR : EQ_EXPR, boolean_type_node,
+				sum_tag (s),
+				build_int_cst (unsigned_type_node, sidx)),
+			bt.bool_);
+	}
       /* `err is none`: whether the error is the one that none stands for,
 	 or no value at all, as with the official compiler.  */
       bool is_none = unalias (t)->kind == TK_NONE;

@@ -583,11 +583,32 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   if (is_path)
     {
       /* The subject is read, as a place for its smart casts: `match s[i]`
-	 reads a byte of a string.  */
+	 reads a byte of a string.  A sum or an interface that a smart cast
+	 narrows to another type, a match on whose types makes no sense,
+	 is matched itself, as with the official compiler.  */
+      std::string p;
+      expr_path (e->a, p);
+      std::string saved_uncast = fc.uncast_path;
+      if (const SmartCast *sc = fc.find_cast (p))
+	{
+	  VType *to = unalias (sc->to);
+	  Expr *first = nullptr;
+	  for (auto &br : e->matches)
+	    if (!br.is_else && !br.patterns.empty ())
+	      {
+		first = br.patterns[0];
+		break;
+	      }
+	  VType *pt = nullptr;
+	  if (to->kind != TK_SUM && to->kind != TK_IFACE && first
+	      && first->kind != E_NONE && is_type_expr (fc, first, &pt) && pt)
+	    fc.uncast_path = p;
+	}
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
       subj = lower_lvalue (fc, e->a);
       fc.lvalue_for_read = saved_lfr;
+      fc.uncast_path = saved_uncast;
     }
   else
     subj = lower_expr (fc, e->a);
@@ -669,6 +690,9 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 			  subj.type->name.c_str ());
 		continue;
 	      }
+	    int nsum_idx = -1;
+	    Value nsum = st->kind == TK_SUM ? Value ()
+			 : narrowed_sum (fc, e->a, t, &nsum_idx);
 	    if (st->kind == TK_SUM)
 	      {
 		if (variant < 0)
@@ -681,6 +705,17 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 			    component (s, "_typ"),
 			    build_int_cst (unsigned_type_node, variant));
 		branch_variants.push_back (variant);
+	      }
+	    else if (nsum.ok ())
+	      {
+		/* A variant of the sum that a smart cast narrows to an
+		   interface tests the sum's tag.  */
+		variant = nsum_idx;
+		tree ss = nsum.lvalue ? nsum.t : save_to_tmp (fc, nsum.t);
+		c = build2 (EQ_EXPR, boolean_type_node, component (ss, "_typ"),
+			    build_int_cst (unsigned_type_node, variant));
+		/* The branch narrows the interface further.  */
+		variant = -1;
 	      }
 	    else
 	      {

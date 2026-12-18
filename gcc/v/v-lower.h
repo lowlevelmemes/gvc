@@ -367,6 +367,12 @@ bool elems_to_iface (VType *a, VType *iface);
    fixed array V converted to them.  */
 Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
 
+/* The sum that the place E holds, read without its smart casts, if they
+   narrow it to an interface, and T is a variant of the sum, whose index
+   is then *IDX: as with the official compiler, a test of such a type
+   tests the sum's tag.  Otherwise a value that is not ok.  */
+Value narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx);
+
 Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
