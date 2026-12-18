@@ -1173,9 +1173,22 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
     {
       VType *at = f->params[np - 1];
       VType *et = unalias (at)->elem;
-      if (na == np && args[np - 1]->kind == E_SPREAD)
+      /* As with the official compiler, the variadic parameter of the
+	 function that calls passed alone stands for the variadic
+	 arguments, where it is of their type.  */
+      Expr *lx = na == np ? strip_parens (args[np - 1]) : nullptr;
+      bool fwd = lx && lx->kind == E_IDENT && fc.fn && fc.fn->variadic
+		 && !fc.fn->param_names.empty ()
+		 && fc.fn->param_names.back () == lx->name
+		 && unalias (et)->kind != TK_ARRAY;
+      VType *last_t = fwd ? expr_type_quiet (fc, lx) : nullptr;
+      bool whole = last_t && unalias (last_t)->kind == TK_ARRAY
+		   && unalias (unalias (last_t)->elem) == unalias (et);
+      if (na == np && (args[np - 1]->kind == E_SPREAD || whole))
 	{
-	  Value v = lower_expr (fc, args[np - 1]->a, at);
+	  Expr *ax = args[np - 1]->kind == E_SPREAD ? args[np - 1]->a
+		     : args[np - 1];
+	  Value v = lower_expr (fc, ax, at);
 	  Value c = convert_to (fc, v, at, args[np - 1]->loc, "argument");
 	  if (!c.ok ())
 	    return false;
