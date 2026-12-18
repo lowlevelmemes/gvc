@@ -2881,7 +2881,7 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	parts.push_back (build_v_string (e->names[i]));
       if (i < e->args.size ())
 	{
-	  Value v = lower_expr (fc, e->args[i]);
+	  Value v = lower_print_operand (fc, e->args[i]);
 	  if (!v.ok ())
 	    return error_value ();
 	  if (unalias (v.type) == unalias (bt.char_))

@@ -1,0 +1,15 @@
+5
+[  5]
+NamedAlias(sum)
+NamedAlias(sum)
+GenericSumAlias(generic sum)
+generic alias
+tagged
+tagged
+tagged
+tagged
+Alias2(Value(42))
+[       Alias2(Value(42))]
+Alias2(Value(42))
+8
+8

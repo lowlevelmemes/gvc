@@ -2139,7 +2139,7 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
       if (refuse_shared_array_arg (fc, e->args[0], "used as non-mut "
 				   "argument to print"))
 	return error_value ();
-      Value v = lower_expr (fc, e->args[0]);
+      Value v = lower_print_operand (fc, e->args[0]);
       if (!v.ok ())
 	return v;
       if (refuse_char_print (v, fd == 1 ? (nl ? "println" : "print")

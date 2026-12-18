@@ -529,6 +529,10 @@ extern std::set<Expr *> bound_mut_ref_sites;
 tree typeinfo_decl (VType *t);
 tree typeinfo_base (tree ti);
 tree iface_holds_type (tree ti, VType *ct);
+/* The value of E to print or interpolate: as with the official compiler,
+   one narrowed from an alias of a sum that declares str(), itself or
+   through an alias, or of a shared variable, prints whole.  */
+Value lower_print_operand (FnCtx &fc, Expr *e);
 tree itab_decl (VType *concrete, VType *iface);
 tree str_fn_decl (VType *t);
 tree eq_fn_decl (VType *t);

@@ -1000,6 +1000,56 @@ narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx)
   return u;
 }
 
+/* Whether T, or a type that it is an alias of, declares str().  */
+
+static bool
+declares_str (VType *t)
+{
+  for (VType *cur = t; cur; cur = cur->elem)
+    {
+      auto it = cur->methods.find ("str");
+      if (it != cur->methods.end () && it->second->decl
+	  && it->second->decl->body)
+	return true;
+      if (cur->generic_of)
+	{
+	  FnInfo *f = find_method (cur, "str", nullptr);
+	  if (f && f->decl && f->decl->body)
+	    return true;
+	}
+      if (cur->kind != TK_ALIAS)
+	break;
+    }
+  return false;
+}
+
+Value
+lower_print_operand (FnCtx &fc, Expr *e)
+{
+  std::string p;
+  if (!expr_path (e, p) || !fc.find_cast (p))
+    return lower_expr (fc, e);
+  VType *declared = nullptr;
+  for (auto &sc : fc.scopes)
+    for (auto &c : sc.casts)
+      if (c.path == p && !declared)
+	declared = c.from;
+  /* Of an alias of a sum, as with the official compiler: a sum itself
+     prints what it holds.  */
+  if (!declared || declared->kind != TK_ALIAS
+      || unalias (declared)->kind != TK_SUM)
+    return lower_expr (fc, e);
+  std::string root = p.substr (0, p.find_first_of (".["));
+  LocalVar *lv = fc.lookup_var (root);
+  if (!declares_str (declared) && !(lv && lv->is_shared))
+    return lower_expr (fc, e);
+  std::string saved = fc.uncast_path;
+  fc.uncast_path = p;
+  Value u = lower_expr (fc, e);
+  fc.uncast_path = saved;
+  return u;
+}
+
 /* Whether an element of type ET, an interface or a sum, holds the array
    of type A as a whole: an interface that it implements, or a sum of
    which it is a variant.  */
