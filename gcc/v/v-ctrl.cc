@@ -3252,6 +3252,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   vec<constructor_elt, va_gc> *ce = NULL;
   bool bad = false;
+  bool union_default = false;
   for (auto &f : u->st->fields)
     {
       Value v;
@@ -3333,8 +3334,15 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (f.attrs && find_attr (*f.attrs, "required"))
 	    error_at (e->loc, "field %<%s.%s%> must be initialized",
 		      t->name.c_str (), f.name.c_str ());
+	  /* As with the official compiler, a union literal that gives no
+	     member a value gives its first member with a default value
+	     that value.  */
 	  if (u->st->is_union)
-	    continue;
+	    {
+	      if (!f.def || !named.empty () || base || union_default)
+		continue;
+	      union_default = true;
+	    }
 	  VType *ft = unalias (f.type);
 	  /* As the official V compiler has it, a reference field without a
 	     default value cannot be left null, also in unsafe code; nor,
