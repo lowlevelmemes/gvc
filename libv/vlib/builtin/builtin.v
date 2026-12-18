@@ -80,6 +80,13 @@ pub fn (err IError) str() string {
 	return err.msg()
 }
 
+// free releases the error, as the official builtin module's does, which the
+// collector does here: the error and what it refers to may still be in use
+// elsewhere.
+@[unsafe]
+pub fn (ie &IError) free() {
+}
+
 // none_ierror returns `none` as an IError.
 fn none_ierror() IError {
 	return &None__{}
