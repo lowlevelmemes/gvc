@@ -2493,20 +2493,131 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 			    || vu->kind == TK_STRING))
 		       || (name == "cap" && vu->kind == TK_ARRAY)))
 	      bf = bt.int_;
-	    if (!vv || (!bf && !find_struct_field (vv, name, path)))
+	    /* A variant that is a sum itself has the fields that all of its
+	       own variants have, as with the official compiler.  */
+	    VType *nested_ft = nullptr;
+	    if (vu && vu->kind == TK_SUM && vu != t && !bf)
+	      {
+		bool saved = fc.discard;
+		fc.discard = true;
+		fc.push_stmts ();
+		Value nv (build_constructor (gcc_type (vv), NULL), vv);
+		nv.lvalue = false;
+		Value nf = field_access (fc, nv, name, loc, true);
+		fc.pop_stmts ();
+		fc.discard = saved;
+		if (nf.ok ())
+		  nested_ft = nf.type;
+	      }
+	    if (!vv
+		|| (!bf && !nested_ft && !find_struct_field (vv, name, path)))
 	      {
 		all = false;
 		break;
 	      }
-	    VType *this_ft = bf ? bf : path.back ()->type;
+	    VType *this_ft = bf ? bf : nested_ft ? nested_ft
+			     : path.back ()->type;
 	    if (!ft)
 	      ft = this_ft;
 	    else if (unalias (ft) != unalias (this_ft))
 	      all = false;
 	  }
+	/* A field that only one variant has, of a sum that cannot be smart
+	   cast, as what a call gives or an element, is that variant's, which
+	   the sum must hold, as with the official compiler.  */
+	Expr *src = obj.src ? strip_parens (obj.src) : nullptr;
+	if ((!all || !ft) && !only && src
+	    && (src->kind == E_CALL || src->kind == E_INDEX))
+	  {
+	    int uk = -1, count = 0;
+	    for (size_t k = 0; k < vs.size (); k++)
+	      {
+		std::vector<const FieldInfo *> path;
+		if (vs[k] && find_struct_field (vs[k], name, path))
+		  {
+		    uk = (int) k;
+		    count++;
+		  }
+	      }
+	    if (count == 1)
+	      {
+		tree s = obj.lvalue ? obj.t : save_to_tmp (fc, obj.t);
+		if (!obj.lvalue)
+		  v_mark_addressable (s);
+		tree held = build_v_string (obj.type->name);
+		for (size_t k = vs.size (); k-- > 0;)
+		  if (vs[k])
+		    held = build3 (COND_EXPR, gcc_string_type (),
+				   build2 (EQ_EXPR, boolean_type_node,
+					   sum_tag (s),
+					   build_int_cst (unsigned_type_node, k)),
+				   build_v_string (qualified_type_name (vs[k])),
+				   held);
+		tree call = build_call_n (rt ("__v_panic_as"), 2, held,
+					  build_v_string (qualified_type_name
+							  (vs[uk])));
+		SET_EXPR_LOCATION (call, loc);
+		fc.add (build3 (COND_EXPR, void_type_node,
+				build2 (NE_EXPR, boolean_type_node, sum_tag (s),
+					build_int_cst (unsigned_type_node, uk)),
+				call, build_empty_stmt (loc)));
+		Value pv (sum_payload (s, t, uk), vs[uk]);
+		pv.lvalue = true;
+		pv.is_mut = obj.is_mut;
+		return field_access (fc, pv, name, loc, quiet);
+	      }
+	  }
 	if (!all || !ft)
 	  break;
 	tree s = obj.lvalue ? obj.t : save_to_tmp (fc, obj.t);
+	/* Of a sum in storage, the field of the variant that it holds, which
+	   may be assigned to, as V's documentation has it.  */
+	if (obj.lvalue)
+	  {
+	    tree pt = build_pointer_type (gcc_type (ft));
+	    tree addr = NULL_TREE;
+	    bool lv = true, mut = true;
+	    for (size_t n = idx.size (); n-- > 0 && lv;)
+	      {
+		size_t i = (size_t) idx[n];
+		Value pv (sum_payload (s, t, (int) i), vs[i]);
+		pv.lvalue = true;
+		pv.is_mut = obj.is_mut;
+		Value fv = field_access (fc, pv, name, loc, true);
+		if (!fv.ok () || !fv.lvalue)
+		  {
+		    lv = false;
+		    break;
+		  }
+		mut &= fv.is_mut;
+		tree a = fold_convert (pt, addr_of (fc, fv));
+		if (!addr)
+		  addr = only ? build3 (COND_EXPR, pt,
+				       build2 (EQ_EXPR, boolean_type_node,
+					       sum_tag (s),
+					       build_int_cst (unsigned_type_node,
+							      i)),
+				       a,
+				       build2 (COMPOUND_EXPR, pt,
+					       build_panic ("the value has no "
+							    "field " + name
+							    + " any more", loc),
+					       build_int_cst (pt, 0)))
+			      : a;
+		else
+		  addr = build3 (COND_EXPR, pt,
+				 build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+					 build_int_cst (unsigned_type_node, i)),
+				 a, addr);
+	      }
+	    if (lv && addr)
+	      {
+		Value r (build_simple_mem_ref (addr), ft);
+		r.lvalue = true;
+		r.is_mut = obj.is_mut && mut;
+		return r;
+	      }
+	  }
 	tree res = fc.tmp (gcc_type (ft));
 	/* Another variant, which the value of a narrowed match subject was
 	   since replaced with, has no such field.  */
@@ -3548,8 +3659,19 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 
 static Value index_base (FnCtx &fc, Expr *ix);
 
+static Value lower_lvalue_1 (FnCtx &fc, Expr *e);
+
 Value
 lower_lvalue (FnCtx &fc, Expr *e)
+{
+  Value r = lower_lvalue_1 (fc, e);
+  if (!r.src)
+    r.src = e;
+  return r;
+}
+
+static Value
+lower_lvalue_1 (FnCtx &fc, Expr *e)
 {
   switch (e->kind)
     {
@@ -3663,7 +3785,14 @@ lower_lvalue (FnCtx &fc, Expr *e)
 	    if (bt0 && !pointer_map_read_ok (fc, bt0, e->a->loc))
 	      return error_value ();
 	  }
-	Value f = field_access (fc, obj, e->name, e->loc);
+	/* The subject of a match branch of several variants.  */
+	const std::vector<int> *vset = nullptr;
+	{
+	  std::string vp;
+	  if (unalias (obj.type)->kind == TK_SUM && expr_path (e->a, vp))
+	    vset = fc.find_variant_set (vp);
+	}
+	Value f = field_access (fc, obj, e->name, e->loc, false, vset);
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
 	f = shared_field_value (fc, e, f);

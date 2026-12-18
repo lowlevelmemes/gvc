@@ -1,0 +1,11 @@
+2 two
+42
+I am bar
+I am baz
+[FBB(Foo{
+    num: 11
+}), FBB(Bar{
+    text: 'I am bar'
+}), FBB(Baz{
+    text: 'I am baz'
+})]
