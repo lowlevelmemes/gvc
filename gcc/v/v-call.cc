@@ -2190,8 +2190,12 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 				    "immutable, but the method needs a mutable "
 				    "one", mname.c_str ()))
 		return error_value ();
+	      size_t np = im.params.size ();
+	      size_t fixed = im.variadic && np ? np - 1 : np;
 	      for (size_t i = 0; i < e->args.size (); i++)
 		{
+		  if (im.variadic && i >= fixed)
+		    break;
 		  VType *pt = i < im.params.size () ? im.params[i] : nullptr;
 		  Value v;
 		  if (i < im.param_mut.size () && im.param_mut[i])
@@ -2201,6 +2205,36 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		  if (!v.ok ())
 		    return error_value ();
 		  args.push_back (v);
+		}
+	      /* The variadic arguments, in an array, or an array decomposed
+		 for them.  */
+	      if (im.variadic && np && e->args.size () >= fixed)
+		{
+		  VType *at = im.params[np - 1];
+		  VType *et = unalias (at)->elem;
+		  if (e->args.size () == np && e->args[np - 1]->kind == E_SPREAD)
+		    {
+		      Value v = lower_expr (fc, e->args[np - 1]->a, at);
+		      if (!v.ok ())
+			return error_value ();
+		      args.push_back (v);
+		    }
+		  else
+		    {
+		      std::vector<tree> elems;
+		      for (size_t i = fixed; i < e->args.size (); i++)
+			{
+			  Value v = lower_expr (fc, e->args[i], et);
+			  Value c = v.ok () ? convert_to (fc, v, et,
+							  e->args[i]->loc,
+							  "argument")
+					    : v;
+			  if (!c.ok ())
+			    return error_value ();
+			  elems.push_back (c.t);
+			}
+		      args.push_back (make_array_from (fc, at, elems));
+		    }
 		}
 	      return call_iface_method (fc, obj, mname, args, loc);
 	    }
