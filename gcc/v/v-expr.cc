@@ -1710,7 +1710,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 		  /* With the methods of an alias too.  */
 		  && type_implements (f->kind == TK_PTR ? f->elem : v.type,
 				      unalias (bt.ierror))
-		  && !assignable (f, unalias (t->elem)))))
+		  && !assignable (f, unalias (t->elem))
+		  /* As V's documentation has it, a reference to one is the
+		     payload of a result of a voidptr, to which it is
+		     assignable.  */
+		  && !(f->kind == TK_PTR
+		       && unalias (t->elem)->kind == TK_VOIDPTR))))
 	return result_error (fc, v, to, loc);
       return wrap_option (fc, v, to, loc);
     case TK_IFACE:
