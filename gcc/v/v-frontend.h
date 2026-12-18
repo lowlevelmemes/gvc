@@ -199,6 +199,11 @@ struct BuiltinTypes
 extern BuiltinTypes bt;
 
 VType *ptr_to (VType *t);
+
+/* Whether NAME is a builtin type that the official compiler does not let
+   name a variable, a parameter or a constant, or with GLOBAL, a
+   global.  */
+bool reserved_type_name (const std::string &name, bool global = false);
 VType *array_of (VType *t);
 VType *fixed_of (VType *t, long long len);
 VType *map_of (VType *k, VType *v);

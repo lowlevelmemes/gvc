@@ -253,6 +253,14 @@ check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
   if (!reported.insert (std::make_pair (loc, name)).second)
     return;
   const char *n = name.c_str ();
+  /* As with the official compiler, builtin types do not name variables,
+     parameters and loop variables.  */
+  if ((kind == ShadowKind::decl || kind == ShadowKind::param
+       || kind == ShadowKind::loop)
+      && reserved_type_name (name))
+    error_at (loc, "invalid use of reserved type %qs as a %s name", n,
+	      kind == ShadowKind::decl ? "variable"
+	      : kind == ShadowKind::param ? "parameter" : "loop variable");
   LocalVar *prev = fc.lookup_var (name);
   if (prev && prev->implicit)
     prev = nullptr;

@@ -1544,6 +1544,9 @@ collect_pass1 (Module *m)
 	      ConstInfo *c = new ConstInfo ();
 	      c->decl = static_cast<ConstDecl *> (d);
 	      c->mod = m;
+	      if (reserved_type_name (d->name))
+		error_at (d->loc, "invalid use of reserved type %qs as a const "
+			  "name", d->name.c_str ());
 	      if (m->consts.count (d->name))
 		error_at (d->loc, "redefinition of constant %qs",
 			  d->name.c_str ());
@@ -1556,6 +1559,9 @@ collect_pass1 (Module *m)
 	      g->decl = static_cast<GlobalDecl *> (d);
 	      g->mod = m;
 	      g->is_c_extern = find_attr (d->attrs, "c_extern") != nullptr;
+	      if (reserved_type_name (d->name, true))
+		error_at (d->loc, "invalid use of reserved type %qs as a global "
+			  "name", d->name.c_str ());
 	      m->globals[d->name] = g;
 	      if (g->is_c_extern)
 		comp.c_globals[d->name] = g;
@@ -1565,6 +1571,21 @@ collect_pass1 (Module *m)
 	    break;
 	  }
       }
+}
+
+bool
+reserved_type_name (const std::string &name, bool global)
+{
+  static const std::set<std::string> local
+    = { "bool", "char", "i8", "i16", "i32", "int", "i64", "u8", "u16",
+	"u32", "u64", "f32", "f64", "map", "string", "rune", "thread",
+	"uint", "isize", "voidptr" };
+  static const std::set<std::string> globals
+    = { "int", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32",
+	"u64", "u128", "f32", "f64", "bool", "string", "rune", "char",
+	"voidptr", "charptr", "byteptr", "uint", "usize", "isize", "array",
+	"map", "any" };
+  return (global ? globals : local).count (name) != 0;
 }
 
 /* The declaration of the C function NAME that code of module M calls: its
