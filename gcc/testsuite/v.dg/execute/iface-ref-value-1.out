@@ -1,0 +1,16 @@
+cat1
+dog
+cat2
+cat3
+dog
+[&Animal(Cat{
+    n: 1
+}), &Animal(Dog{}), &Animal(Cat{
+    n: 2
+}), &Animal(Cat{
+    n: 3
+}), &Animal(Dog{})]
+cat4
+cat3
+cat5
+cat6

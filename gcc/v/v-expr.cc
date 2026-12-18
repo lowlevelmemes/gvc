@@ -1074,6 +1074,18 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    }
 	  return Value (null_pointer_node, to);
 	}
+      /* A value passes where a reference to an interface that its type
+	 implements is expected as a reference to a new interface value
+	 that holds a copy of it, as with the official V compiler.  */
+      if (unalias (t->elem)->kind == TK_IFACE && f->kind != TK_PTR
+	  && f->kind != TK_VOIDPTR && f->kind != TK_NIL
+	  && f->kind != TK_IFACE && f->kind != TK_VOID)
+	{
+	  Value iv = to_iface (fc, v, t->elem, loc);
+	  if (!iv.ok ())
+	    return error_value ();
+	  return Value (fold_convert (gt, heap_box (fc, iv).t), to);
+	}
       if ((f->kind == TK_FN || f->kind == TK_MAP || f->kind == TK_CHAN)
 	  && fc.unsafe_depth > 0)
 	return Value (fold_convert (gt, v.t), to);
