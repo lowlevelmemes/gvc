@@ -3000,8 +3000,11 @@ lower_string_interp (FnCtx &fc, Expr *e)
 			"print its address or cast it to an integer instead");
 	      return error_value ();
 	    }
-	  const std::string &fmt = i < e->fmts.size () ? e->fmts[i]
-						      : std::string ();
+	  std::string fmt = i < e->fmts.size () ? e->fmts[i] : std::string ();
+	  /* `${x:_}` formats as `${x}` in generic functions, as with the
+	     official compiler.  */
+	  if (fmt == "_" && !fc.subst.empty ())
+	    fmt.clear ();
 	  /* As the official compiler, a voidptr interpolates as its
 	     address without 0x.  */
 	  Value s = fmt.empty () && unalias (v.type)->kind == TK_VOIDPTR
