@@ -240,7 +240,8 @@ array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc)
 				build_int_cst (integer_type_node, 0))));
   bool ok = true;
   for_each (fc, a, loc, [&] (Value el, tree, tree) {
-    Value c = to_iface (fc, el, ie, loc);
+    Value c = unalias (ie)->kind == TK_IFACE ? to_iface (fc, el, ie, loc)
+	      : convert_to (fc, el, ie, loc);
     if (!c.ok ())
       {
 	ok = false;
@@ -3759,7 +3760,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      VType *vu = unalias (v.type);
 	      bool many = spread || vu->kind == TK_ARRAY;
 	      if (many && elems_to_iface (v.type, et)
-		  && (spread || !type_implements (v.type, unalias (et))))
+		  && (spread || !holds_whole (v.type, et)))
 		{
 		  v = array_to_ifaces (fc, v, dyn, loc);
 		  if (!v.ok ())

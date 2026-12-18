@@ -675,6 +675,18 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
 	    Value inner = to_sum (fc, v, vs[i], loc);
 	    return make_sum (sum, (int) i, inner.t);
 	  }
+      /* An array whose elements a variant that is an array of an
+	 interface or a sum takes, converted one by one, as with the
+	 official compiler.  */
+      for (size_t i = 0; i < vs.size (); i++)
+	if (vs[i] && unalias (vs[i])->kind == TK_ARRAY
+	    && elems_to_iface (v.type, unalias (vs[i])->elem))
+	  {
+	    Value arr = convert_to (fc, v, vs[i], loc);
+	    if (!arr.ok ())
+	      return error_value ();
+	    return make_sum (sum, (int) i, arr.t);
+	  }
       error_at (loc, "cannot use %qs as sum type %qs", v.type->name.c_str (),
 		sum->name.c_str ());
       return error_value ();
@@ -916,15 +928,32 @@ narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx)
   return u;
 }
 
+/* Whether an element of type ET, an interface or a sum, holds the array
+   of type A as a whole: an interface that it implements, or a sum of
+   which it is a variant.  */
+
+bool
+holds_whole (VType *a, VType *et)
+{
+  VType *ue = unalias (et);
+  if (ue->kind == TK_SUM)
+    return sum_variant_index (ue, a) >= 0;
+  return type_implements (a, ue);
+}
+
 bool
 elems_to_iface (VType *a, VType *iface)
 {
   VType *au = unalias (a), *ui = unalias (iface);
-  if ((au->kind != TK_ARRAY && au->kind != TK_FIXED) || ui->kind != TK_IFACE)
+  if ((au->kind != TK_ARRAY && au->kind != TK_FIXED)
+      || (ui->kind != TK_IFACE && ui->kind != TK_SUM))
     return false;
   VType *e = au->elem, *eu = unalias (e);
   if (eu == ui || eu->kind == TK_VOID || eu->kind == TK_GENERIC)
     return false;
+  /* An array of a variant of a sum, as with the official compiler.  */
+  if (ui->kind == TK_SUM)
+    return eu->kind != TK_SUM && sum_variant_index (ui, e) >= 0;
   if (eu->kind == TK_IFACE)
     return true;
   if (eu->kind == TK_PTR)
@@ -6720,14 +6749,23 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  many = false;
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem)
-		    && unalias (at->elem)->kind != TK_IFACE)
+		    && unalias (at->elem)->kind != TK_IFACE
+		    && !(unalias (at->elem)->kind == TK_SUM
+			 && holds_whole (v.type, at->elem)
+			 && !(strip_parens (rhs)->kind == E_CALL
+			      || (strip_parens (rhs)->kind == E_OR
+				  && strip_parens (rhs)->a
+				  && strip_parens (rhs)->a->kind == E_CALL))))
+		  /* As with the official compiler, an array that is a
+		     variant of the sum is one element, but for the result of
+		     a call, which appends its elements.  */
 		  many = true;
 		/* As with the official compiler, an array whose elements
 		   implement the interface that the elements are of, but
 		   that does not itself, appends its elements, converted.  */
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && elems_to_iface (v.type, at->elem)
-		    && !type_implements (v.type, unalias (at->elem)))
+		    && !holds_whole (v.type, at->elem))
 		  many = true;
 		if (!many && unalias (v.type)->kind == TK_FIXED
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem))
