@@ -4336,7 +4336,7 @@ Parser::parse_primary ()
 	  return e;
 	}
       if (n == "chan" && (peek_kind () == T_NAME || peek_kind () == T_AMP
-			  || peek_kind () == T_LBRACKET
+			  || peek_kind () == T_AND || peek_kind () == T_LBRACKET
 			  || tok_is_keyword (peek_kind ())))
 	{
 	  TypeRef *t = parse_type ();
