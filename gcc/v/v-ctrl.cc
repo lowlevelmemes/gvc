@@ -162,8 +162,12 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
       if (!st)
 	return;
       VType *us = unalias (st);
-      if (us->kind == TK_PTR)
-	us = unalias (us->elem);
+      VType *from = st;
+      while (us->kind == TK_PTR)
+	{
+	  from = us->elem;
+	  us = unalias (us->elem);
+	}
       if (us->kind != TK_SUM && us->kind != TK_IFACE)
 	return;
       VType *to = nullptr;
@@ -225,8 +229,7 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 		       np[k].second);
 	  return;
 	}
-      push_cast (fc, cond->a, unalias (st)->kind == TK_PTR
-			      ? unalias (st)->elem : st, to, variant);
+      push_cast (fc, cond->a, from, to, variant);
       return;
     }
   /* x != none (when true) or x == none (when false).  */
@@ -769,9 +772,11 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     subj = lower_expr (fc, e->a);
   if (!subj.ok ())
     return error_value ();
+  /* Through references, also to references, to a sum or an
+     interface.  */
   while (unalias (subj.type)->kind == TK_PTR
-	 && (unalias (unalias (subj.type)->elem)->kind == TK_SUM
-	     || unalias (unalias (subj.type)->elem)->kind == TK_IFACE))
+	 && (pointee_kind (subj.type) == TK_SUM
+	     || pointee_kind (subj.type) == TK_IFACE))
     subj = deref (subj);
   VType *st = unalias (subj.type);
   bool type_match = st->kind == TK_SUM || st->kind == TK_IFACE;

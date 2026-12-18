@@ -849,6 +849,15 @@ nested_variant_test (tree s, const VariantPath &path)
   return cond;
 }
 
+TypeKind
+pointee_kind (VType *t)
+{
+  VType *u = unalias (t);
+  while (u->kind == TK_PTR)
+    u = unalias (u->elem);
+  return u->kind;
+}
+
 Value
 narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx)
 {
@@ -1628,6 +1637,12 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
       {
 	if (c.path != path)
 	  continue;
+	/* Through references, also to references.  */
+	while (unalias (v.type) != unalias (c.from)
+	       && unalias (v.type)->kind == TK_PTR
+	       && unalias (unalias (v.type)->elem)->kind == TK_PTR
+	       && pointee_kind (v.type) == unalias (c.from)->kind)
+	  v = deref (v);
 	if (unalias (v.type) != unalias (c.from)
 	    && !(unalias (v.type)->kind == TK_PTR
 		 && unalias (unalias (v.type)->elem) == unalias (c.from)))
@@ -5471,8 +5486,8 @@ lower_is (FnCtx &fc, Expr *e)
     }
   bool through_ref = unalias (v.type)->kind == TK_PTR;
   while (unalias (v.type)->kind == TK_PTR
-	 && (unalias (unalias (v.type)->elem)->kind == TK_SUM
-	     || unalias (unalias (v.type)->elem)->kind == TK_IFACE))
+	 && (pointee_kind (v.type) == TK_SUM
+	     || pointee_kind (v.type) == TK_IFACE))
     v = deref (v);
   VType *vt = unalias (v.type);
   if (vt->kind == TK_SUM)

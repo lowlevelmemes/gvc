@@ -380,6 +380,9 @@ Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
    tests the sum's tag.  Otherwise a value that is not ok.  */
 Value narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx);
 
+/* The kind of what T refers to, through all its references.  */
+TypeKind pointee_kind (VType *t);
+
 /* The variants by which the sum SUM holds T, through variants that are
    sums themselves, as the official compiler looks through them: the
    sums and the indexes of their variants, outermost first.  */
