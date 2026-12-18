@@ -1561,6 +1561,17 @@ start_compilation (unsigned n, const char **names)
 /* ---------------------------------------------------------------------
    Declaration collection.  */
 
+/* The name that qualifies the types of module M in their names: the last
+   part of its path, as the official compiler prints them, `inner.Entry`
+   for a type of `outer.inner`.  */
+
+static std::string
+type_qualifier (Module *m)
+{
+  size_t dot = m->path.rfind ('.');
+  return dot == std::string::npos ? m->path : m->path.substr (dot + 1);
+}
+
 static VType *
 new_named_type (TypeKind k, Decl *d, Module *m)
 {
@@ -1569,7 +1580,7 @@ new_named_type (TypeKind k, Decl *d, Module *m)
   t->decl = d;
   t->mod = m;
   bool show_mod = m && m->path != "main" && m->path != "builtin";
-  t->name = show_mod ? m->path + "." + d->name : d->name;
+  t->name = show_mod ? type_qualifier (m) + "." + d->name : d->name;
   t->cname = (m && !m->cprefix.empty () ? m->cprefix + "__" : "") + d->name;
   return t;
 }
@@ -2497,7 +2508,7 @@ variant_type_name (VType *t, const std::string &name)
   std::string n = t->name;
   if (t->mod && t->mod->path != "main")
     {
-      std::string prefix = t->mod->path + ".";
+      std::string prefix = type_qualifier (t->mod) + ".";
       if (n.compare (0, prefix.size (), prefix) == 0)
 	n = n.substr (prefix.size ());
     }
