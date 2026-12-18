@@ -3258,7 +3258,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	  return call_method_value (fc, ov, base, args, loc);
 	}
     }
-  Value lv = lower_lvalue (fc, lhs);
+  Value lv = auto_deref_target (fc, lhs, lower_lvalue (fc, lhs), rhs.type);
   if (!lv.ok ())
     return error_value ();
   if (!lv.lvalue)
@@ -4658,10 +4658,30 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
   return error_value ();
 }
 
+/* What an assignment or an increment of LHS, whose place is LV, changes:
+   for the reference of `for mut x in &coll`, the element it refers to,
+   unless the value assigned, of type RHS, is a reference itself.  */
+
+Value
+auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs)
+{
+  if (!lv.ok () || lhs->kind != E_IDENT || unalias (lv.type)->kind != TK_PTR)
+    return lv;
+  LocalVar *v = fc.lookup_var (lhs->name);
+  if (!v || !v->auto_deref
+      || (rhs && (unalias (rhs)->kind == TK_PTR
+		  || unalias (rhs)->kind == TK_NIL)))
+    return lv;
+  Value d = deref (lv);
+  d.lvalue = true;
+  d.is_mut = true;
+  return d;
+}
+
 static Value
 lower_postfix (FnCtx &fc, Expr *e)
 {
-  Value v = lower_lvalue (fc, e->a);
+  Value v = auto_deref_target (fc, e->a, lower_lvalue (fc, e->a), nullptr);
   if (!v.ok ())
     return v;
   check_alias_write (fc, e->a, true);

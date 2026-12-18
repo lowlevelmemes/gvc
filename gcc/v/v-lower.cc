@@ -3286,7 +3286,7 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   TokKind op = compound_op (s->op);
   Expr *le = s->lhs[0];
   /* Map element: m[k] op= v.  */
-  Value lv = lower_lvalue (fc, le);
+  Value lv = auto_deref_target (fc, le, lower_lvalue (fc, le), nullptr);
   if (!lv.ok ())
     return;
   if (!writable_ok (fc, lv, le, s->loc, s->op))
@@ -4045,6 +4045,13 @@ lower_for_in (FnCtx &fc, Stmt *s)
 			     || unalias (ct->elem)->kind == TK_MAP
 			     || unalias (ct->elem)->kind == TK_FIXED))
     {
+      /* As with the official compiler, a reference to a collection gives
+	 references to its elements, as `&coll` does, except a mut
+	 parameter, which iterates its values.  */
+      LocalVar *lv = src->kind == E_IDENT ? fc.lookup_var (src->name)
+					   : nullptr;
+      if (!(lv && lv->is_mut_param))
+	by_ref = true;
       coll = deref (coll);
       ct = unalias (coll.type);
       need_lvalue = true;
@@ -4123,9 +4130,12 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	      tree pt = build_pointer_type (egt);
 	      tree p = fc.make_var (pt, s->val_var.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, pt, p, build_fold_addr_expr (elt)));
-	      if (by_ref && !s->val_mut)
-		fc.declare (s->val_var, ptr_to (elem), p, false,
-			    loop_var (fc, s, false, ptr_to (elem)));
+	      /* As with the official compiler, `for mut x in &arr` too
+		 gives a reference, which can be changed.  */
+	      if (by_ref)
+		fc.declare (s->val_var, ptr_to (elem), p, s->val_mut,
+			    loop_var (fc, s, false, ptr_to (elem)))
+		  ->auto_deref = s->val_mut;
 	      else
 		{
 		  LocalVar *lv = fc.declare (s->val_var, elem, p, true,
@@ -4183,6 +4193,11 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  declare_local (fc, s->key_var, kt, kv, false,
 			 loop_var (fc, s, true, kt));
 	}
+      /* As V's documentation has it, the values of a map that are
+	 references or options stay of their type in `for v in &m`.  */
+      if (by_ref && (unalias (vt)->kind == TK_PTR
+		     || unalias (vt)->kind == TK_OPTION))
+	by_ref = false;
       if (!s->val_var.empty () && s->val_var != "_")
 	{
 	  tree vpt = build_pointer_type (gcc_type (vt));
@@ -4190,9 +4205,10 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	    {
 	      tree p = fc.make_var (vpt, s->val_var.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, vpt, p, fold_convert (vpt, vp)));
-	      if (by_ref && !s->val_mut)
-		fc.declare (s->val_var, ptr_to (vt), p, false,
-			    loop_var (fc, s, false, ptr_to (vt)));
+	      if (by_ref)
+		fc.declare (s->val_var, ptr_to (vt), p, s->val_mut,
+			    loop_var (fc, s, false, ptr_to (vt)))
+		  ->auto_deref = s->val_mut;
 	      else
 		{
 		  LocalVar *lv = fc.declare (s->val_var, vt, p, true,

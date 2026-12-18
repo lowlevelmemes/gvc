@@ -102,6 +102,9 @@ struct LocalVar
      value that it was initialized with, as `mut b := a`.  */
   bool aliases_immutable = false;
   bool is_param = false;	/* A parameter or a receiver.  */
+  /* The reference of `for mut x in &coll`, through which assignments and
+     increments change the element, as with the official compiler.  */
+  bool auto_deref = false;
   /* An immutable parameter or receiver of a reference type, which == and
      != compare by address.  */
   bool ref_param = false;
@@ -380,6 +383,7 @@ bool expr_path (Expr *e, std::string &out);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool first_last_call (Expr *e);
 bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);
+Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
 bool iface_declares_str (VType *t);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
 tree locked_shared (FnCtx &fc, const std::string &name);
