@@ -126,6 +126,8 @@ private:
   FileUnit *fu_;
   int in_unsafe_;
   bool range_ok_ = false;
+  /* The depth of array literals whose elements are being parsed.  */
+  int array_lit_ = 0;
   bool stmt_shl_ = false;
   /* The token at which the last unexpected token was reported.  */
   size_t last_unexpected_ = (size_t) -1;
@@ -2060,6 +2062,25 @@ Parser::type_then_brace (size_t i) const
     i++;
   if (i >= toks_.size () || toks_[i].kind != T_NAME)
     return false;
+  /* An element of a map type, `[2]map[string]int{}`: its key and then its
+     value type.  */
+  if (toks_[i].val == "map" && i + 1 < toks_.size ()
+      && toks_[i + 1].kind == T_LBRACKET)
+    {
+      size_t j = i + 2;
+      int depth = 1;
+      while (j < toks_.size () && depth > 0)
+	{
+	  if (toks_[j].kind == T_LBRACKET)
+	    depth++;
+	  else if (toks_[j].kind == T_RBRACKET)
+	    depth--;
+	  else if (toks_[j].kind == T_EOF)
+	    return false;
+	  j++;
+	}
+      return type_then_brace (j);
+    }
   i++;
   if (i + 1 < toks_.size () && toks_[i].kind == T_DOT
       && toks_[i + 1].kind == T_NAME)
@@ -3337,12 +3358,14 @@ Parser::parse_array_lit ()
   Expr *e = new_expr (E_ARRAY_LIT, l);
   int saved = no_struct_init_;
   no_struct_init_ = 0;
+  array_lit_++;
   while (!at (T_RBRACKET) && !at (T_EOF))
     {
       if (accept (T_COMMA) || accept (T_SEMI))
 	continue;
       e->args.push_back (parse_expr ());
     }
+  array_lit_--;
   no_struct_init_ = saved;
   expect (T_RBRACKET);
   if (at (T_NOT) && !cur ().nl_before)
@@ -3448,6 +3471,23 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	    if (cur ().nl_before && peek_kind () == T_NAME
 		&& peek_kind (2) == T_COLON)
 	      return e;
+	    /* In an array literal, ` .name` apart from what precedes it is
+	       the next element, an enum value, as in `[Animal.cat .dog]`,
+	       as with the official compiler.  */
+	    if (array_lit_ > 0 && pos_ > 0 && peek_kind () == T_NAME
+		&& !peek ().nl_before
+		&& LOCATION_LINE (cur ().loc)
+		   == LOCATION_LINE (toks_[pos_ - 1].loc))
+	      {
+		const Token &pt = toks_[pos_ - 1];
+		size_t len = pt.kind == T_NAME || pt.kind == T_INT
+			     ? pt.val.size ()
+			     : pt.kind == T_RPAREN || pt.kind == T_RBRACKET
+			       ? 1 : 0;
+		if (len && (size_t) LOCATION_COLUMN (cur ().loc)
+			   > (size_t) LOCATION_COLUMN (pt.loc) + len)
+		  return e;
+	      }
 	    next ();
 	    if (at (T_DOLLAR))
 	      {
@@ -4233,6 +4273,8 @@ Parser::parse_primary ()
 	      && ((toks_[i].kind == T_NAME
 		   && (is_builtin_type_name (toks_[i].val)
 		       || is_upper_name (toks_[i].val)
+		       || (toks_[i].val == "map"
+			   && toks_[i + 1].kind == T_LBRACKET)
 		       || toks_[i + 1].kind == T_DOT))
 		  || toks_[i].kind == T_AMP || toks_[i].kind == T_LBRACKET
 		  || toks_[i].kind == T_QUESTION
