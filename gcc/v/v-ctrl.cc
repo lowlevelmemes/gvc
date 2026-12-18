@@ -4109,11 +4109,65 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 			      elem_size_tree (et), noscan), t);
 }
 
+/* T, the type of LIT, `[..]int[1, 2]' say, with the length of each of its
+   dimensions written `..' that of the array literal that LIT has there,
+   or null.  */
+
+static TypeRef *
+counted_fixed_type (TypeRef *t, Expr *lit)
+{
+  if (!t || t->kind != TR_FIXED)
+    return t;
+  TypeRef *c = new TypeRef (*t);
+  if (!c->size)
+    {
+      /* Of an array literal only, as with the official compiler.  */
+      if (!lit || lit->kind != E_ARRAY_LIT)
+	return nullptr;
+      long long n = lit->args.size ();
+      Expr *sz = new Expr ();
+      sz->kind = E_INT;
+      sz->loc = t->loc;
+      sz->name = std::to_string (n);
+      c->size = sz;
+    }
+  Expr *first = lit && lit->kind == E_ARRAY_LIT && !lit->args.empty ()
+		? lit->args[0] : nullptr;
+  if (t->elem && t->elem->kind == TR_FIXED)
+    {
+      c->elem = counted_fixed_type (t->elem, first);
+      if (!c->elem)
+	return nullptr;
+    }
+  return c;
+}
+
 Value
 lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 {
   if (e->kind == E_ARRAY_INIT)
     return lower_array_init (fc, e, expected);
+  /* `[N]T[a, b]`: of its own type, whose length the values must have.  */
+  if (e->type)
+    {
+      TypeRef *tr = counted_fixed_type (e->type, e);
+      if (!tr)
+	{
+	  error_at (e->loc, "cannot infer the length of the fixed array");
+	  return error_value ();
+	}
+      expected = fc.resolve (tr);
+      if (is_error (expected))
+	return error_value ();
+      VType *ft = unalias (expected);
+      if (ft->kind == TK_FIXED && (size_t) ft->len != e->args.size ())
+	{
+	  error_at (e->loc, "fixed array expects %wd value(s), but got %wu",
+		    (HOST_WIDE_INT) ft->len, (unsigned HOST_WIDE_INT)
+		    e->args.size ());
+	  return error_value ();
+	}
+    }
   VType *ex = expected ? unalias (expected) : nullptr;
   /* An array for an option is its payload, which the option wraps.  */
   if (ex && ex->kind == TK_OPTION)

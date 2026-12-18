@@ -216,6 +216,8 @@ private:
   Expr *parse_comptime_match ();
   Expr *comptime_match_cond (Expr *subject, MatchBranch &br);
   void skip_braced ();
+  bool typed_fixed_lit_ahead ();
+  Expr *parse_typed_fixed_lit ();
   Expr *parse_select_expr ();
   Expr *parse_fn_lit ();
   Expr *parse_lambda ();
@@ -3191,6 +3193,90 @@ Parser::parse_map_lit (location_t l)
   return e;
 }
 
+/* Whether a fixed array literal of a given element type starts at the
+   current `[': `[3]u64[7, 8, 9]', `[2][2]int[[1, 2], [3, 4]]' or
+   `[..]f32[1, 2]', as with the official compiler, which takes the
+   brackets after the type for values where the type is a builtin one or
+   what they hold starts no type, and else for type arguments.  */
+
+bool
+Parser::typed_fixed_lit_ahead ()
+{
+  size_t i = pos_;
+  int dims = 0;
+  while (i < toks_.size () && toks_[i].kind == T_LBRACKET
+	 && (dims == 0 || !toks_[i].nl_before))
+    {
+      if (i + 1 < toks_.size () && toks_[i + 1].kind == T_RBRACKET)
+	return false;
+      int depth = 0;
+      bool comma = false;
+      do
+	{
+	  TokKind k = toks_[i].kind;
+	  if (k == T_LBRACKET || k == T_LPAREN || k == T_LBRACE)
+	    depth++;
+	  else if (k == T_RBRACKET || k == T_RPAREN || k == T_RBRACE)
+	    depth--;
+	  else if (k == T_COMMA && depth == 1)
+	    comma = true;
+	  else if (k == T_EOF)
+	    return false;
+	  i++;
+	}
+      while (i < toks_.size () && depth > 0);
+      if (comma)
+	return false;
+      dims++;
+    }
+  if (!dims || i + 2 >= toks_.size () || toks_[i].kind != T_NAME
+      || toks_[i].nl_before || toks_[i + 1].kind != T_LBRACKET
+      || toks_[i + 1].nl_before)
+    return false;
+  /* `[2]map[string]int{}`: a type whose brackets are its own.  */
+  if (toks_[i].val == "map" || toks_[i].val == "chan"
+      || toks_[i].val == "thread")
+    return false;
+  if (is_builtin_type_name (toks_[i].val))
+    return true;
+  TokKind k = toks_[i + 2].kind;
+  return k == T_INT || k == T_FLOAT || k == T_STRING || k == T_STR_BEGIN
+	 || k == T_CHAR || k == K_IF || k == K_MATCH || k == T_MINUS
+	 || k == K_TRUE || k == K_FALSE || k == T_DOT;
+}
+
+/* The fixed array literal of a given element type that starts at the
+   current `[' (see typed_fixed_lit_ahead): an array literal of its type,
+   a dimension written `..' having as many elements as are given.  */
+
+Expr *
+Parser::parse_typed_fixed_lit ()
+{
+  std::vector<TypeRef *> dims;
+  while (at (T_LBRACKET))
+    {
+      TypeRef *t = new_typeref (TR_FIXED, loc ());
+      next ();
+      if (at (T_DOTDOT))
+	next ();
+      else
+	t->size = parse_expr ();
+      expect (T_RBRACKET);
+      dims.push_back (t);
+    }
+  TypeRef *et = new_typeref (TR_NAME, loc ());
+  et->name = take_name ();
+  for (size_t d = dims.size (); d-- > 0;)
+    {
+      dims[d]->elem = et;
+      et = dims[d];
+    }
+  Expr *e = parse_array_lit ();
+  e->flag = true;
+  e->type = et;
+  return e;
+}
+
 Expr *
 Parser::parse_array_lit ()
 {
@@ -4069,6 +4155,8 @@ Parser::parse_primary ()
 	    e->type = t;
 	    return e;
 	  }
+	if (typed_fixed_lit_ahead ())
+	  return parse_typed_fixed_lit ();
 	/* Fixed array type? `[N]T{` / `[N]T(`.  */
 	{
 	  size_t i = pos_ + 1;
