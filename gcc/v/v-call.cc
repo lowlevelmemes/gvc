@@ -3631,6 +3631,14 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      Value v = lower_expr (fc, spread ? ve->a : ve, spread ? dyn : et);
 	      if (!v.ok ())
 		return v;
+	      /* As V's documentation has it, the elements of an array spread
+		 into an array of interfaces are converted one by one.  */
+	      if (spread && elems_to_iface (v.type, et))
+		{
+		  v = array_to_ifaces (fc, v, dyn, loc);
+		  if (!v.ok ())
+		    return v;
+		}
 	      if (spread || unalias (v.type)->kind == TK_ARRAY)
 		{
 		  tree s = save_to_tmp (fc, v.t);
