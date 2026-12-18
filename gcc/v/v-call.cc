@@ -3457,9 +3457,13 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    return Value (target.t, dyn);
 	  return Value (build_empty_stmt (loc), bt.void_);
 	}
-      if (name == "sort_with_compare" && args.size () == 1)
+      if ((name == "sort_with_compare" || name == "sorted_with_compare")
+	  && args.size () == 1)
 	{
-	  if (!sorts_in_place_ok (fc, r, call, name))
+	  /* sorted_with_compare sorts a copy, as the official builtin
+	     module's does.  */
+	  bool sorted = name == "sorted_with_compare";
+	  if (!sorted && !sorts_in_place_ok (fc, r, call, name))
 	    return error_value ();
 	  /* The compare function takes two pointers to elements, which
 	     also gives a generic function literal its type arguments.  */
@@ -3490,6 +3494,19 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    fv = convert_to (fc, fv, cft, args[0]->loc);
 	  if (!fv.ok ())
 	    return fv;
+	  if (sorted)
+	    {
+	      Value d = as_dynamic ();
+	      tree c = save_to_tmp (fc, build_call_n (rt ("__v_array_clone"),
+						      2, d.t,
+						      elem_size_tree (et)));
+	      v_mark_addressable (c);
+	      fc.add (build_call_n (rt ("__v_array_sort"), 3,
+				    build_fold_addr_expr (c),
+				    elem_size_tree (et),
+				    fold_convert (ptr_type_node, fv.t)));
+	      return Value (c, dyn);
+	    }
 	  fc.add (build_call_n (rt ("__v_array_sort"), 3, addr_of (fc, r),
 				elem_size_tree (et),
 				fold_convert (ptr_type_node, fv.t)));
