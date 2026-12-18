@@ -362,6 +362,19 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 	  if (at->kind == TK_PTR
 	      && unalias (at->elem) == unalias (m.params[i]))
 	    vec_safe_push (av, args[i].t);
+	  else if (unalias (m.params[i])->kind == TK_IFACE
+		   && at->kind != TK_IFACE)
+	    {
+	      /* As for other functions, an interface value that refers to
+		 the argument, which the method changes.  */
+	      Value v = args[i];
+	      if (at->kind != TK_PTR && at->kind != TK_VOIDPTR)
+		v = Value (addr_of (fc, v), ptr_to (v.type));
+	      Value c = convert_to (fc, v, m.params[i], loc, "argument");
+	      if (!c.ok ())
+		return error_value ();
+	      vec_safe_push (av, heap_box (fc, c).t);
+	    }
 	  else
 	    vec_safe_push (av, addr_of (fc, args[i]));
 	  continue;
