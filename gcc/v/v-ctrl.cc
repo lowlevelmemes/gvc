@@ -3215,6 +3215,10 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       lit.kind = E_ARRAY_INIT;
       return lower_array_lit (fc, &lit, t);
     }
+  /* string{}, `T{}` of a generic T say: the empty string, whose bytes
+     are there, as with the official compiler.  */
+  if (u->kind == TK_STRING && e->args.empty ())
+    return zero_val (t);
   if (u->kind == TK_STRING && !e->positional)
     {
       /* string{str: p, len: n} in low level code.  */
