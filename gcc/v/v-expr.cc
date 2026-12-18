@@ -3389,6 +3389,20 @@ typeof_narrowed (FnCtx &fc, Expr *x, VType *t)
 
 static Value lower_typeof (FnCtx &fc, Expr *e);
 
+/* Whether X, of the type T, names the variadic parameter of the function,
+   whose type typeof names `...E', as with the official compiler.  */
+
+static bool
+variadic_param_p (FnCtx &fc, Expr *x, VType *t)
+{
+  if (!x || x->kind != E_IDENT || !fc.fn || !fc.fn->variadic
+      || fc.fn->param_names.empty () || fc.fn->param_names.back () != x->name
+      || !t || unalias (t)->kind != TK_ARRAY)
+    return false;
+  LocalVar *lv = fc.lookup_var (x->name);
+  return lv && lv->is_param;
+}
+
 Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -3460,6 +3474,9 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	}
       if (is_error (t))
 	return error_value ();
+      if (e->name == "name" && !a->type && variadic_param_p (fc, a->a, t))
+	return Value (build_v_string ("..." + unalias (t)->elem->name),
+		      bt.string);
       /* The type of a named variant in `$for v in Expr.variants` is the
 	 variant, Expr.Count, as with the official V compiler.  */
       if (e->name == "name" && a->a && a->a->kind == E_SELECTOR
@@ -7022,6 +7039,9 @@ lower_typeof (FnCtx &fc, Expr *e)
     }
   if (is_error (t))
     return error_value ();
+  if (!e->type && variadic_param_p (fc, e->a, t))
+    return Value (build_v_string ("..." + unalias (t)->elem->name),
+		  bt.string);
   return Value (build_v_string (t->name), bt.string);
 }
 

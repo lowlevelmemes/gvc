@@ -2419,8 +2419,7 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	    if (p.is_variadic)
 	      {
 		variadic = true;
-		if (pt->kind != TK_ARRAY)
-		  pt = array_of (pt);
+		pt = array_of (pt);
 	      }
 	    ps.push_back (pt);
 	    muts.push_back (p.is_mut);
@@ -2777,8 +2776,7 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
 	  if (p.is_variadic)
 	    {
 	      im.variadic = true;
-	      if (pt->kind != TK_ARRAY)
-		pt = array_of (pt);
+	      pt = array_of (pt);
 	    }
 	  im.params.push_back (pt);
 	  im.param_mut.push_back (p.is_mut);
@@ -2884,8 +2882,7 @@ resolve_fn (FnInfo *f)
       if (p.is_variadic)
 	{
 	  f->variadic = true;
-	  if (pt->kind != TK_ARRAY)
-	    pt = array_of (pt);
+	  pt = array_of (pt);
 	}
       f->params.push_back (pt);
       f->param_mut.push_back (p.is_mut || p.is_shared);

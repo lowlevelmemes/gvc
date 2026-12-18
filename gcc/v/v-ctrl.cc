@@ -4836,7 +4836,7 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
   for (auto &p : fd->sig.params)
     {
       VType *t = fc.resolve (p.type);
-      if (p.is_variadic && unalias (t)->kind != TK_ARRAY)
+      if (p.is_variadic)
 	t = array_of (t);
       ptypes.push_back (t);
       pmut.push_back (p.is_mut);

@@ -507,7 +507,7 @@ fn_arg_type (FnCtx &fc, Expr *a, VType *want)
       for (auto &p : fd->sig.params)
 	{
 	  VType *t = fc.resolve (p.type);
-	  if (p.is_variadic && unalias (t)->kind != TK_ARRAY)
+	  if (p.is_variadic)
 	    t = array_of (t);
 	  ps.push_back (t);
 	  pm.push_back (p.is_mut);
