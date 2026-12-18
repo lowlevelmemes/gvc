@@ -3286,6 +3286,10 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       want = a.type;
       if (want->kind == TK_INT_LIT || want->kind == TK_FLOAT_LIT)
 	want = expected && is_numeric (expected) ? expected : nullptr;
+      /* As with the official compiler, float literals fold as a whole,
+	 which then converts to what is expected: f32(1.3) == 1.2 + 0.1.  */
+      if (a.type->kind == TK_FLOAT_LIT)
+	want = nullptr;
       /* As V's documentation has it, arithmetic on integer literals and
 	 the constants declared with them is done on integers also where a
 	 float is expected: 64 / 5 gives 12.  */
@@ -3297,7 +3301,9 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
 	want = nullptr;
     }
   b = lower_expr (fc, e->b, want);
-  if (a.ok () && a.type->kind == TK_INT_LIT && b.ok ()
+  if (a.ok ()
+      && (a.type->kind == TK_INT_LIT || a.type->kind == TK_FLOAT_LIT)
+      && b.ok ()
       && b.type->kind != TK_INT_LIT && b.type->kind != TK_FLOAT_LIT
       && is_numeric (b.type)
       && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
