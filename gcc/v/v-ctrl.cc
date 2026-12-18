@@ -2776,10 +2776,13 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
 	default: break;
 	}
       bool sgn = u->kind == TK_INT ? u->is_signed : true;
+      /* As with the official compiler, a 128-bit integer in another base
+	 than ten is its bit pattern.  */
       if (u->kind == TK_INT && u->bits == 128)
 	return Value (build_call_n (rt ("__v_fmt_int128"), 6,
 				    fold_convert (gcc_type (bt.u128), v.t),
-				    build_int_cst (integer_type_node, sgn),
+				    build_int_cst (integer_type_node,
+						   sgn && base == 10),
 				    build_int_cst (integer_type_node, base),
 				    build_int_cst (integer_type_node, upper),
 				    width, flags), bt.string);
