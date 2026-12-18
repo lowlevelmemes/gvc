@@ -878,6 +878,57 @@ eval_comptime_in (FnCtx &fc, Expr *e)
   return found == (e->op == K_IN);
 }
 
+/* A match whose subject is a reflected type, `match f.typ { int {' in a
+   `$for', and whose patterns are all types: the compile-time if that
+   picks its branch, as the official compiler takes such a match, or
+   null.  */
+
+Expr *
+comptime_type_match (FnCtx &fc, Expr *e)
+{
+  Expr *s = e->a;
+  if (!s || s->kind != E_SELECTOR || !s->a || s->a->kind != E_IDENT
+      || !fc.ct.count (s->a->name)
+      || (s->name != "typ" && s->name != "type"
+	  && s->name != "unaliased_typ"))
+    return nullptr;
+  for (auto &br : e->matches)
+    for (Expr *p : br.patterns)
+      {
+	TypeRef *t = comptime_list_type (fc, p);
+	if (!t || t == &no_type_ref)
+	  return nullptr;
+      }
+  Expr *r = new Expr ();
+  r->kind = E_IF;
+  r->loc = e->loc;
+  r->is_comptime = true;
+  for (auto &br : e->matches)
+    {
+      IfBranch ib;
+      ib.loc = br.loc;
+      ib.body = br.body;
+      if (!br.is_else)
+	{
+	  Expr *list = new Expr ();
+	  list->kind = E_ARRAY_LIT;
+	  list->loc = br.loc;
+	  list->args = br.patterns;
+	  Expr *c = new Expr ();
+	  c->kind = E_INFIX;
+	  c->loc = br.loc;
+	  c->op = K_IN;
+	  c->a = s;
+	  c->b = list;
+	  ib.cond = c;
+	}
+      r->ifs.push_back (ib);
+      if (br.is_else)
+	break;
+    }
+  return r;
+}
+
 bool
 eval_comptime_cond (FnCtx &fc, Expr *e)
 {

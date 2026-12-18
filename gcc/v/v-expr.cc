@@ -3090,6 +3090,14 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 static VType *
 reflected_type (FnCtx &fc, Expr *e)
 {
+  /* f.$(f.name) of the variable of `$for f in T.fields': a value of the
+     type of the field, as the official compiler has it.  */
+  if (e && e->kind == E_COMPTIME_SELECTOR && e->a && e->a->kind == E_IDENT)
+    {
+      auto it = fc.ct.find (e->a->name);
+      if (it != fc.ct.end () && it->second.kind == "field")
+	return it->second.type;
+    }
   if (!e || e->kind != E_SELECTOR || !e->a || e->a->kind != E_IDENT)
     return nullptr;
   auto it = fc.ct.find (e->a->name);

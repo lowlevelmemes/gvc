@@ -575,6 +575,7 @@ Value lower_comptime_call (FnCtx &fc, Expr *e, VType *expected);
 Value lower_at_ident (FnCtx &fc, Expr *e);
 bool eval_comptime_cond (FnCtx &fc, Expr *cond);
 Expr *comptime_local_init (FnCtx &fc, Expr *e);
+Expr *comptime_type_match (FnCtx &fc, Expr *e);
 void lower_comptime_for (FnCtx &fc, Stmt *s);
 void lower_comptime_if (FnCtx &fc, Stmt *s);
 Value lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected);

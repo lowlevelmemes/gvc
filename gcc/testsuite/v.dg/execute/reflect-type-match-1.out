@@ -1,0 +1,5 @@
+a: int (int)
+b: []int ([]int)
+c: map (map[int]string)
+d: []?int ([]?int)
+e: other (string)

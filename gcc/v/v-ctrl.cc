@@ -1075,6 +1075,15 @@ check_exhaustive (FnCtx &fc, Expr *e, VType *st)
 Value
 lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
+  if (Expr *ce = comptime_type_match (fc, e))
+    {
+      Value v = lower_expr (fc, ce, expected);
+      if (!as_stmt)
+	return v;
+      if (v.t && v.t != error_mark_node)
+	fc.add (v.t);
+      return Value ();
+    }
   if (!as_stmt)
     {
       std::vector<Block *> bodies;
