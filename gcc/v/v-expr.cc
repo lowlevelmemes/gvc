@@ -2573,7 +2573,16 @@ array_data_ptr (tree arr, VType *elem)
 }
 
 /* KIND, for the message: 0 array read, 1 array write, 2 fixed array,
-   3 string.  */
+   3 string; with 16, an index of a 64-bit unsigned type, which the
+   messages of fixed arrays and strings show unsigned.  */
+
+static int
+unsigned_index (tree idx)
+{
+  tree t = TREE_TYPE (idx);
+  return INTEGRAL_TYPE_P (t) && TYPE_UNSIGNED (t) && TYPE_PRECISION (t) >= 64
+	 ? 16 : 0;
+}
 
 static tree
 bounds_check (tree idx, tree len, location_t loc, int kind = 0)
@@ -2876,9 +2885,10 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	tree i = idx.t;
 	if (TREE_CODE (i) != INTEGER_CST)
 	  {
+	    int kind = 2 | unsigned_index (i);
 	    i = save_to_tmp (fc, fold_convert (v_int_type (), i));
 	    if (flag_bounds_check && fc.unsafe_depth == 0)
-	      fc.add (bounds_check (i, isize_cst (t->len), e->loc, 2));
+	      fc.add (bounds_check (i, isize_cst (t->len), e->loc, kind));
 	  }
 	else if (tree_fits_shwi_p (i)
 		 && (tree_to_shwi (i) < 0 || tree_to_shwi (i) >= t->len))
@@ -2903,9 +2913,10 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	    return error_value ();
 	  }
 	tree s = save_to_tmp (fc, base.t);
+	int kind = 3 | unsigned_index (idx.t);
 	tree i = save_to_tmp (fc, fold_convert (v_int_type (), idx.t));
 	if (flag_bounds_check && fc.unsafe_depth == 0)
-	  fc.add (bounds_check (i, str_field (s, "len"), e->loc, 3));
+	  fc.add (bounds_check (i, str_field (s, "len"), e->loc, kind));
 	tree p = fold_build_pointer_plus (str_field (s, "str"),
 					  fold_convert (sizetype, i));
 	Value r (build_simple_mem_ref (p), bt.u8);

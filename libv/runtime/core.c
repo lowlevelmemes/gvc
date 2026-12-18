@@ -453,12 +453,24 @@ void
 __v_panic_index (v_int idx, v_int len, int kind)
 {
   panic_line = 0;
+  /* With 16, IDX has a 64-bit unsigned type, shown as such by the
+     messages of fixed arrays and strings.  */
+  bool is_unsigned = (kind & 16) != 0;
+  kind &= ~16;
+  v_string shown = is_unsigned ? __v_u64_str ((uint64_t) idx)
+		   : __v_i64_str (idx);
   if (kind == 2)
     {
       v_string parts[5] = { V_LIT ("fixed array index out of range (index: "),
-			    __v_i64_str (idx), V_LIT (", len: "),
+			    shown, V_LIT (", len: "),
 			    __v_i64_str (len), V_LIT (")") };
       __v_panic (cat (5, parts));
+    }
+  if (kind == 3 && is_unsigned)
+    {
+      v_string parts[4] = { V_LIT ("string index out of range(idx,s.len): "),
+			    shown, V_LIT (", "), __v_i64_str (len) };
+      __v_panic (cat (4, parts));
     }
   static const char *const what[] = {
     "array.get: index out of range (i,a.len):",
