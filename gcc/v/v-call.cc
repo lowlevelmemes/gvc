@@ -2788,7 +2788,8 @@ sort_compare_fn (FnCtx &fc, VType *et, Expr *cond, bool desc_default)
 }
 
 static Value
-thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc)
+thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc,
+	     bool skip_empty = false)
 {
   tree hdr = make_node (RECORD_TYPE);
   tree f_th = build_decl (UNKNOWN_LOCATION, FIELD_DECL,
@@ -2806,6 +2807,30 @@ thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc)
   TYPE_FIELDS (hdr) = fields;
   layout_type (hdr);
   tree h = save_to_tmp (fc, fold_convert (build_pointer_type (hdr), handle));
+  if (skip_empty)
+    {
+      /* As with the official compiler, an empty handle in an array of
+	 threads gives the zero value.  */
+      tree res = f_res ? fc.tmp (gcc_type (rt_)) : NULL_TREE;
+      fc.push_stmts ();
+      fc.add (build_call_n (rt ("__v_thread_join"), 1,
+			    build3 (COMPONENT_REF, ptr_type_node,
+				    build_simple_mem_ref (h), f_th,
+				    NULL_TREE)));
+      if (res)
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+			build3 (COMPONENT_REF, TREE_TYPE (f_res),
+				build_simple_mem_ref (h), f_res, NULL_TREE)));
+      tree some = fc.pop_stmts ();
+      tree none = res ? build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				zero_val (rt_).t)
+		      : build_empty_stmt (loc);
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, h,
+			      null_pointer_node),
+		      none, some));
+      return res ? Value (res, rt_) : Value (build_empty_stmt (loc), bt.void_);
+    }
   /* As the official compiler, a handle of no thread is an error.  */
   fc.add (build3 (COND_EXPR, void_type_node,
 		  build2 (EQ_EXPR, boolean_type_node, h, null_pointer_node),
@@ -3328,7 +3353,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 					build_int_cst (integer_type_node, 0))));
 	}
       for_each (fc, a, loc, [&] (Value el, tree, tree) {
-	Value w = thread_wait (fc, el.t, rt_, loc);
+	Value w = thread_wait (fc, el.t, rt_, loc, true);
 	if (res)
 	  {
 	    Value rv (res, array_of (rt_));
