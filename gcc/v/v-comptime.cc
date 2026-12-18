@@ -254,6 +254,10 @@ type_matches (VType *t, TypeRef *tr, FnCtx &fc)
     return false;
   if (want == t)
     return true;
+  /* Function types, which V types by their signatures: an alias of one is
+     any function of the signature, as with the official compiler.  */
+  if (unalias (want)->kind == TK_FN && unalias (want) == unalias (t))
+    return true;
   /* Interfaces: implementation check.  */
   if (unalias (want)->kind == TK_IFACE && unalias (t)->kind != TK_IFACE)
     return type_implements (t, unalias (want));
