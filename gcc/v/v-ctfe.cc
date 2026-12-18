@@ -1564,7 +1564,8 @@ starts (const std::string &s, const char *p)
 
 /* The driver options a helper program is built with: where to find the
    run-time library and the modules, the V options that change what the
-   code means, and the target options.  */
+   code means, and the target options, among them -fcf-protection, which
+   systems that enforce it, as OpenBSD does, need in every program.  */
 
 static std::vector<std::string>
 helper_options (bool for_dep)
@@ -1594,6 +1595,7 @@ helper_options (bool for_dep)
 	  || full == "-fv-test" || full == "-nostdinc" || full == "-nolibv"
 	  || full == "-static-libv" || full == "-shared-libv"
 	  || starts (full, "-m") || starts (full, "--sysroot")
+	  || starts (full, "-fcf-protection")
 	  || starts (full, "-fexceptions") || starts (full, "-fno-exceptions"))
 	out.push_back (full);
     }
