@@ -1388,6 +1388,12 @@ or_makes_option (VType *&expected, VType *pt, Block *block = nullptr)
   if (!expected || !pt)
     return false;
   VType *ue = unalias (expected);
+  /* So with a result of the payload expected, as by a return: the block
+     may give a result, or an error, which fails it.  */
+  if (ue->kind == TK_RESULT && ue->elem && unalias (pt)->kind != TK_VOID
+      && unalias (ue->elem) == unalias (pt) && bt.ierror
+      && unalias (pt) != unalias (bt.ierror))
+    return true;
   return ue->kind == TK_OPTION && ue->elem && unalias (pt)->kind != TK_VOID
 	 && unalias (ue->elem) == unalias (pt);
 }
