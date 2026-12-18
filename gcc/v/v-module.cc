@@ -726,6 +726,78 @@ static std::string find_module_dir (const std::string &path,
 				    const std::string &importer,
 				    bool *from_vlib);
 
+/* The module that the V file PATH declares, read quickly from its first
+   lines: "main" without a module clause.  */
+
+static std::string
+quick_module_name (const std::string &path)
+{
+  FILE *f = fopen (path.c_str (), "r");
+  if (!f)
+    return "";
+  char buf[4096];
+  bool in_comment = false;
+  std::string res = "main";
+  while (fgets (buf, sizeof buf, f))
+    {
+      std::string l = buf;
+      size_t b = l.find_first_not_of (" \t\r\n");
+      if (b == std::string::npos)
+	continue;
+      l = l.substr (b);
+      if (in_comment)
+	{
+	  if (l.find ("*/") != std::string::npos)
+	    in_comment = false;
+	  continue;
+	}
+      if (l.compare (0, 2, "//") == 0 || l.compare (0, 2, "@[") == 0
+	  || l.compare (0, 2, "#!") == 0)
+	continue;
+      if (l.compare (0, 2, "/*") == 0)
+	{
+	  in_comment = l.find ("*/", 2) == std::string::npos;
+	  continue;
+	}
+      if (l.compare (0, 7, "module ") == 0)
+	{
+	  size_t s = l.find_first_not_of (" \t", 7);
+	  size_t e = s == std::string::npos ? s
+		     : l.find_first_of (" \t\r\n/", s);
+	  if (s != std::string::npos)
+	    res = l.substr (s, e == std::string::npos ? e : e - s);
+	}
+      break;
+    }
+  fclose (f);
+  return res;
+}
+
+/* Whether a V file of the directory DIR declares the module NAME.  */
+
+static bool
+dir_declares_module (const std::string &dir, const std::string &name)
+{
+  if (dir.empty () || name == "main")
+    return false;
+  DIR *d = opendir (dir.c_str ());
+  if (!d)
+    return false;
+  bool found = false;
+  while (struct dirent *de = readdir (d))
+    {
+      std::string n = de->d_name;
+      if (ends_with (n, ".v") && !ends_with (n, "_test.v")
+	  && quick_module_name (dir + "/" + n) == name)
+	{
+	  found = true;
+	  break;
+	}
+    }
+  closedir (d);
+  return found;
+}
+
 Module *
 load_module (const std::string &path, location_t loc,
 	     const std::string &importer)
@@ -757,7 +829,13 @@ load_module (const std::string &path, location_t loc,
   for (char c : path)
     rel += c == '.' ? '/' : c;
   bool from_vlib = false;
-  std::string found = find_module_dir (path, rel, importer, &from_vlib);
+  /* The files of the program's own directory may declare modules of
+     their own, as V's documentation has it for the top level project
+     folder.  */
+  bool in_project_folder = path.find ('.') == std::string::npos
+			   && dir_declares_module (comp.search_dirs[0], path);
+  std::string found = in_project_folder ? comp.search_dirs[0]
+		      : find_module_dir (path, rel, importer, &from_vlib);
   if (found.empty ())
     {
       error_at (loc, "cannot find module %qs", path.c_str ());
@@ -786,7 +864,9 @@ load_module (const std::string &path, location_t loc,
   m->is_vlib = from_vlib;
   m->loading = true;
   for (auto &n : names)
-    if (file_selected (n, names))
+    if (file_selected (n, names)
+	&& (!in_project_folder
+	    || quick_module_name (found + "/" + n) == path))
       {
 	FileUnit *fu = parse_one_file (found + "/" + n);
 	if (!fu)
