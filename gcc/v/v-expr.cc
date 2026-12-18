@@ -6659,6 +6659,31 @@ lower_typeof (FnCtx &fc, Expr *e)
 			    build_v_string (vs[i]->name), res);
 	  return Value (res, bt.string);
 	}
+      /* And that of a reference to a sum, read once, is the name of the
+	 variant that the sum holds, or `unknown Sum` for nil.  */
+      if (v.ok () && unalias (v.type)->kind == TK_PTR
+	  && unalias (v.type)->elem
+	  && unalias (unalias (v.type)->elem)->kind == TK_SUM)
+	{
+	  fc.add (pre);
+	  VType *sty = unalias (v.type)->elem;
+	  VType *st = unalias (sty);
+	  tree p = save_to_tmp (fc, v.t);
+	  tree s = build_simple_mem_ref (p);
+	  const std::vector<VType *> &vs = sum_variants (st);
+	  tree res = build_v_string (sty->name);
+	  for (size_t i = vs.size (); i-- > 0;)
+	    if (vs[i])
+	      res = build3 (COND_EXPR, gcc_string_type (),
+			    build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+				    build_int_cst (unsigned_type_node, i)),
+			    build_v_string (vs[i]->name), res);
+	  res = build3 (COND_EXPR, gcc_string_type (),
+			build2 (EQ_EXPR, boolean_type_node, p,
+				build_int_cst (TREE_TYPE (p), 0)),
+			build_v_string ("unknown " + sty->name), res);
+	  return Value (res, bt.string);
+	}
       if (v.ok () && v.type->kind == TK_INT_LIT)
 	return Value (build_v_string ("int literal"), bt.string);
       if (v.ok () && v.type->kind == TK_FLOAT_LIT)
