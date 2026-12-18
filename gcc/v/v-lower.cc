@@ -2506,13 +2506,25 @@ emit_fn_body (FnInfo *f)
       else
 	fc.declare (pd.name, f->params[i], p, false, pd.loc);
     }
+  /* A parameter of a generic type that a reference instantiates
+     compares what it refers to, as with the official compiler, rather
+     than by address as one written as a reference does.  */
+  std::set<std::string> generic_typed;
+  if (f->decl)
+    for (const Param &pd : f->decl->sig.params)
+      if (pd.type && pd.type->kind == TR_NAME && pd.type->mod.empty ()
+	  && std::find (f->decl->generic_params.begin (),
+			f->decl->generic_params.end (), pd.type->name)
+	     != f->decl->generic_params.end ())
+	generic_typed.insert (pd.name);
   if (!fc.scopes.empty ())
     for (auto &v : fc.scopes.back ().vars)
       {
 	v.second->is_param = true;
 	v.second->ref_param = !v.second->is_mut && !v.second->is_mut_param
 			      && v.second->type
-			      && unalias (v.second->type)->kind == TK_PTR;
+			      && unalias (v.second->type)->kind == TK_PTR
+			      && !generic_typed.count (v.first);
       }
   DECL_ARGUMENTS (fndecl) = parms;
 

@@ -4516,10 +4516,11 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   if (op == T_EQ || op == T_NE)
     {
       /* As with the official V compiler, == and != on references to
-	 structs compare what they refer to, but for immutable reference
-	 parameters and receivers, which compare by address, as V's
-	 documentation says, and addresses taken with `&`; index(), `in`
-	 and the equality of arrays compare references by address.  */
+	 structs, sums and interfaces compare what they refer to, but for
+	 immutable reference parameters and receivers, which compare by
+	 address, as V's documentation says, and addresses taken with `&`,
+	 unless the type defines ==; index(), `in` and the equality of
+	 arrays compare references by address.  */
       VType *ta = unalias (a.type), *tb = unalias (b.type);
       /* An address taken with `&` of a place compares as an address.  */
       auto taken = [] (const Value &v) {
@@ -4527,10 +4528,52 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 	return x && x->kind == E_PREFIX && x->op == T_AMP && x->a
 	       && strip_parens (x->a)->kind != E_STRUCT_INIT;
       };
+      /* As with the official compiler, references to options of such
+	 references compare what those refer to when both hold one.  */
+      if (ta->kind == TK_OPTION && tb->kind == TK_OPTION && ta == tb
+	  && ta->elem && unalias (ta->elem)->kind == TK_PTR
+	  && unalias (ta->elem)->elem
+	  && (unalias (unalias (ta->elem)->elem)->kind == TK_STRUCT
+	      || unalias (unalias (ta->elem)->elem)->kind == TK_SUM
+	      || unalias (unalias (ta->elem)->elem)->kind == TK_IFACE))
+	{
+	  tree oa = save_to_tmp (fc, a.t), ob = save_to_tmp (fc, b.t);
+	  tree pa = build2 (EQ_EXPR, boolean_type_node, opt_state (oa),
+			    build_int_cst (TREE_TYPE (opt_state (oa)), 0));
+	  tree pb = build2 (EQ_EXPR, boolean_type_node, opt_state (ob),
+			    build_int_cst (TREE_TYPE (opt_state (ob)), 0));
+	  tree bty = gcc_type (bt.bool_);
+	  tree r = fc.tmp (bty);
+	  fc.push_stmts ();
+	  Value veq = build_compare (fc, T_EQ, Value (opt_data (oa), ta->elem),
+				     Value (opt_data (ob), tb->elem), loc);
+	  if (veq.ok ())
+	    fc.add (build2 (MODIFY_EXPR, bty, r, fold_convert (bty, veq.t)));
+	  tree vals = fc.pop_stmts ();
+	  if (!veq.ok ())
+	    return veq;
+	  tree states = build2 (MODIFY_EXPR, bty, r,
+				fold_convert (bty, build2 (EQ_EXPR,
+							   boolean_type_node,
+							   pa, pb)));
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (TRUTH_ANDIF_EXPR, boolean_type_node, pa, pb),
+			  vals, states));
+	  tree t = op == T_NE ? fold_build1 (TRUTH_NOT_EXPR, bty, r) : r;
+	  return Value (t, bt.bool_);
+	}
+      /* References to sums and interfaces compare as those to structs,
+	 as with the official compiler.  */
+      VType *pe = ta->kind == TK_PTR && ta->elem ? unalias (ta->elem)
+		  : nullptr;
       if (ta->kind == TK_PTR && tb->kind == TK_PTR && ta->elem && tb->elem
-	  && unalias (ta->elem)->kind == TK_STRUCT
+	  && (pe->kind == TK_STRUCT || pe->kind == TK_SUM
+	      || pe->kind == TK_IFACE)
 	  && unalias (ta->elem) == unalias (tb->elem)
-	  && !a.ref_param && !b.ref_param && !taken (a) && !taken (b)
+	  /* A == of the type is used even then, as V's documentation
+	     has it.  */
+	  && ((!a.ref_param && !b.ref_param && !taken (a) && !taken (b))
+	      || operator_method (ta->elem, "=="))
 	  && !integer_zerop (tree_strip_nop_conversions (a.t))
 	  && !integer_zerop (tree_strip_nop_conversions (b.t)))
 	{
