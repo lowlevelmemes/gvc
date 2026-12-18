@@ -2419,6 +2419,13 @@ is_type_expr (FnCtx &fc, Expr *e, VType **out)
 	  return false;
 	if (find_const (fc.mod, e->name))
 	  return false;
+	/* As with the official compiler, a function or a global named like
+	   a deprecated builtin type, as `byte`, is that function or
+	   global.  */
+	if (fc.mod && e->targs.empty ()
+	    && (e->name == "byte" || e->name == "isize" || e->name == "usize")
+	    && (fc.mod->fns.count (e->name) || find_global (fc.mod, e->name)))
+	  return false;
 	VType *t = lookup_type_name ("", e->name, ctx, e->loc, true);
 	if (!t)
 	  return false;
@@ -6210,7 +6217,30 @@ lower_sizeof (FnCtx &fc, Expr *e)
     return Value (build_int_cst (gcc_type (bt.u32),
 				 strip_parens (e->a)->name.size () + 1),
 		  bt.u32);
-  if (e->type)
+  /* A variable or a constant named like a type, as a global `byte`, is
+     the variable, as with the official compiler.  */
+  if (e->type && e->type->kind == TR_NAME && e->type->mod.empty ()
+      && e->type->args.empty ()
+      && (fc.lookup_var (e->type->name)
+	  || (fc.mod && (find_global (fc.mod, e->type->name)
+			 || find_const (fc.mod, e->type->name)))))
+    {
+      Expr id;
+      id.kind = E_IDENT;
+      id.name = e->type->name;
+      id.loc = e->loc;
+      fc.push_stmts ();
+      bool saved = fc.discard;
+      fc.discard = true;
+      Value v = lower_expr (fc, &id);
+      fc.discard = saved;
+      fc.pop_stmts ();
+      if (v.ok ())
+	t = v.type;
+    }
+  if (t)
+    ;
+  else if (e->type)
     t = fc.resolve (e->type);
   else
     {
