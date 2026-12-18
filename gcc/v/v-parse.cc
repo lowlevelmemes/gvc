@@ -216,6 +216,7 @@ private:
   Expr *parse_comptime_match ();
   Expr *comptime_match_cond (Expr *subject, MatchBranch &br);
   void skip_braced ();
+  bool keyword_call_p () const;
   bool typed_fixed_lit_ahead ();
   Expr *parse_typed_fixed_lit ();
   Expr *parse_select_expr ();
@@ -2067,6 +2068,23 @@ Parser::type_then_brace (size_t i) const
 			       || toks_[i].kind == T_LPAREN);
 }
 
+/* Whether the current keyword, `lock` or `rlock`, names a function that
+   is called, `lock(x)` or `lock[T](x)`: a `(` or `[` right after it, as
+   the official compiler has it.  */
+
+bool
+Parser::keyword_call_p () const
+{
+  if (pos_ + 1 >= toks_.size ())
+    return false;
+  const Token &k = toks_[pos_], &n = toks_[pos_ + 1];
+  size_t len = k.kind == K_RLOCK ? 5 : 4;
+  return (n.kind == T_LPAREN || n.kind == T_LBRACKET)
+	 && LOCATION_LINE (n.loc) == LOCATION_LINE (k.loc)
+	 && (size_t) LOCATION_COLUMN (n.loc)
+	    == (size_t) LOCATION_COLUMN (k.loc) + len;
+}
+
 bool
 Parser::looks_like_for_in () const
 {
@@ -2074,7 +2092,8 @@ Parser::looks_like_for_in () const
   size_t i = pos_;
   if (toks_[i].kind == K_MUT)
     i++;
-  if (toks_[i].kind != T_NAME)
+  /* `type`, as with the official compiler, may name a variable.  */
+  if (toks_[i].kind != T_NAME && toks_[i].kind != K_TYPE)
     return false;
   i++;
   if (toks_[i].kind == K_IN)
@@ -2084,7 +2103,7 @@ Parser::looks_like_for_in () const
   i++;
   if (toks_[i].kind == K_MUT)
     i++;
-  if (toks_[i].kind != T_NAME)
+  if (toks_[i].kind != T_NAME && toks_[i].kind != K_TYPE)
     return false;
   i++;
   return toks_[i].kind == K_IN;
@@ -2635,6 +2654,11 @@ Parser::parse_stmt ()
       break;
     case K_LOCK:
     case K_RLOCK:
+      if (keyword_call_p ())
+	{
+	  toks_[pos_].kind = T_NAME;
+	  break;
+	}
       return parse_lock_stmt ();
     case K_ASM:
       return parse_asm ();
@@ -4285,6 +4309,11 @@ Parser::parse_primary ()
       return parse_select_expr ();
     case K_LOCK:
     case K_RLOCK:
+      if (keyword_call_p ())
+	{
+	  toks_[pos_].kind = T_NAME;
+	  return parse_primary ();
+	}
       {
 	Stmt *s = parse_lock_stmt ();
 	return s->expr;
