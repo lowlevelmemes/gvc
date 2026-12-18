@@ -101,6 +101,81 @@ target_arch_name ()
   return "unknown";
 }
 
+/* Whether the program spawns threads, as the official compiler takes it
+   for `$if threads`: whether its functions have `spawn` or `go`.  */
+
+static bool expr_spawns (Expr *e);
+
+static bool
+block_spawns (Block *b)
+{
+  if (!b)
+    return false;
+  for (Stmt *s : b->stmts)
+    {
+      if (!s)
+	continue;
+      for (Expr *x : s->lhs)
+	if (expr_spawns (x))
+	  return true;
+      for (Expr *x : s->rhs)
+	if (expr_spawns (x))
+	  return true;
+      if (expr_spawns (s->expr) || expr_spawns (s->msg))
+	return true;
+      Block tmp;
+      for (Stmt *x : { s->init, s->post, s->else_stmt })
+	if (x)
+	  tmp.stmts.push_back (x);
+      if (block_spawns (&tmp) || block_spawns (s->body))
+	return true;
+    }
+  return false;
+}
+
+static bool
+expr_spawns (Expr *e)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_SPAWN)
+    return true;
+  if (e->kind == E_FN_LIT && e->fn && block_spawns (e->fn->body))
+    return true;
+  if (expr_spawns (e->a) || expr_spawns (e->b) || expr_spawns (e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (expr_spawns (x))
+      return true;
+  if (block_spawns (e->block))
+    return true;
+  for (auto &br : e->ifs)
+    if (expr_spawns (br.cond) || block_spawns (br.body))
+      return true;
+  for (auto &br : e->matches)
+    if (block_spawns (br.body))
+      return true;
+  for (auto &br : e->selects)
+    {
+      Block tmp;
+      if (br.stmt)
+	tmp.stmts.push_back (br.stmt);
+      if (block_spawns (&tmp) || block_spawns (br.body))
+	return true;
+    }
+  return false;
+}
+
+static bool
+program_spawns ()
+{
+  for (Module *m : comp.module_order)
+    for (FnInfo *f : m->all_fns)
+      if (f->decl && !f->generic_of && block_spawns (f->decl->body))
+	return true;
+  return false;
+}
+
 /* Whether libv makes the thunks of closures for the target (see
    V_CLOSURE_THUNKS in libv/runtime/v.h), which then need no memory that
    is writable and executable.  */
@@ -199,7 +274,7 @@ comptime_ident_true (const std::string &n, bool is_custom)
   if (n == "no_bounds_checking")
     return !flag_bounds_check;
   if (n == "threads")
-    return true;
+    return program_spawns ();
   if (n == "gcboehm" || n == "gcboehm_full")
     return !opts.freestanding && flag_v_gc_mode == 0;
   if (n == "no_main")
