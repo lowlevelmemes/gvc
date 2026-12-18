@@ -743,6 +743,137 @@ eval_comptime_compare (FnCtx &fc, Expr *e)
   return -1;
 }
 
+/* What comptime_list_type gives for a name of no type.  */
+
+static TypeRef
+make_no_type_ref ()
+{
+  TypeRef r;
+  r.kind = TR_NAME;
+  return r;
+}
+
+static TypeRef no_type_ref = make_no_type_ref ();
+
+/* The type that X, an element of the list of `T in [...]' in a
+   compile-time condition, names, if it names one: a type, or a group of
+   types such as `$int'.  */
+
+static TypeRef *
+comptime_list_type (FnCtx &fc, Expr *x)
+{
+  switch (x->kind)
+    {
+    case E_TYPE:
+      return x->type;
+    case E_COMPTIME_CALL:
+      if (x->args.empty ())
+	{
+	  TypeRef *t = new TypeRef ();
+	  t->kind = TR_NAME;
+	  t->loc = x->loc;
+	  t->name = "$" + x->name;
+	  return t;
+	}
+      return nullptr;
+    case E_IDENT:
+    case E_SELECTOR:
+      {
+	/* A bare `map' names no type that a type is, as with the official
+	   compiler (`$map' names the maps).  */
+	if (x->kind == E_IDENT && x->name == "map" && x->targs.empty ()
+	    && !fc.lookup_var (x->name))
+	  return &no_type_ref;
+	VType *vt = nullptr;
+	if (!is_type_expr (fc, x, &vt))
+	  return nullptr;
+	if (x->kind == E_SELECTOR && (!x->a || x->a->kind != E_IDENT))
+	  return nullptr;
+	TypeRef *t = new TypeRef ();
+	t->kind = TR_NAME;
+	t->loc = x->loc;
+	t->name = x->name;
+	if (x->kind == E_SELECTOR)
+	  t->mod = x->a->name;
+	else
+	  t->mod = x->mod;
+	t->args = x->targs;
+	return t;
+      }
+    case E_PREFIX:
+      if (x->op == T_AMP && x->a)
+	if (TypeRef *inner = comptime_list_type (fc, x->a))
+	  {
+	    TypeRef *t = new TypeRef ();
+	    t->kind = TR_PTR;
+	    t->loc = x->loc;
+	    t->elem = inner;
+	    return t;
+	  }
+      return nullptr;
+    default:
+      return nullptr;
+    }
+}
+
+/* The compile-time value of E, `a in [...]' or `a !in [...]': whether
+   the type of A is one of the listed types, or A one of the listed
+   values; -1 if it has none.  */
+
+static int
+eval_comptime_in (FnCtx &fc, Expr *e)
+{
+  std::vector<TypeRef *> types;
+  for (Expr *x : e->b->args)
+    if (TypeRef *t = comptime_list_type (fc, x))
+      types.push_back (t);
+  bool found = false;
+  if (!e->b->args.empty () && types.size () == e->b->args.size ())
+    {
+      VType *t = comptime_type_of (fc, e->a);
+      if (!t)
+	t = expr_type_quiet (fc, e->a);
+      for (TypeRef *tr : types)
+	found |= tr != &no_type_ref && type_matches (t, tr, fc);
+    }
+  else if (TypeRef *st = comptime_list_type (fc, e->a))
+    {
+      /* `$int in [a, b]', as `$match $int { a, b {' has it: whether the
+	 type of a listed value is the type, or one of the group.  */
+      for (Expr *x : e->b->args)
+	{
+	  VType *t = comptime_type_of (fc, x);
+	  if (!t)
+	    t = expr_type_quiet (fc, x);
+	  found |= st != &no_type_ref && type_matches (t, st, fc);
+	}
+    }
+  else
+    {
+      if (!comptime_operand_ok (fc, e->a))
+	return -1;
+      for (Expr *x : e->b->args)
+	{
+	  if (!comptime_operand_ok (fc, x))
+	    return -1;
+	  Expr eq = *e;
+	  eq.op = T_EQ;
+	  eq.b = x;
+	  bool saved = fc.ct_fold;
+	  fc.ct_fold = true;
+	  int r = eval_comptime_compare (fc, &eq);
+	  fc.ct_fold = saved;
+	  if (r < 0)
+	    {
+	      error_at (x->loc, "condition cannot be evaluated at compile time");
+	      return -1;
+	    }
+	  found |= r;
+	}
+    }
+  return found == (e->op == K_IN);
+}
+
 bool
 eval_comptime_cond (FnCtx &fc, Expr *e)
 {
@@ -761,6 +892,9 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	return eval_comptime_cond (fc, e->a) && eval_comptime_cond (fc, e->b);
       if (e->op == T_OR)
 	return eval_comptime_cond (fc, e->a) || eval_comptime_cond (fc, e->b);
+      if ((e->op == K_IN || e->op == T_NOT_IN) && e->b
+	  && e->b->kind == E_ARRAY_LIT)
+	return eval_comptime_in (fc, e) > 0;
       if (e->op == T_EQ || e->op == T_NE || e->op == T_LT || e->op == T_GT
 	  || e->op == T_LE || e->op == T_GE)
 	{
