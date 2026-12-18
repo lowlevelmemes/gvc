@@ -5114,7 +5114,11 @@ compile_files (unsigned n, const char **names)
   emit_module_init (m);
   emit_pending ();
 
-  if (m->path == "main")
+  /* A test file is a program of its own, also an internal test of
+     another module than main, which declares that module.  */
+  if (flag_v_test && m == comp.current)
+    emit_test_main (m);
+  else if (m->path == "main")
     {
       FnInfo *vmain = m->fns.count ("main") ? m->fns["main"] : nullptr;
       if (flag_v_test)
