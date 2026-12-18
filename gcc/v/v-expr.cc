@@ -630,6 +630,20 @@ sum_tag (tree s)
   return component (s, "_typ");
 }
 
+/* sum_payload and sum_tag, for the other parts of the front end.  */
+
+tree
+v_sum_payload (tree s, VType *sum, int idx)
+{
+  return sum_payload (s, sum, idx);
+}
+
+tree
+v_sum_tag (tree s)
+{
+  return sum_tag (s);
+}
+
 Value
 make_sum (VType *sum, int idx, tree payload)
 {

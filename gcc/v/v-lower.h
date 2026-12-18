@@ -431,6 +431,8 @@ Value lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc);
 bool call_borrowed_addr_p (Expr *e);
 bool fixed_array_ref_ok (FnCtx &fc, Expr *x);
 bool v_fn_may_keep_param (FnInfo *f, int idx);
+tree v_sum_payload (tree s, VType *sum, int idx);
+tree v_sum_tag (tree s);
 LocalVar *v_declare_local (FnCtx &fc, const std::string &name, VType *t,
 			   tree init, bool is_mut, location_t loc);
 Value lower_ident (FnCtx &fc, Expr *e, VType *expected);

@@ -2382,6 +2382,70 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       VType *rt0 = recv.type;
       while (unalias (rt0)->kind == TK_PTR)
 	rt0 = unalias (rt0)->elem;
+      /* In a branch of several variants of a sum, a method that each of
+	 them has is that of the variant held, as with the official
+	 compiler, rather than one of the sum.  */
+      std::string vpath;
+      const std::vector<int> *vset
+	= unalias (rt0)->kind == TK_SUM && expr_path (callee->a, vpath)
+	  ? fc.find_variant_set (vpath) : nullptr;
+      if (vset && vset->size () > 1)
+	{
+	  VType *st = unalias (rt0);
+	  const std::vector<VType *> &vs = sum_variants (st);
+	  std::vector<FnInfo *> ms;
+	  VType *ret = nullptr;
+	  for (int i : *vset)
+	    {
+	      VType *vt = i >= 0 && (size_t) i < vs.size () ? vs[i] : nullptr;
+	      FnInfo *vm = vt ? find_method (vt, mname, nullptr) : nullptr;
+	      if (vm)
+		resolve_fn (vm);
+	      if (!vm || !vm->ret
+		  || (ret && unalias (ret) != unalias (vm->ret)))
+		{
+		  ms.clear ();
+		  break;
+		}
+	      ret = vm->ret;
+	      ms.push_back (vm);
+	    }
+	  if (!ms.empty ())
+	    {
+	      Value sv = recv;
+	      while (unalias (sv.type)->kind == TK_PTR)
+		sv = deref (sv);
+	      tree s = sv.lvalue ? sv.t : save_to_tmp (fc, sv.t);
+	      bool has_ret = unalias (ret)->kind != TK_VOID;
+	      tree res = has_ret ? fc.tmp (gcc_type (ret)) : NULL_TREE;
+	      tree sw = build_panic ("the value is not one of the variants of "
+				     "its match branch any more", loc);
+	      for (size_t n = vset->size (); n-- > 0;)
+		{
+		  int i = (*vset)[n];
+		  Value pv (v_sum_payload (s, st, i), vs[i]);
+		  pv.lvalue = true;
+		  pv.is_mut = sv.is_mut;
+		  fc.push_stmts ();
+		  Value c = call_fn (fc, ms[n], &pv, e->args, loc, expected, e);
+		  if (c.ok () && c.t)
+		    fc.add (has_ret ? build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+					      fold_convert (TREE_TYPE (res),
+							    c.t))
+			    : c.t);
+		  tree body = fc.pop_stmts ();
+		  if (!c.ok ())
+		    return error_value ();
+		  sw = build3 (COND_EXPR, void_type_node,
+			       build2 (EQ_EXPR, boolean_type_node, v_sum_tag (s),
+				       build_int_cst (unsigned_type_node, i)),
+			       body, sw);
+		}
+	      fc.add (sw);
+	      return has_ret ? Value (res, ret)
+			     : Value (build_empty_stmt (loc), bt.void_);
+	    }
+	}
       FnInfo *m = find_method (rt0, mname, nullptr);
       if (m && !(unalias (rt0)->kind == TK_IFACE && !m->decl->body
 		 && m->recv == unalias (rt0)))
