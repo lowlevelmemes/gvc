@@ -3133,10 +3133,15 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	{
 	  if (!sorts_in_place_ok (fc, r, call, name))
 	    return error_value ();
-	  Value fv = lower_expr (fc, args[0]);
+	  /* The compare function takes two pointers to elements, which
+	     also gives a generic function literal its type arguments.  */
+	  VType *cft = fn_type ({ ptr_to (et), ptr_to (et) },
+				{ false, false }, bt.int_, false, false);
+	  Value fv = lower_expr (fc, args[0], cft);
+	  if (fv.ok ())
+	    fv = convert_to (fc, fv, cft, args[0]->loc);
 	  if (!fv.ok ())
 	    return fv;
-	  /* The compare function takes two pointers to elements.  */
 	  fc.add (build_call_n (rt ("__v_array_sort"), 3, addr_of (fc, r),
 				elem_size_tree (et),
 				fold_convert (ptr_type_node, fv.t)));
