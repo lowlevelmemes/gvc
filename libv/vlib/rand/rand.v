@@ -24,6 +24,7 @@ mut:
 	u32() u32
 	u64() u64
 	block_size() int
+	@[unsafe]
 	free()
 }
 
