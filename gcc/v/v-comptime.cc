@@ -1070,13 +1070,8 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
       if (n == "unaliased_typ")
 	return Value (type_index_cst (unalias (b.type)), bt.int_);
       if (n == "indirections")
-	{
-	  int k = 0;
-	  for (VType *x = unalias (b.type); x && x->kind == TK_PTR;
-	       x = unalias (x->elem))
-	    k++;
-	  return Value (build_int_cst (unsigned_char_type_node, k), bt.u8);
-	}
+	return Value (build_int_cst (unsigned_char_type_node,
+				     type_indirections (b.type)), bt.u8);
       if (n == "attributes")
 	return attribute_array (fc, b.field ? b.field->attrs : nullptr, loc);
     }

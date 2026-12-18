@@ -2437,6 +2437,21 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 /* The property NAME of the type T, as in typeof(x).NAME or T.NAME: set
    *R and return true if there is such a property.  */
 
+/* The references of T, through an option or a result, whose payload's
+   the official compiler counts.  */
+
+int
+type_indirections (VType *t)
+{
+  VType *x = unalias (t);
+  if (x && (x->kind == TK_OPTION || x->kind == TK_RESULT) && x->elem)
+    x = unalias (x->elem);
+  int n = 0;
+  for (; x && x->kind == TK_PTR; x = unalias (x->elem))
+    n++;
+  return n;
+}
+
 static bool
 type_property (VType *t, const std::string &name, Value *r)
 {
@@ -2454,13 +2469,7 @@ type_property (VType *t, const std::string &name, Value *r)
   else if (VType *mt = type_meta (t, name))
     *r = idx_of (mt);
   else if (name == "indirections")
-    {
-      int n = 0;
-      for (VType *x = unalias (t); x && x->kind == TK_PTR;
-	   x = unalias (x->elem))
-	n++;
-      *r = Value (isize_cst (n), bt.int_);
-    }
+    *r = Value (isize_cst (type_indirections (t)), bt.int_);
   else
     return false;
   return true;
@@ -3226,6 +3235,27 @@ lower_lvalue (FnCtx &fc, Expr *e)
       }
     case E_INDEX:
       return apply_smartcast (fc, e, lower_index (fc, e, true));
+    case E_PREFIX:
+      /* `*b? = v` of a reference B to an option: `(*b)? = v`, as with
+	 the official compiler.  */
+      if (e->op == T_STAR && e->a->kind == E_OR && e->a->or_kind != OR_BLOCK
+	  && e->a->a)
+	{
+	  VType *rt0 = expr_type_quiet (fc, e->a->a);
+	  VType *ru = rt0 ? unalias (rt0) : nullptr;
+	  if (ru && ru->kind == TK_PTR
+	      && unalias (ru->elem)->kind == TK_OPTION)
+	    {
+	      Expr *d = new_expr (E_PREFIX, e->loc);
+	      d->op = T_STAR;
+	      d->a = e->a->a;
+	      Expr *o = new_expr (E_OR, e->a->loc);
+	      *o = *e->a;
+	      o->a = d;
+	      return lower_lvalue (fc, o);
+	    }
+	}
+      return lower_expr (fc, e);
     case E_OR:
       {
 	/* `x?` of an option X that a variable or a field holds is its
@@ -3458,7 +3488,14 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
       t = fold_build1 (TRUTH_NOT_EXPR, boolean_type_node, t);
     return Value (t, bt.bool_);
   };
-  /* none comparisons.  */
+  /* none comparisons, also of a reference to an option, which compares
+     the option, as with the official compiler.  */
+  if (ta->kind == TK_PTR && unalias (ta->elem)->kind == TK_OPTION
+      && tb->kind == TK_NONE)
+    return build_eq (fc, deref (a), b, loc, ne);
+  if (tb->kind == TK_PTR && unalias (tb->elem)->kind == TK_OPTION
+      && ta->kind == TK_NONE)
+    return build_eq (fc, a, deref (b), loc, ne);
   if (ta->kind == TK_OPTION && tb->kind == TK_NONE)
     {
       tree o = save_to_tmp (fc, a.t);
@@ -3472,6 +3509,22 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   if (ta->kind == TK_NIL || tb->kind == TK_NIL)
     {
       Value x = ta->kind == TK_NIL ? b : a;
+      /* An optional reference is nil when it is none, as with the
+	 official compiler, or holds a null reference.  */
+      VType *xu = unalias (x.type);
+      if (xu->kind == TK_OPTION && unalias (xu->elem)->kind == TK_PTR)
+	{
+	  tree o = save_to_tmp (fc, x.t);
+	  return res (build2 (TRUTH_ORIF_EXPR, boolean_type_node,
+			      build2 (NE_EXPR, boolean_type_node,
+				      opt_state (o),
+				      build_zero_cst (TREE_TYPE
+						      (opt_state (o)))),
+			      build2 (EQ_EXPR, boolean_type_node,
+				      fold_convert (ptr_type_node,
+						    opt_data (o)),
+				      null_pointer_node)));
+	}
       if (unalias (x.type)->kind == TK_IFACE)
 	{
 	  tree o = save_to_tmp (fc, x.t);
@@ -4648,6 +4701,25 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
       }
     case T_STAR:
       {
+	/* As with the official compiler, `*b?` of a reference B to an
+	   option is `(*b)?`.  */
+	if (e->a->kind == E_OR && e->a->or_kind != OR_BLOCK && e->a->a)
+	  {
+	    VType *rt0 = expr_type_quiet (fc, e->a->a);
+	    VType *ru = rt0 ? unalias (rt0) : nullptr;
+	    if (ru && ru->kind == TK_PTR
+		&& (unalias (ru->elem)->kind == TK_OPTION
+		    || unalias (ru->elem)->kind == TK_RESULT))
+	      {
+		Expr *d = new_expr (E_PREFIX, e->loc);
+		d->op = T_STAR;
+		d->a = e->a->a;
+		Expr *o = new_expr (E_OR, e->a->loc);
+		*o = *e->a;
+		o->a = d;
+		return lower_expr (fc, o, expected);
+	      }
+	  }
 	Value v = lower_expr (fc, e->a);
 	if (!v.ok ())
 	  return v;

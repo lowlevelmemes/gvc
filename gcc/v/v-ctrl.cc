@@ -1109,6 +1109,14 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   if (x->kind == E_INDEX && x->b && x->b->kind == E_RANGE
       && t->kind != TK_OPTION && t->kind != TK_RESULT)
     return v;
+  /* `x?` or `x or {}` of an option that a smart cast narrows to its value,
+     after `x != none`: the value, as with the official compiler.  */
+  std::string cpath;
+  if (t->kind != TK_OPTION && t->kind != TK_RESULT && expr_path (x, cpath))
+    if (const SmartCast *c = fc.find_cast (cpath))
+      if (unalias (c->from)->kind == TK_OPTION
+	  || unalias (c->from)->kind == TK_RESULT)
+	return v;
   if (t->kind != TK_OPTION && t->kind != TK_RESULT)
     {
       if (e->or_kind == OR_BLOCK)

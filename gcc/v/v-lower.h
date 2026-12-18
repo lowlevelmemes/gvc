@@ -385,6 +385,7 @@ bool first_last_call (Expr *e);
 bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);
 Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
 VType *expr_type_quiet (FnCtx &fc, Expr *e);
+int type_indirections (VType *t);
 Expr *strip_parens (Expr *e);
 void infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a,
 		     Value &b);
