@@ -1398,6 +1398,38 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return Value (v.t, to);
 	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	}
+      /* An option that is a variant of the sum of an option is that
+	 variant, as with the official compiler, also where it is none.  */
+      if (f->kind == TK_OPTION && t->elem && unalias (t->elem)->kind == TK_SUM
+	  && sum_variant_index (unalias (t->elem), v.type) >= 0)
+	return wrap_option (fc, v, to, loc);
+      /* An option of a variant of a sum, or of a type that implements an
+	 interface, is an option of the sum or the interface, as with the
+	 official compiler.  */
+      if (f->kind == TK_OPTION && f->elem && t->elem
+	  && ((unalias (t->elem)->kind == TK_SUM
+	       && sum_variant_index (unalias (t->elem), f->elem) >= 0)
+	      || (unalias (t->elem)->kind == TK_IFACE
+		  && unalias (f->elem)->kind != TK_IFACE
+		  && type_implements (f->elem, unalias (t->elem)))))
+	{
+	  tree o = save_to_tmp (fc, v.t);
+	  tree res = fc.tmp (gt);
+	  fc.push_stmts ();
+	  Value pv = convert_to (fc, Value (opt_data (o), f->elem), to, loc,
+				 ctx);
+	  if (pv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, gt, res, pv.t));
+	  tree some = fc.pop_stmts ();
+	  if (!pv.ok ())
+	    return error_value ();
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+				  build_int_cst (unsigned_char_type_node, 0)),
+			  some,
+			  build2 (MODIFY_EXPR, gt, res, option_none (to).t)));
+	  return Value (res, to);
+	}
       if (f->kind == TK_OPTION)
 	break;
       if (f->kind == TK_IFACE && f == unalias (bt.ierror)
