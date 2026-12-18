@@ -509,7 +509,7 @@ __v_fmt_int (int64_t v, int is_signed, int base, int upper, v_int width,
       *--p = '-';
       sign_len = 1;
     }
-  else if ((flags & 4) && is_signed && base == 10)
+  else if ((flags & 4) && base == 10)
     {
       *--p = '+';
       sign_len = 1;
@@ -551,7 +551,7 @@ __v_fmt_int128 (unsigned __int128 v, int is_signed, int base, int upper,
       *--p = '-';
       sign_len = 1;
     }
-  else if ((flags & 4) && is_signed && base == 10)
+  else if ((flags & 4) && base == 10)
     {
       *--p = '+';
       sign_len = 1;
