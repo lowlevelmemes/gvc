@@ -810,6 +810,45 @@ recast_iface (FnCtx &fc, tree v, VType *iface)
   return build_constructor (gt, ce);
 }
 
+bool
+nested_variant_path (VType *sum, VType *t, VariantPath &out)
+{
+  VType *us = unalias (sum);
+  if (us->kind != TK_SUM || out.size () > 8)
+    return false;
+  int i = sum_variant_index (us, t);
+  if (i >= 0)
+    {
+      out.push_back (std::make_pair (us, i));
+      return true;
+    }
+  const std::vector<VType *> &vs = sum_variants (us);
+  for (size_t k = 0; k < vs.size (); k++)
+    if (vs[k] && unalias (vs[k])->kind == TK_SUM && unalias (vs[k]) != us)
+      {
+	out.push_back (std::make_pair (us, (int) k));
+	if (nested_variant_path (vs[k], t, out))
+	  return true;
+	out.pop_back ();
+      }
+  return false;
+}
+
+tree
+nested_variant_test (tree s, const VariantPath &path)
+{
+  tree cond = NULL_TREE;
+  for (size_t k = 0; k < path.size (); k++)
+    {
+      tree c = build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+		       build_int_cst (unsigned_type_node, path[k].second));
+      cond = cond ? build2 (TRUTH_ANDIF_EXPR, boolean_type_node, cond, c) : c;
+      if (k + 1 < path.size ())
+	s = sum_payload (s, path[k].first, path[k].second);
+    }
+  return cond;
+}
+
 Value
 narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx)
 {
@@ -5202,6 +5241,16 @@ lower_is (FnCtx &fc, Expr *e)
 	     with the official compiler.  */
 	  if (idx < 0 && through_ref && unalias (t)->kind == TK_PTR)
 	    idx = sum_variant_index (vt, unalias (t)->elem);
+	  /* A variant of a variant that is a sum itself.  */
+	  VariantPath np;
+	  if (idx < 0 && nested_variant_path (vt, t, np))
+	    {
+	      tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
+	      tree c = nested_variant_test (s, np);
+	      if (e->flag)
+		c = build1 (TRUTH_NOT_EXPR, boolean_type_node, c);
+	      return Value (c, bt.bool_);
+	    }
 	  if (idx < 0)
 	    {
 	      error_at (e->loc, "%qs is not a variant of %qs",

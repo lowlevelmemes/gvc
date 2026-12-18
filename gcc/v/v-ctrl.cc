@@ -208,6 +208,18 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 	}
       if (to && unalias (to)->kind == TK_VOID)
 	return;
+      VariantPath np;
+      if (us->kind == TK_SUM && variant < 0 && to
+	  && nested_variant_path (us, to, np))
+	{
+	  /* A variant of a variant that is a sum itself: narrow through
+	     it.  */
+	  for (size_t k = 0; k < np.size (); k++)
+	    push_cast (fc, cond->a, np[k].first,
+		       k + 1 < np.size () ? np[k + 1].first : to,
+		       np[k].second);
+	  return;
+	}
       push_cast (fc, cond->a, unalias (st)->kind == TK_PTR
 			      ? unalias (st)->elem : st, to, variant);
       return;
@@ -652,7 +664,15 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	  {
 	    VType *t = nullptr;
 	    int variant = -1;
+	    VariantPath np;
 	    if (type_pattern (fc, br.patterns[0], subj.type, &t, &variant)
+		&& t && unalias (t)->kind != TK_VOID && variant < 0
+		&& st->kind == TK_SUM && nested_variant_path (st, t, np))
+	      for (size_t k = 0; k < np.size (); k++)
+		push_cast (fc, e->a, np[k].first,
+			   k + 1 < np.size () ? np[k + 1].first : t,
+			   np[k].second);
+	    else if (type_pattern (fc, br.patterns[0], subj.type, &t, &variant)
 		&& t && unalias (t)->kind != TK_VOID)
 	      {
 		push_cast (fc, e->a, unalias (subj.type), t, variant);
@@ -676,6 +696,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     tree cond = NULL_TREE;
     VType *cast_to = nullptr;
     int cast_variant = -1;
+    VariantPath nested_cast;
+    VType *nested_to = nullptr;
     std::vector<int> branch_variants;
     for (Expr *p : br.patterns)
       {
@@ -693,7 +715,20 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	    int nsum_idx = -1;
 	    Value nsum = st->kind == TK_SUM ? Value ()
 			 : narrowed_sum (fc, e->a, t, &nsum_idx);
-	    if (st->kind == TK_SUM)
+	    VariantPath np;
+	    if (st->kind == TK_SUM && variant < 0
+		&& nested_variant_path (st, t, np))
+	      {
+		/* A variant of a variant that is a sum itself.  */
+		c = nested_variant_test (s, np);
+		if (br.patterns.size () == 1)
+		  {
+		    nested_cast = np;
+		    nested_to = t;
+		  }
+		t = bt.void_;
+	      }
+	    else if (st->kind == TK_SUM)
 	      {
 		if (variant < 0)
 		  {
@@ -801,6 +836,10 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	if (expr_path (e->a, path))
 	  fc.scopes.back ().variant_sets[path] = branch_variants;
       }
+    for (size_t k = 0; k < nested_cast.size (); k++)
+      push_cast (fc, e->a, nested_cast[k].first,
+		 k + 1 < nested_cast.size () ? nested_cast[k + 1].first
+		 : nested_to, nested_cast[k].second);
     if (cast_to && unalias (cast_to)->kind != TK_VOID)
       {
 	/* A named variant binds its payload to a name, and leaves the

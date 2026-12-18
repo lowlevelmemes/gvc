@@ -373,6 +373,15 @@ Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
    tests the sum's tag.  Otherwise a value that is not ok.  */
 Value narrowed_sum (FnCtx &fc, Expr *e, VType *t, int *idx);
 
+/* The variants by which the sum SUM holds T, through variants that are
+   sums themselves, as the official compiler looks through them: the
+   sums and the indexes of their variants, outermost first.  */
+typedef std::vector<std::pair<VType *, int> > VariantPath;
+bool nested_variant_path (VType *sum, VType *t, VariantPath &out);
+
+/* Whether the sum S holds what PATH leads to.  */
+tree nested_variant_test (tree s, const VariantPath &path);
+
 Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
