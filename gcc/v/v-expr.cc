@@ -4448,16 +4448,50 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
       /* As with the official V compiler, == and != on references to
 	 structs compare what they refer to, but for immutable reference
 	 parameters and receivers, which compare by address, as V's
-	 documentation says; index(), `in` and the equality of arrays
-	 compare references by address.  */
+	 documentation says, and addresses taken with `&`; index(), `in`
+	 and the equality of arrays compare references by address.  */
       VType *ta = unalias (a.type), *tb = unalias (b.type);
+      /* An address taken with `&` of a place compares as an address.  */
+      auto taken = [] (const Value &v) {
+	Expr *x = strip_parens (v.src);
+	return x && x->kind == E_PREFIX && x->op == T_AMP && x->a
+	       && strip_parens (x->a)->kind != E_STRUCT_INIT;
+      };
       if (ta->kind == TK_PTR && tb->kind == TK_PTR && ta->elem && tb->elem
 	  && unalias (ta->elem)->kind == TK_STRUCT
 	  && unalias (ta->elem) == unalias (tb->elem)
-	  && !a.ref_param && !b.ref_param
+	  && !a.ref_param && !b.ref_param && !taken (a) && !taken (b)
 	  && !integer_zerop (tree_strip_nop_conversions (a.t))
 	  && !integer_zerop (tree_strip_nop_conversions (b.t)))
-	return build_eq (fc, deref (a), deref (b), loc, op == T_NE);
+	{
+	  /* Nil safely, as with the official compiler: what references
+	     refer to is compared only when neither is nil.  */
+	  Value da = a, db = b;
+	  da.t = save_to_tmp (fc, a.t);
+	  db.t = save_to_tmp (fc, b.t);
+	  tree bty = gcc_type (bt.bool_);
+	  tree r = fc.tmp (bty);
+	  fc.push_stmts ();
+	  Value veq = build_eq (fc, deref (da), deref (db), loc, op == T_NE);
+	  if (veq.ok ())
+	    fc.add (build2 (MODIFY_EXPR, bty, r, fold_convert (bty, veq.t)));
+	  tree vals = fc.pop_stmts ();
+	  if (!veq.ok ())
+	    return veq;
+	  tree ptrs = build2 (MODIFY_EXPR, bty, r,
+			      fold_convert (bty,
+					    build2 (op == T_NE ? NE_EXPR
+						    : EQ_EXPR,
+						    boolean_type_node, da.t,
+						    db.t)));
+	  tree both = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			      build2 (NE_EXPR, boolean_type_node, da.t,
+				      build_int_cst (TREE_TYPE (da.t), 0)),
+			      build2 (NE_EXPR, boolean_type_node, db.t,
+				      build_int_cst (TREE_TYPE (db.t), 0)));
+	  fc.add (build3 (COND_EXPR, void_type_node, both, vals, ptrs));
+	  return Value (r, bt.bool_);
+	}
       return build_eq (fc, a, b, loc, op == T_NE);
     }
   VType *ta = unalias (a.type), *tb = unalias (b.type);

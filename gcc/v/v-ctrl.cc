@@ -3836,6 +3836,10 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
       lv->is_param = true;
       if (is_mut)
 	lv->is_ref = true;
+      /* An immutable reference parameter of a function literal compares
+	 by address, as that of a function does.  */
+      lv->ref_param = fd && !is_mut && ptypes[i]
+		      && unalias (ptypes[i])->kind == TK_PTR;
     }
   DECL_ARGUMENTS (fndecl) = parms;
   if (env_type)
