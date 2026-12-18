@@ -1233,11 +1233,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 					fold_convert (ptr_type_node,
 						      component (s, "_itab")),
 					null_pointer_node),
-				build2 (EQ_EXPR, boolean_type_node,
-					build_simple_mem_ref (itab),
-					fold_convert (ptr_type_node,
-						      build_fold_addr_expr
-						      (typeinfo_decl (ct)))));
+				iface_holds_type (build_simple_mem_ref (itab),
+						  ct));
 		  }
 	      }
 	    if (br.patterns.size () == 1)

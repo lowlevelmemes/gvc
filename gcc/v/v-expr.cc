@@ -1096,6 +1096,17 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       return error_value ();
     }
   (void) concrete;
+  /* As with the official compiler, a struct literal of an alias is one
+     of the struct that it names, which an interface holds when it
+     implements the interface too: `Val(Null{})` for `NullAlias{}`.  */
+  if (decl_t->kind == TK_ALIAS && !is_ptr && v.src
+      && v.src->kind == E_STRUCT_INIT)
+    {
+      VType *base = unalias (decl_t);
+      if (base->kind != TK_PTR && base->kind != TK_IFACE
+	  && type_implements (base, ui))
+	decl_t = base;
+    }
   tree obj;
   if (is_ptr)
     obj = fold_convert (ptr_type_node, v.t);
@@ -1777,6 +1788,28 @@ rechecked (tree place, tree cond, const std::string &msg)
 				       check, addr));
 }
 
+/* Whether TI, the type information of what an interface holds, is that
+   of CT, or of an alias of the type that CT is or names, or of the type
+   that CT names: as with the official compiler, an interface holding a
+   value of an alias is a value of the type that it names, and the other
+   way round.  */
+
+tree
+iface_holds_type (tree ti, VType *ct)
+{
+  tree r = build2 (EQ_EXPR, boolean_type_node, ti,
+		   fold_convert (ptr_type_node,
+				 build_fold_addr_expr (typeinfo_decl (ct))));
+  VType *u = unalias (ct);
+  if (u->kind != TK_IFACE && u->kind != TK_PTR && u->kind != TK_VOID)
+    r = build2 (TRUTH_ORIF_EXPR, boolean_type_node, r,
+		build2 (EQ_EXPR, boolean_type_node, typeinfo_base (ti),
+			fold_convert (ptr_type_node,
+				      build_fold_addr_expr
+					(typeinfo_decl (u)))));
+  return r;
+}
+
 Value
 smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
 {
@@ -1820,10 +1853,7 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
 			      build2 (NE_EXPR, boolean_type_node,
 				      fold_convert (ptr_type_node, itab),
 				      null_pointer_node),
-			      build2 (EQ_EXPR, boolean_type_node, ti,
-				      fold_convert (ptr_type_node,
-						    build_fold_addr_expr
-						      (typeinfo_decl (ct)))));
+			      iface_holds_type (ti, ct));
 	  obj = rechecked (obj, cond, "smart cast to " + target->name
 				      + " no longer holds: the value was "
 				      "replaced");
@@ -3267,6 +3297,12 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	  fc.type_only--;
 	  bool lit = a->a->kind == E_INT;
 	  t = lit ? v.type : default_literal (v).type;
+	  /* A struct literal of an alias is one of the struct that it
+	     names, as with the official compiler.  */
+	  if (v.ok () && t->kind == TK_ALIAS
+	      && unalias (t)->kind == TK_STRUCT
+	      && strip_parens (a->a)->kind == E_STRUCT_INIT)
+	    t = unalias (t);
 	}
       if (is_error (t))
 	return error_value ();
@@ -6438,9 +6474,7 @@ lower_is (FnCtx &fc, Expr *e)
 	  tree itab = fold_convert (build_pointer_type (ptr_type_node),
 				    component (o, "_itab"));
 	  tree ti = build_simple_mem_ref (itab);
-	  tree want = build_fold_addr_expr (typeinfo_decl (ct));
-	  r = build2 (EQ_EXPR, boolean_type_node, ti,
-		      fold_convert (ptr_type_node, want));
+	  r = iface_holds_type (ti, ct);
 	  tree nil = build2 (EQ_EXPR, boolean_type_node,
 			     fold_convert (ptr_type_node,
 					   component (o, "_itab")),
@@ -6531,10 +6565,19 @@ lower_as (FnCtx &fc, Expr *e)
       tree call = build_call_n (rt ("__v_panic_as"), 2, held,
 				build_v_string (qualified_type_name (t)));
       SET_EXPR_LOCATION (call, e->loc);
-      fc.add (build3 (COND_EXPR, void_type_node,
-		      build2 (NE_EXPR, boolean_type_node, sum_tag (s),
-			      build_int_cst (unsigned_type_node, idx)),
-		      call, build_empty_stmt (e->loc)));
+      /* As with the official compiler, a variant that is an alias of the
+	 type, or the type that the alias names, is one too, which `is`
+	 and `match` tell apart.  */
+      tree differs = build2 (NE_EXPR, boolean_type_node, sum_tag (s),
+			     build_int_cst (unsigned_type_node, idx));
+      for (size_t k = 0; k < vs.size (); k++)
+	if ((int) k != idx && vs[k] && vs[idx]
+	    && unalias (vs[k]) == unalias (vs[idx]))
+	  differs = build2 (TRUTH_ANDIF_EXPR, boolean_type_node, differs,
+			    build2 (NE_EXPR, boolean_type_node, sum_tag (s),
+				    build_int_cst (unsigned_type_node, k)));
+      fc.add (build3 (COND_EXPR, void_type_node, differs, call,
+		      build_empty_stmt (e->loc)));
       tree p = sum_payload (s, vt, idx);
       if (!p)
 	return Value (build_empty_stmt (e->loc), t);
@@ -6564,17 +6607,16 @@ lower_as (FnCtx &fc, Expr *e)
       tree itab = fold_convert (build_pointer_type (ptr_type_node),
 				component (o, "_itab"));
       tree ti = build_simple_mem_ref (itab);
-      tree want = fold_convert (ptr_type_node,
-				build_fold_addr_expr (typeinfo_decl (ct)));
       /* Name the type that the interface holds, as V does.  */
       tree call = build_call_n (rt ("__v_panic_as_iface"), 2,
 				fold_convert (ptr_type_node,
 					      component (o, "_itab")),
 				build_v_string (qualified_type_name (ct)));
       SET_EXPR_LOCATION (call, e->loc);
-      fc.add (build3 (COND_EXPR, void_type_node,
-		      build2 (NE_EXPR, boolean_type_node, ti, want),
-		      call, build_empty_stmt (e->loc)));
+      tree differs = build1 (TRUTH_NOT_EXPR, boolean_type_node,
+			     iface_holds_type (ti, ct));
+      fc.add (build3 (COND_EXPR, void_type_node, differs, call,
+		      build_empty_stmt (e->loc)));
       SmartCast c;
       c.from = v.type;
       c.to = t;
@@ -6712,6 +6754,11 @@ lower_typeof (FnCtx &fc, Expr *e)
       if (v.ok () && v.type->kind == TK_FLOAT_LIT)
 	return Value (build_v_string ("float literal"), bt.string);
       t = default_literal (v).type;
+      /* A struct literal of an alias is one of the struct that it names,
+	 as with the official compiler.  */
+      if (v.ok () && t->kind == TK_ALIAS && unalias (t)->kind == TK_STRUCT
+	  && strip_parens (e->a)->kind == E_STRUCT_INIT)
+	t = unalias (t);
     }
   if (is_error (t))
     return error_value ();

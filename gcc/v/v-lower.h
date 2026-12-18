@@ -527,6 +527,8 @@ extern std::set<Expr *> bound_mut_ref_sites;
 
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
+tree typeinfo_base (tree ti);
+tree iface_holds_type (tree ti, VType *ct);
 tree itab_decl (VType *concrete, VType *iface);
 tree str_fn_decl (VType *t);
 tree eq_fn_decl (VType *t);

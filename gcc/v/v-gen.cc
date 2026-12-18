@@ -142,8 +142,19 @@ typeinfo_type ()
 			{ "is_iface", v_int_type () },
 			{ "str", ptr_type_node },
 			{ "qname", gcc_string_type () },
-			{ "eq", ptr_type_node } });
+			{ "eq", ptr_type_node },
+			{ "base", ptr_type_node } });
   return t;
+}
+
+/* The type information of the type that TI, the type information of an
+   alias, names; TI itself for other types.  */
+
+tree
+typeinfo_base (tree ti)
+{
+  tree p = fold_convert (build_pointer_type (typeinfo_type ()), ti);
+  return component (build_simple_mem_ref (p), "base");
 }
 
 static std::map<VType *, tree> typeinfos;
@@ -647,6 +658,13 @@ typeinfo_decl (VType *t)
   CONSTRUCTOR_APPEND_ELT (ce, f, string_entry (qualified_type_name (t)));
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ce, f, eqfn);
+  /* The type information of the type that an alias names, which an
+     interface holding a value of either matches; that of the type
+     itself for others.  */
+  f = DECL_CHAIN (f);
+  tree base = t->kind == TK_ALIAS && u != t ? typeinfo_decl (u) : var;
+  CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (ptr_type_node,
+					       build_fold_addr_expr (base)));
   DECL_INITIAL (var) = build_constructor (ti_t, ce);
   add_global_decl (var);
   return var;

@@ -95,6 +95,7 @@ typedef struct v_typeinfo
   void *str;
   v_string qname;		/* With its module, for messages.  */
   void *eq;			/* bool (*) (void *, void *), or null.  */
+  const struct v_typeinfo *base; /* That of what an alias names.  */
 } v_typeinfo;
 
 #define V_NORETURN __attribute__ ((__noreturn__))
