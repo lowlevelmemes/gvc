@@ -805,6 +805,23 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     if (br.is_else || last_exhaustive)
       {
 	fc.push_scope ();
+	/* The last branch of several variants narrows the subject to them
+	   too, for the fields that they share.  */
+	if (last_exhaustive && type_match && st->kind == TK_SUM
+	    && br.patterns.size () > 1)
+	  {
+	    std::vector<int> vars;
+	    for (Expr *p : br.patterns)
+	      {
+		VType *t = nullptr;
+		int variant = -1;
+		if (type_pattern (fc, p, subj.type, &t, &variant) && variant >= 0)
+		  vars.push_back (variant);
+	      }
+	    std::string path;
+	    if (vars.size () == br.patterns.size () && expr_path (e->a, path))
+	      fc.scopes.back ().variant_sets[path] = vars;
+	  }
 	if (last_exhaustive && type_match && br.patterns.size () == 1)
 	  {
 	    VType *t = nullptr;
