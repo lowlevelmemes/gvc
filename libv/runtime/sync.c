@@ -342,6 +342,23 @@ __v_mutex_runlock (void *p)
   g_mutex_unlock (m->mtx);
 }
 
+/* Release the write lock, or a read lock if the mutex is not locked for
+   writing, as pthread_rwlock_unlock does (RwMutex.unlock).  */
+
+void
+__v_mutex_unlock_any (void *p)
+{
+  v_rwmutex *m = (v_rwmutex *) p;
+  g_mutex_lock (m->mtx);
+  if (m->writer)
+    m->writer = 0;
+  else if (m->readers > 0)
+    m->readers--;
+  if (!m->writer && m->readers == 0)
+    g_cond_broadcast (m->cond);
+  g_mutex_unlock (m->mtx);
+}
+
 /* Lock the N mutexes MTXS of a lock statement, for reading where READS
    has it, in the order of their addresses, so that statements that lock
    the same objects in other orders cannot deadlock, as with the official

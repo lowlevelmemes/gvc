@@ -17,6 +17,7 @@ fn C.__v_mutex_lock(m voidptr)
 fn C.__v_mutex_unlock(m voidptr)
 fn C.__v_mutex_rlock(m voidptr)
 fn C.__v_mutex_runlock(m voidptr)
+fn C.__v_mutex_unlock_any(m voidptr)
 fn C.__v_mutex_trylock(m voidptr) bool
 fn C.__v_mutex_tryrlock(m voidptr) bool
 fn C.__v_sync_counter(slot &voidptr) voidptr
@@ -119,9 +120,10 @@ pub fn (mut m RwMutex) lock() {
 	C.__v_mutex_lock(C.__v_sync_rwmutex(&m.h))
 }
 
-// unlock releases the write lock.
+// unlock releases the lock: the write lock, or a read lock when the mutex
+// is locked for reading, as with pthread_rwlock_unlock.
 pub fn (mut m RwMutex) unlock() {
-	C.__v_mutex_unlock(C.__v_sync_rwmutex(&m.h))
+	C.__v_mutex_unlock_any(C.__v_sync_rwmutex(&m.h))
 }
 
 // try_rlock takes a read lock if possible, and reports whether it did.
