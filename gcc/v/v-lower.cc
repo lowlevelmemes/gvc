@@ -3414,6 +3414,67 @@ check_alias_elements (FnCtx &fc, Expr *recv)
 		   "%<unsafe%>)", expr_to_string (recv).c_str ());
 }
 
+/* As with the official compiler, a variable is not declared or assigned
+   a reference to a constant, RHS, also in unsafe code, which a field or
+   an element may hold.  */
+
+static void
+check_ref_of_const (FnCtx &fc, Expr *rhs)
+{
+  rhs = strip_parens (rhs);
+  if (!rhs || rhs->kind != E_PREFIX || rhs->op != T_AMP || !rhs->a
+      || fc.discard || c_interop_code (fc))
+    return;
+  Expr *x = strip_parens (rhs->a);
+  if (x->kind == E_IDENT && !fc.lookup_var (x->name) && fc.mod
+      && !find_global (fc.mod, x->name) && find_const (fc.mod, x->name))
+    error_at (rhs->loc, "cannot have mutable reference to constant %qs",
+	      x->name.c_str ());
+}
+
+/* As with the official compiler, a mutable variable is not declared or
+   assigned outside unsafe code a struct literal, RHS, of which a mutable
+   field refers to an immutable variable.  */
+
+static void
+check_mut_field_refs (FnCtx &fc, Expr *rhs)
+{
+  rhs = strip_parens (rhs);
+  /* Not in generic functions, as with the official compiler.  */
+  if (!rhs || rhs->kind != E_STRUCT_INIT || fc.unsafe_depth > 0
+      || fc.discard || c_interop_code (fc) || !fc.subst.empty ())
+    return;
+  VType *t = expr_type_quiet (fc, rhs);
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || u->kind != TK_STRUCT)
+    return;
+  resolve_struct (u);
+  for (size_t i = 0; i < rhs->args.size (); i++)
+    {
+      const FieldInfo *fi = nullptr;
+      if (i < rhs->names.size () && !rhs->positional)
+	{
+	  for (auto &f : u->st->fields)
+	    if (f.name == rhs->names[i])
+	      fi = &f;
+	}
+      else if (rhs->positional && i < u->st->fields.size ())
+	fi = &u->st->fields[i];
+      Expr *a = strip_parens (rhs->args[i]);
+      if (!fi || !fi->is_mut || a->kind != E_PREFIX || a->op != T_AMP
+	  || !a->a)
+	continue;
+      Expr *x = strip_parens (a->a);
+      if (x->kind != E_IDENT)
+	continue;
+      LocalVar *lv = fc.lookup_var (x->name);
+      if (lv && !lv->is_mut && !lv->is_shared
+	  && unalias (lv->type)->kind != TK_PTR)
+	error_at (a->loc, "%qs is immutable, cannot have a mutable reference "
+		  "to an immutable object", x->name.c_str ());
+    }
+}
+
 /* As V's documentation has it, a mutable variable cannot be a reference
    to an immutable value, RHS.  */
 
@@ -3684,12 +3745,15 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  continue;
 	}
       check_collection_copy (fc, s, i, v.type, nullptr);
+      if (i < s->rhs.size ())
+	check_ref_of_const (fc, s->rhs[i]);
       LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
 				    s->lhs_mut[i], l->loc);
       if (dl && s->lhs_mut[i] && i < s->rhs.size ())
 	{
 	  dl->aliases_immutable = aliases_immutable_p (fc, s->rhs[i], v.type);
 	  check_mut_ref_of_immutable (fc, s->rhs[i]);
+	  check_mut_field_refs (fc, s->rhs[i]);
 	}
       if (s->is_volatile && dl)
 	{
@@ -3828,6 +3892,17 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
 	  ends.push_back (l);
       }
   lower_assign_stmt_1 (fc, s);
+  if (s->kind == S_ASSIGN && s->op == T_ASSIGN
+      && s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      {
+	Expr *l = strip_parens (s->lhs[i]);
+	if (l->kind == E_IDENT && l->name != "_")
+	  {
+	    check_ref_of_const (fc, s->rhs[i]);
+	    check_mut_field_refs (fc, s->rhs[i]);
+	  }
+      }
   for (Expr *l : ends)
     end_casts_here (fc, l, true);
   /* What the targets held is replaced, and with it the narrowings of
