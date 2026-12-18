@@ -87,7 +87,7 @@ type_pattern (FnCtx &fc, Expr *p, VType *subject, VType **t, int *variant)
   return true;
 }
 
-static void
+void
 push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
 	   int variant)
 {
@@ -690,10 +690,29 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
   c = convert_to (fc, c, bt.bool_, br.cond->loc, "if condition");
   if (!c.ok ())
     return;
+  /* The option that `x == none` has none in the branch, or `x != none`
+     in what follows it.  */
+  std::string none_path;
+  bool none_then = false;
+  {
+    Expr *x = strip_parens (br.cond);
+    if (x->kind == E_INFIX && (x->op == T_EQ || x->op == T_NE)
+	&& (x->a->kind == E_NONE || x->b->kind == E_NONE))
+      {
+	Expr *o = x->b->kind == E_NONE ? x->a : x->b;
+	if (!expr_path (o, none_path))
+	  none_path.clear ();
+	none_then = x->op == T_EQ;
+      }
+  }
   fc.push_stmts ();
   fc.push_scope ();
   add_cond_smartcasts (fc, br.cond, true);
+  if (!none_path.empty () && none_then)
+    fc.none_places.push_back (none_path);
   branch_value (fc, br.body, res, as_stmt, expected);
+  if (!none_path.empty () && none_then)
+    fc.none_places.pop_back ();
   fc.pop_scope ();
   tree then_t = fc.pop_stmts ();
   fc.push_stmts ();
@@ -704,7 +723,11 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
       fc.else_chain_casts = true;
       add_cond_smartcasts (fc, br.cond, false);
       fc.else_chain_casts = saved_else;
+      if (!none_path.empty () && !none_then)
+	fc.none_places.push_back (none_path);
       lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
+      if (!none_path.empty () && !none_then)
+	fc.none_places.pop_back ();
       fc.pop_scope ();
     }
   tree else_t = fc.pop_stmts ();

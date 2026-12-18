@@ -226,6 +226,11 @@ public:
   bool implicit_call = false;
   /* Making the smart casts of the else part of an if chain.  */
   bool else_chain_casts = false;
+  /* The options that are none where code is lowered: those of the
+     enclosing `if x == none` branches and `if x != none` else branches,
+     which a value assigned to them narrows, as with the official
+     compiler.  */
+  std::vector<std::string> none_places;
   /* Lowering the operand of typeof, which is not evaluated, so it reads
      no shared value.  */
   int type_only = 0;
@@ -479,6 +484,10 @@ Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
 bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 		  TokKind op);
 bool expr_path (Expr *e, std::string &out);
+/* Narrow the place SUBJECT_EXPR of type FROM to TO, the variant VARIANT
+   of a sum, or -1, in the current scope.  */
+void push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
+		int variant);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool first_last_call (Expr *e);
 bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);

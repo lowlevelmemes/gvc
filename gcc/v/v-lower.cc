@@ -3963,6 +3963,33 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
      their parts, as with the official compiler.  */
   for (Expr *l : s->lhs)
     end_casts_here (fc, l, false);
+  /* As with the official compiler, an option that is none where it is
+     given a value of its payload type holds that payload afterwards.  */
+  if (s->kind == S_ASSIGN && s->op == T_ASSIGN && !fc.none_places.empty ()
+      && s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      {
+	std::string path;
+	Expr *l = strip_parens (s->lhs[i]);
+	if (!l || !expr_path (l, path)
+	    || std::find (fc.none_places.begin (), fc.none_places.end (),
+			  path) == fc.none_places.end ()
+	    || fc.find_cast (path))
+	  continue;
+	VType *lt = expr_static_type (fc, l);
+	VType *rt = expr_type_quiet (fc, s->rhs[i]);
+	if (!lt || !rt || unalias (lt)->kind != TK_OPTION)
+	  continue;
+	/* Literals as the types they default to, and no variant of a sum,
+	   as with the official compiler.  */
+	if (rt->kind == TK_INT_LIT)
+	  rt = bt.int_;
+	else if (rt->kind == TK_FLOAT_LIT)
+	  rt = bt.f64;
+	VType *elem = unalias (lt)->elem;
+	if (unalias (rt) == unalias (elem) && unalias (elem)->kind != TK_VOID)
+	  push_cast (fc, l, lt, elem, -1);
+      }
 }
 
 /* Whether evaluating E may change the state of the program: whether it
