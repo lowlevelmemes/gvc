@@ -807,6 +807,29 @@ propagate (FnCtx &fc, tree o, VType *ot, location_t loc, bool is_result)
   return Value (opt_data (o), ot->elem);
 }
 
+/* As with the official compiler, an or block that ends in an error, a
+   value of IError, in a function that returns a result, returns that
+   error, unless the block gives an interface itself.  Adds the return
+   and gives true for such a value BV of a block for PAYLOAD.  */
+
+static bool
+or_error_return (FnCtx &fc, Value bv, VType *payload)
+{
+  if (!bv.ok () || bv.noreturn || !bv.type || unalias (bv.type) != bt.ierror
+      || !payload || unalias (payload)->kind == TK_IFACE)
+    return false;
+  VType *ret = fc.ret ? unalias (fc.ret) : nullptr;
+  if (!ret || ret->kind != TK_RESULT)
+    return false;
+  tree gt = gcc_type (fc.ret);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "state"),
+			  build_int_cst (unsigned_char_type_node, 2));
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "err"), bv.t);
+  fc.add (build_return (fc, build_constructor (gt, ce)));
+  return true;
+}
+
 Value
 lower_or (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -832,7 +855,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       fc.push_scope ();
       Value bv = lower_block_value (fc, e->block, pt, false);
       fc.pop_scope ();
-      if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+      if (or_error_return (fc, bv, pt))
+	;
+      else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
 	{
 	  bv = convert_to (fc, bv, pt, e->loc);
 	  if (bv.ok ())
@@ -961,7 +986,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	= true;
       Value bv = lower_block_value (fc, e->block, pt, false);
       fc.pop_scope ();
-      if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+      if (or_error_return (fc, bv, pt))
+	;
+      else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
 	{
 	  bv = convert_to (fc, bv, pt, e->loc);
 	  if (bv.ok ())
@@ -1063,7 +1090,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       = true;
   Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false);
   fc.pop_scope ();
-  if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
+  if (!is_void && or_error_return (fc, bv, et))
+    ;
+  else if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
     {
       bv = convert_to (fc, bv, et, e->loc);
       if (bv.ok ())
