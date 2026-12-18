@@ -227,6 +227,44 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path)
   return decl;
 }
 
+/* A thunk for the method table: the str() that type C has when it does
+   not declare one, as V's string conversion of a C.  */
+
+static tree
+auto_str_thunk (VType *c)
+{
+  std::string name = "__v_autostr_" + sanitize (c->cname);
+  auto it = thunks.find (name);
+  if (it != thunks.end ())
+    return it->second;
+  tree ft = build_function_type_list (gcc_string_type (), ptr_type_node,
+				      NULL_TREE);
+  tree decl = new_function (name, ft, true);
+  thunks[name] = decl;
+  queue_job ([=] () {
+    current_function_decl = decl;
+    allocate_struct_function (decl, false);
+    tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("obj"),
+			 ptr_type_node);
+    DECL_ARG_TYPE (p) = ptr_type_node;
+    DECL_CONTEXT (p) = decl;
+    DECL_ARGUMENTS (decl) = p;
+    FnCtx fc;
+    fc.fndecl = decl;
+    fc.push_scope ();
+    fc.push_stmts ();
+    Value v (build_simple_mem_ref (fold_convert
+				   (build_pointer_type (gcc_type (c)), p)), c);
+    v.lvalue = true;
+    Value s = to_string (fc, v, UNKNOWN_LOCATION, false, 0);
+    if (s.ok ())
+      fc.add (build_return (fc, s.t));
+    tree body = fc.pop_stmts ();
+    finish_function (decl, body, fc.vars);
+  });
+  return decl;
+}
+
 /* All methods of T (including promoted ones), for the method table.  */
 
 static void
@@ -601,6 +639,11 @@ itab_decl (VType *concrete, VType *iface)
 	v = fold_convert (ptr_type_node,
 			  build_fold_addr_expr (method_thunk (concrete, f,
 							      path)));
+      else if (ui->iface->methods[i].name == "str"
+	       && ui->iface->methods[i].params.empty ()
+	       && concrete->kind != TK_IFACE)
+	v = fold_convert (ptr_type_node,
+			  build_fold_addr_expr (auto_str_thunk (concrete)));
       CONSTRUCTOR_APPEND_ELT (me, size_int (i), v);
     }
   CONSTRUCTOR_APPEND_ELT (ce, f_methods,
@@ -825,7 +868,8 @@ gen_str_body (tree decl, VType *t)
 		  || eu->kind == TK_MAP || eu->kind == TK_SUM
 		  || eu->kind == TK_FIXED || eu->kind == TK_OPTION
 		  || eu->kind == TK_PTR
-		  || (eu->kind == TK_IFACE && eu != unalias (bt.ierror));
+		  || (eu->kind == TK_IFACE && eu != unalias (bt.ierror)
+		      && !iface_declares_str (eu));
     FnInfo *custom;
     if (nested && !has_custom_str (v.type, &custom))
       {
@@ -865,6 +909,26 @@ gen_str_body (tree decl, VType *t)
   auto elem_str = [&] (Value v, bool deeper = false,
 		       bool quote_rune = true) -> tree {
     return elem_str_at (v, deeper ? next_ind : pi, quote_rune);
+  };
+  /* An element of an array or a map, where, as with the official
+     compiler, a null reference shows as NIL_TEXT.  */
+  auto container_elem_str = [&] (Value el, const std::string &nil_text)
+    -> tree {
+    if (unalias (el.type)->kind != TK_PTR)
+      return elem_str (el);
+    tree p = save_to_tmp (fc, el.t);
+    Value pv (p, el.type);
+    pv.lvalue = DECL_P (p);
+    tree r = fc.tmp (gcc_string_type ());
+    fc.push_stmts ();
+    fc.add (build2 (MODIFY_EXPR, gcc_string_type (), r, elem_str (pv)));
+    tree some = fc.pop_stmts ();
+    fc.add (build3 (COND_EXPR, void_type_node,
+		    build2 (EQ_EXPR, boolean_type_node, p, null_pointer_node),
+		    build2 (MODIFY_EXPR, gcc_string_type (), r,
+			    build_v_string (nil_text)),
+		    some));
+    return r;
   };
   /* `NAME(INNER)`.  */
   auto wrap = [&] (const std::string &name, tree inner) -> tree {
@@ -942,7 +1006,9 @@ gen_str_body (tree decl, VType *t)
 	    else if (inner_t && inner_t->kind == TK_ALIAS)
 	      append (elem_str_at (fv, pi, false, ft->kind != TK_ALIAS));
 	    else
-	      append (elem_str (fv, true, false));
+	      /* As with the official compiler, the elements of a fixed
+		 array are indented as the struct is, not as its fields.  */
+	      append (elem_str (fv, ft->kind != TK_FIXED, false));
 	    append (build_v_string ("\n"));
 	  }
 	append (ind0);
@@ -979,7 +1045,17 @@ gen_str_body (tree decl, VType *t)
 	else
 	  el = index_array (fc, x, Value (idx, bt.int_), UNKNOWN_LOCATION,
 			    false);
-	append (elem_str (el));
+	/* A null reference: `nil` in an array, `&0`, with a `&` for each
+	   level, in a fixed array.  */
+	std::string nil_text = "nil";
+	if (u->kind == TK_FIXED)
+	  {
+	    nil_text = "0";
+	    for (VType *pt = unalias (u->elem); pt->kind == TK_PTR;
+		 pt = unalias (pt->elem))
+	      nil_text = "&" + nil_text;
+	  }
+	append (container_elem_str (el, nil_text));
 	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
 			build2 (PLUS_EXPR, v_int_type (), idx,
 				isize_cst (1))));
@@ -1036,7 +1112,7 @@ gen_str_body (tree decl, VType *t)
 		 vt);
 	append (elem_str (k));
 	append (build_v_string (": "));
-	append (elem_str (v));
+	append (container_elem_str (v, "nil"));
 	fc.add (build1 (GOTO_EXPR, void_type_node, top));
 	fc.add (build1 (LABEL_EXPR, void_type_node, brk));
 	append (build_v_string ("}"));

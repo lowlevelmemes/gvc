@@ -1,0 +1,22 @@
+[&0, &0]
+[nil]
+{'a': nil}
+[&&0, &&0]
+H{
+    p: &nil
+    fa: [E{
+    x: 0
+}, E{
+    x: 0
+}]
+    da: [E{
+        x: 1
+    }]
+}
+&colour 1
+Figure{
+    c: colour 0
+}
+Figure{
+    c: colour 0
+}

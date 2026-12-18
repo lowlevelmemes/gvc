@@ -2928,6 +2928,11 @@ type_implements (VType *t, VType *iface, std::string *why)
   for (auto &m : iface->iface->methods)
     {
       FnInfo *f = find_method (t, m.name, nullptr);
+      /* As with the official compiler, the str() that every type has
+	 satisfies a `str() string` of the interface.  */
+      if (!f && m.name == "str" && m.params.empty () && !m.is_mut && m.ret
+	  && unalias (m.ret) == unalias (bt.string))
+	continue;
       if (!f)
 	{
 	  if (why)

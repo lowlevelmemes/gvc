@@ -3635,8 +3635,18 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
       *handled = false;
       return error_value ();
     }
+  /* But an interface that declares str() dispatches it.  */
+  bool iface_str = false;
+  if (t->kind == TK_IFACE)
+    {
+      resolve_iface (t);
+      for (auto &m : t->iface->methods)
+	if (m.name == "str")
+	  iface_str = true;
+    }
   if (name == "str" && args.empty () && t->kind != TK_STRUCT
-      && t->kind != TK_STRING && !find_method (r.type, "str", nullptr))
+      && t->kind != TK_STRING && !iface_str
+      && !find_method (r.type, "str", nullptr))
     return to_string (fc, r, loc);
   if (t->kind == TK_OPTION && name == "str" && args.empty ())
     return to_string (fc, r, loc);

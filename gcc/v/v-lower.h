@@ -379,6 +379,7 @@ bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 bool expr_path (Expr *e, std::string &out);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool first_last_call (Expr *e);
+bool iface_declares_str (VType *t);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
 tree locked_shared (FnCtx &fc, const std::string &name);
 bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name);

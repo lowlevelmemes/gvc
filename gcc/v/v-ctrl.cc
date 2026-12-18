@@ -1537,6 +1537,15 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 				   loc);
       return r;
     }
+  /* An interface that declares str() prints as it gives, as with the
+     official compiler.  */
+  if (iface_declares_str (u))
+    {
+      Value o = v;
+      if (!o.lvalue)
+	o.t = save_to_tmp (fc, o.t);
+      return call_iface_method (fc, o, "str", std::vector<Value> (), loc);
+    }
   switch (u->kind)
     {
     case TK_STRING:
@@ -1668,6 +1677,11 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 	    Value s = to_string (fc, d, loc, quote, indent);
 	    if (!s.ok ())
 	      return s;
+	    /* With a str() of its own, after `&`.  */
+	    FnInfo *custom;
+	    if (has_custom_str (u->elem, &custom))
+	      s.t = build_call_n (rt ("__v_string_concat"), 2,
+				  build_v_string ("&"), s.t);
 	    return Value (build3 (COND_EXPR, gcc_string_type (),
 				  build2 (EQ_EXPR, boolean_type_node, p,
 					  null_pointer_node),
@@ -1696,6 +1710,22 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 		      bt.string);
       }
     }
+}
+
+/* Whether T is an interface that declares `str() string`.  */
+
+bool
+iface_declares_str (VType *t)
+{
+  VType *u = unalias (t);
+  if (u->kind != TK_IFACE || (bt.ierror && u == unalias (bt.ierror)))
+    return false;
+  resolve_iface (u);
+  for (auto &m : u->iface->methods)
+    if (m.name == "str" && m.params.empty () && m.ret
+	&& unalias (m.ret) == unalias (bt.string))
+      return true;
+  return false;
 }
 
 /* ---------------------------------------------------------------------
