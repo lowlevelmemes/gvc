@@ -4017,10 +4017,47 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
       }
     case TK_MAP:
       {
+	bool field_write = fc.field_write;
+	fc.field_write = false;
 	Value key = lower_expr (fc, e->b, t->elem);
+	fc.field_write = field_write;
 	key = convert_to (fc, key, t->elem, e->b->loc);
 	if (!key.ok ())
 	  return error_value ();
+	/* As with the official compiler, a write to a field of a value in
+	   a map of maps looks the outer maps up: a missing key there makes
+	   it change a map of its own, which is then dropped.  */
+	if (want_lvalue && field_write && unalias (t->elem2)->kind == TK_MAP)
+	  {
+	    VType *mt = unalias (t->elem2);
+	    tree kp = map_key_ptr (fc, key, t->elem);
+	    tree p = save_to_tmp (fc, build_call_n (rt ("__v_map_get"), 2,
+						    base.t, kp));
+	    tree mgt = gcc_type (t->elem2);
+	    tree own = fc.tmp (mgt);
+	    v_mark_addressable (own);
+	    tree pt = build_pointer_type (mgt);
+	    tree q = fc.tmp (pt);
+	    tree fresh = build_call_n (rt ("__v_map_new"), 3,
+				       elem_size_tree (mt->elem),
+				       elem_size_tree (mt->elem2),
+				       build_int_cst (integer_type_node,
+						      unalias (mt->elem)->kind
+						      == TK_STRING));
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (NE_EXPR, boolean_type_node, p,
+				    null_pointer_node),
+			    build2 (MODIFY_EXPR, pt, q, fold_convert (pt, p)),
+			    build2 (COMPOUND_EXPR, pt,
+				    build2 (MODIFY_EXPR, mgt, own,
+					    fold_convert (mgt, fresh)),
+				    build2 (MODIFY_EXPR, pt, q,
+					    build_fold_addr_expr (own)))));
+	    Value r (build_simple_mem_ref (q), t->elem2);
+	    r.lvalue = true;
+	    r.is_mut = true;
+	    return r;
+	  }
 	if (want_lvalue)
 	  return map_lvalue (fc, base, key, e->loc);
 	if (!pointer_map_read_ok (fc, t, e->loc))
@@ -4180,7 +4217,10 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	    if (is_type_expr (fc, e->a, &t) && t)
 	      return lower_selector (fc, e, nullptr);
 	  }
+	bool saved_fw = fc.field_write;
+	fc.field_write = !fc.lvalue_for_read;
 	Value obj = lower_lvalue (fc, e->a);
+	fc.field_write = saved_fw;
 	if (!obj.ok ())
 	  return obj;
 	if (e->a->kind == E_INDEX && unalias (obj.type)->kind == TK_PTR)
@@ -7080,7 +7120,24 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		       || (unalias (lt)->kind == TK_PTR
 			   && unalias (unalias (lt)->elem)->kind == TK_ARRAY)))
 	      {
-		Value arr = lower_lvalue (fc, e->a);
+		/* An array in a map or in an array is resolved after the
+		   value, which can change where it is, as with the official
+		   compiler, but for its indexes.  */
+		Expr *target = e->a;
+		bool late = late_place_p (fc, target, e->b);
+		tree arr_stmts = NULL_TREE;
+		if (late)
+		  {
+		    fc.push_scope ();
+		    target = pre_evaluate_indexes (fc, target);
+		    fc.push_stmts ();
+		  }
+		Value arr = lower_lvalue (fc, target);
+		if (late)
+		  {
+		    arr_stmts = fc.pop_stmts ();
+		    fc.pop_scope ();
+		  }
 		if (!arr.ok ())
 		  {
 		    r = arr;
@@ -7150,6 +7207,11 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  {
 		    r = v;
 		    break;
+		  }
+		if (late)
+		  {
+		    v = value_to_tmp (fc, v);
+		    fc.add (arr_stmts);
 		  }
 		/* As with the official compiler, `a << ...x` of a value X
 		   that is no array appends it.  */

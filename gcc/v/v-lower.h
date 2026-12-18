@@ -193,6 +193,10 @@ public:
   FnInfo *fn = nullptr;
   /* The body of the function or function literal being lowered.  */
   Block *body = nullptr;
+  /* Lowering the place whose field a write changes: the maps of maps on
+     its way are looked up rather than given the keys, as with the
+     official compiler.  */
+  bool field_write = false;
   Module *mod = nullptr;
   FileUnit *file = nullptr;
   std::map<std::string, VType *> subst;
@@ -435,6 +439,11 @@ Value lower_or (FnCtx &fc, Expr *e, VType *expected);
 Value lower_string_interp (FnCtx &fc, Expr *e);
 Value lower_struct_init (FnCtx &fc, Expr *e, VType *expected);
 bool type_has_defaults (VType *t, int depth = 0);
+bool may_change_state (Expr *e);
+bool late_target_p (FnCtx &fc, Expr *l);
+bool late_place_p (FnCtx &fc, Expr *l, Expr *value);
+Expr *pre_evaluate_indexes (FnCtx &fc, Expr *l);
+Value value_to_tmp (FnCtx &fc, Value v);
 Value default_value (FnCtx &fc, VType *t, location_t loc);
 Value lower_array_lit (FnCtx &fc, Expr *e, VType *expected);
 Value lower_map_lit (FnCtx &fc, Expr *e, VType *expected);

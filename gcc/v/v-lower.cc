@@ -3696,6 +3696,150 @@ lower_assign_stmt (FnCtx &fc, Stmt *s)
     end_casts_here (fc, l, false);
 }
 
+/* Whether evaluating E may change the state of the program: whether it
+   calls, receives, increments...  */
+
+bool
+may_change_state (Expr *e)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_CALL: case E_POSTFIX: case E_SPAWN: case E_SELECT: case E_LOCK:
+    case E_OR: case E_IF: case E_MATCH: case E_COMPTIME_CALL: case E_DUMP:
+      return true;
+    case E_UNSAFE:
+      /* `unsafe { x }` as x.  */
+      if (e->block && e->block->stmts.size () == 1
+	  && e->block->stmts[0]->kind == S_EXPR)
+	return may_change_state (e->block->stmts[0]->expr);
+      return true;
+    case E_PREFIX:
+      if (e->op == T_ARROW)
+	return true;
+      break;
+    case E_FN_LIT: case E_TYPEOF: case E_SIZEOF: case E_OFFSETOF:
+    case E_ISREFTYPE:
+      return false;
+    default:
+      break;
+    }
+  if (may_change_state (e->a) || may_change_state (e->b)
+      || may_change_state (e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (may_change_state (x))
+      return true;
+  return false;
+}
+
+/* Whether the place L that an assignment changes is resolved after its
+   value is evaluated, as with the official compiler, which the value can
+   change, growing the array or replacing a map value: an element of an
+   array, or a place in a map.  The field of an element of an array is
+   resolved first.  */
+
+bool
+late_target_p (FnCtx &fc, Expr *l)
+{
+  Expr *x = strip_parens (l);
+  bool outer = true;
+  while (x && (x->kind == E_SELECTOR || x->kind == E_INDEX))
+    {
+      if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE && !x->flag)
+	{
+	  VType *t = expr_type_quiet (fc, x->a);
+	  VType *u = t && !is_error (t) ? unalias (t) : nullptr;
+	  while (u && u->kind == TK_PTR)
+	    u = unalias (u->elem);
+	  if (u && (u->kind == TK_MAP || (outer && u->kind == TK_ARRAY)))
+	    return true;
+	}
+      outer = false;
+      x = strip_parens (x->a);
+    }
+  return false;
+}
+
+/* Whether the assignment of VALUE to the place L resolves L after its
+   operands, which can change where it is: VALUE or an index of L may
+   change the state of the program.  */
+
+bool
+late_place_p (FnCtx &fc, Expr *l, Expr *value)
+{
+  bool changes = may_change_state (value);
+  for (Expr *x = strip_parens (l);
+       !changes && x && (x->kind == E_SELECTOR || x->kind == E_INDEX);
+       x = strip_parens (x->a))
+    if (x->kind == E_INDEX && may_change_state (x->b))
+      changes = true;
+  return changes && late_target_p (fc, l);
+}
+
+/* A copy of the place L whose index operands are evaluated now, before
+   the value that is assigned to it, into variables of the scope.  */
+
+Expr *
+pre_evaluate_indexes (FnCtx &fc, Expr *l)
+{
+  Expr *x = strip_parens (l);
+  if (!x || (x->kind != E_SELECTOR && x->kind != E_INDEX))
+    return l;
+  Expr *c = new Expr (*x);
+  c->a = pre_evaluate_indexes (fc, x->a);
+  if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE
+      && x->b->kind != E_INT && x->b->kind != E_STRING)
+    {
+      VType *t = expr_type_quiet (fc, c->a);
+      VType *u = t && !is_error (t) ? unalias (t) : nullptr;
+      while (u && u->kind == TK_PTR)
+	u = unalias (u->elem);
+      VType *kt = u && u->kind == TK_MAP ? u->elem : nullptr;
+      Value k = lower_expr (fc, x->b, kt ? kt : bt.int_);
+      if (k.ok () && k.t)
+	{
+	  if (kt)
+	    k = convert_to (fc, k, kt, x->b->loc);
+	  else
+	    k = default_literal (k);
+	  if (!k.ok ())
+	    return c;
+	  static unsigned counter;
+	  std::string name = "\x01index" + std::to_string (counter++);
+	  tree tmp = fc.tmp (TREE_TYPE (k.t));
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, k.t));
+	  fc.declare (name, k.type, tmp, false, x->b->loc)->implicit = true;
+	  Expr *id = new Expr ();
+	  id->kind = E_IDENT;
+	  id->name = name;
+	  id->loc = x->b->loc;
+	  c->b = id;
+	}
+    }
+  return c;
+}
+
+/* V, copied to a variable unless constant or a place.  */
+
+Value
+value_to_tmp (FnCtx &fc, Value v)
+{
+  /* A place is read where it is used.  */
+  if (v.ok () && v.t && !TREE_CONSTANT (v.t) && !v.lvalue)
+    {
+      tree t = fc.tmp (TREE_TYPE (v.t));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (t), t, v.t));
+      v.t = t;
+      v.lvalue = false;
+    }
+  return v;
+}
+
+static void lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le,
+				   Value *pre);
+
 static void
 lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 {
@@ -3769,13 +3913,28 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 		fc.add (v.t);
 	      return;
 	    }
-	  VType *lt = expr_static_type (fc, s->lhs[0]);
+	  /* An element of an array or a place in a map is resolved after
+	     the value, which can change it, as with the official compiler,
+	     but for its indexes.  */
+	  Expr *target = s->lhs[0];
+	  bool late = late_place_p (fc, target, s->rhs[0]);
+	  if (late)
+	    {
+	      fc.push_scope ();
+	      target = pre_evaluate_indexes (fc, target);
+	    }
+	  VType *lt = expr_static_type (fc, target);
 	  Value v = lower_expr (fc, s->rhs[0], lt);
-	  if (!v.ok ())
-	    return;
-	  Value r = lower_assign_value (fc, s->lhs[0], v, s->loc);
-	  if (r.t)
-	    fc.add (r.t);
+	  if (v.ok ())
+	    {
+	      if (late)
+		v = value_to_tmp (fc, v);
+	      Value r = lower_assign_value (fc, target, v, s->loc);
+	      if (r.t)
+		fc.add (r.t);
+	    }
+	  if (late)
+	    fc.pop_scope ();
 	  return;
 	}
       /* Parallel assignment: evaluate everything first.  */
@@ -3812,8 +3971,33 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
       error_at (s->loc, "compound assignment needs one target and one value");
       return;
     }
-  TokKind op = compound_op (s->op);
+  /* As for `=`, an element of an array or a place in a map is resolved
+     after the value.  */
   Expr *le = s->lhs[0];
+  if (late_place_p (fc, le, s->rhs[0]))
+    {
+      fc.push_scope ();
+      le = pre_evaluate_indexes (fc, le);
+      VType *lt = expr_static_type (fc, le);
+      Value pre = lower_expr (fc, s->rhs[0], lt);
+      if (pre.ok ())
+	{
+	  pre = value_to_tmp (fc, pre);
+	  lower_compound_assign (fc, s, le, &pre);
+	}
+      fc.pop_scope ();
+      return;
+    }
+  lower_compound_assign (fc, s, le, nullptr);
+}
+
+/* Lower the compound assignment S to the place LE, of the value PRE that
+   is evaluated already if not null.  */
+
+static void
+lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre)
+{
+  TokKind op = compound_op (s->op);
   /* Map element: m[k] op= v.  */
   Value lv = auto_deref_target (fc, le, lower_lvalue (fc, le), nullptr);
   if (!lv.ok ())
@@ -3826,7 +4010,7 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
   Value cur (build_simple_mem_ref (addr), lv.type);
   cur.lvalue = true;
-  Value rhs = lower_expr (fc, s->rhs[0], lv.type);
+  Value rhs = pre ? *pre : lower_expr (fc, s->rhs[0], lv.type);
   if (!rhs.ok ())
     return;
   if (atomic)
