@@ -1615,6 +1615,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (t->kind == TK_CHAN && f->kind == TK_CHAN && f->elem && t->elem
 	  && unalias (f->elem) == unalias (t->elem))
 	return Value (fold_convert (gt, v.t), to);
+      /* And so is a map of keys and values under other aliases, which it
+	 lays out alike.  */
+      if (t->kind == TK_MAP && f->kind == TK_MAP && f->elem && t->elem
+	  && f->elem2 && t->elem2 && unalias (f->elem) == unalias (t->elem)
+	  && unalias (f->elem2) == unalias (t->elem2))
+	{
+	  if (TYPE_MAIN_VARIANT (TREE_TYPE (v.t)) == TYPE_MAIN_VARIANT (gt))
+	    return Value (v.t, to);
+	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	}
       break;
     case TK_OPTION:
       if (f->kind == TK_NONE)
@@ -1753,6 +1763,17 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	}
       if (f->kind == TK_NIL && t->kind == TK_STRUCT && fc.unsafe_depth)
 	return Value (build_constructor (gt, NULL), to);
+      /* An array of elements under another alias is the same array, as
+	 with the official compiler.  */
+      if ((t->kind == TK_FIXED || t->kind == TK_ARRAY) && f->kind == t->kind
+	  && f->len == t->len && f->elem && t->elem
+	  && unalias (f->elem) == unalias (t->elem))
+	{
+	  Value r (TYPE_MAIN_VARIANT (TREE_TYPE (v.t)) == TYPE_MAIN_VARIANT (gt)
+		   ? v.t : fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	  r.lvalue = v.lvalue;
+	  return r;
+	}
       if (t->kind == TK_TUPLE && f->kind == TK_TUPLE
 	  && t->elems.size () == f->elems.size ())
 	{
