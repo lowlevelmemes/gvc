@@ -1850,7 +1850,7 @@ iface_holds_type (tree ti, VType *ct)
   tree r = build2 (EQ_EXPR, boolean_type_node, ti,
 		   fold_convert (ptr_type_node,
 				 build_fold_addr_expr (typeinfo_decl (ct))));
-  VType *u = unalias (ct);
+  VType *u = deep_unalias (ct);
   if (u->kind != TK_IFACE && u->kind != TK_PTR && u->kind != TK_VOID)
     r = build2 (TRUTH_ORIF_EXPR, boolean_type_node, r,
 		build2 (EQ_EXPR, boolean_type_node, typeinfo_base (ti),

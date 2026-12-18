@@ -147,6 +147,27 @@ typeinfo_type ()
   return t;
 }
 
+/* T without the aliases in it and in the elements of its arrays: `[]int`
+   for `[]Number`, as the official compiler takes an interface holding
+   either to hold the other.  */
+
+VType *
+deep_unalias (VType *t)
+{
+  VType *u = unalias (t);
+  if (!u || !u->elem)
+    return u;
+  switch (u->kind)
+    {
+    case TK_ARRAY:
+      return u->elem->kind == TK_VOID ? u : array_of (deep_unalias (u->elem));
+    case TK_FIXED:
+      return fixed_of (deep_unalias (u->elem), u->len);
+    default:
+      return u;
+    }
+}
+
 /* The type information of the type that TI, the type information of an
    alias, names; TI itself for other types.  */
 
@@ -658,11 +679,12 @@ typeinfo_decl (VType *t)
   CONSTRUCTOR_APPEND_ELT (ce, f, string_entry (qualified_type_name (t)));
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ce, f, eqfn);
-  /* The type information of the type that an alias names, which an
-     interface holding a value of either matches; that of the type
-     itself for others.  */
+  /* The type information of the type that an alias names, or of the
+     type without the aliases in it, which an interface holding a value
+     of either matches; that of the type itself for others.  */
   f = DECL_CHAIN (f);
-  tree base = t->kind == TK_ALIAS && u != t ? typeinfo_decl (u) : var;
+  VType *du = deep_unalias (t);
+  tree base = du && du != t ? typeinfo_decl (du) : var;
   CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (ptr_type_node,
 					       build_fold_addr_expr (base)));
   DECL_INITIAL (var) = build_constructor (ti_t, ce);
