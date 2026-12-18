@@ -174,10 +174,23 @@ comptime_type_of (FnCtx &fc, Expr *x)
   VType *t = nullptr;
   if (is_type_expr (fc, x, &t))
     return t;
-  /* T.unaliased_typ, what the type T, a parameter say, is an alias of.  */
+  /* T.unaliased_typ, what the type T, a parameter say, is an alias of;
+     T.typ of a type parameter T, T itself (not of other types, as with
+     the official compiler).  */
   if (x->kind == E_SELECTOR && x->name == "unaliased_typ" && x->a
       && is_type_expr (fc, x->a, &t) && t)
     return unalias (t);
+  if (x->kind == E_SELECTOR && (x->name == "typ" || x->name == "type")
+      && x->a && x->a->kind == E_IDENT && !fc.lookup_var (x->a->name))
+    {
+      if (fc.subst.count (x->a->name))
+	return fc.subst[x->a->name];
+      if (is_type_expr (fc, x->a, &t))
+	{
+	  error_at (x->a->loc, "undefined ident: %qs", x->a->name.c_str ());
+	  return nullptr;
+	}
+    }
   if (x->kind == E_IDENT)
     {
       LocalVar *lv = fc.lookup_var (x->name);
