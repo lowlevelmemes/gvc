@@ -212,6 +212,10 @@ private:
   Expr *parse_operand_after_name (Expr *e);
   Expr *parse_if_expr (bool is_comptime);
   Expr *parse_match_expr ();
+  Expr *parse_match_pattern (MatchBranch &br);
+  Expr *parse_comptime_match ();
+  Expr *comptime_match_cond (Expr *subject, MatchBranch &br);
+  void skip_braced ();
   Expr *parse_select_expr ();
   Expr *parse_fn_lit ();
   Expr *parse_lambda ();
@@ -609,6 +613,53 @@ Parser::parse_top_level (std::vector<Decl *> &decls, bool in_comptime)
 	    continue;
 	  }
 	case T_DOLLAR:
+	  if (peek_kind () == K_MATCH)
+	    {
+	      /* Top-level $match: evaluate each branch now.  */
+	      next (); /* $ */
+	      next (); /* match */
+	      no_struct_init_++;
+	      Expr *subject = parse_expr ();
+	      no_struct_init_--;
+	      expect (T_LBRACE);
+	      bool taken = false;
+	      while (!at (T_RBRACE) && !at (T_EOF))
+		{
+		  if (accept (T_SEMI) || accept (T_COMMA))
+		    continue;
+		  MatchBranch br;
+		  br.loc = loc ();
+		  bool c;
+		  if (at (T_DOLLAR) && peek_kind () == K_ELSE)
+		    {
+		      next ();
+		      next ();
+		      c = !taken;
+		    }
+		  else
+		    {
+		      while (true)
+			{
+			  br.patterns.push_back (parse_match_pattern (br));
+			  if (!accept (T_COMMA))
+			    break;
+			}
+		      c = !taken
+			  && eval_comptime_cond (comptime_match_cond (subject, br));
+		    }
+		  expect (T_LBRACE);
+		  if (c)
+		    {
+		      parse_top_level (decls, true);
+		      taken = true;
+		    }
+		  else
+		    skip_braced ();
+		  expect (T_RBRACE);
+		}
+	      expect (T_RBRACE);
+	      continue;
+	    }
 	  if (peek_kind () == K_IF)
 	    {
 	      /* Top-level $if: evaluate now.  */
@@ -2404,6 +2455,36 @@ Parser::parse_comptime_stmt ()
 	}
       return s;
     }
+  if (peek_kind () == K_MATCH)
+    {
+      /* A compile-time match as a chain of compile-time ifs.  */
+      next ();
+      Expr *m = parse_comptime_match ();
+      Stmt *first = nullptr;
+      Stmt **link = &first;
+      for (auto &br : m->matches)
+	{
+	  if (br.is_else)
+	    {
+	      Stmt *b = new_stmt (S_BLOCK, br.loc);
+	      b->body = br.body;
+	      *link = b;
+	      break;
+	    }
+	  Stmt *s = new_stmt (S_COMPTIME_IF, br.loc);
+	  s->expr = comptime_match_cond (m->a, br);
+	  s->body = br.body;
+	  *link = s;
+	  link = &s->else_stmt;
+	}
+      if (!first)
+	{
+	  first = new_stmt (S_BLOCK, l);
+	  first->body = new Block ();
+	  first->body->loc = l;
+	}
+      return first;
+    }
   if (peek_kind () == K_FOR)
     {
       next ();
@@ -3506,6 +3587,83 @@ Parser::parse_if_expr (bool is_comptime)
   return e;
 }
 
+/* One pattern of a branch of a match, of BR: an expression, a type or a
+   range `a...b`.  Types such as `[]int`, `&Foo`, `?int` and `map[K]V`
+   are parsed as types.  */
+
+Expr *
+Parser::parse_match_pattern (MatchBranch &br)
+{
+  Expr *p;
+  location_t pl = loc ();
+  if (at (T_LBRACKET) || at (T_QUESTION) || at (K_FN)
+      || (at (T_AMP) && peek_kind () == T_NAME
+	  && is_upper_name (peek ().val))
+      || (at (T_NAME) && cur ().val == "map"
+	  && peek_kind () == T_LBRACKET)
+      || (at (T_NAME) && cur ().val == "chan")
+      || (at (T_NAME) && cur ().val == "thread"))
+    {
+      if (at (T_LBRACKET) && peek_kind () != T_RBRACKET)
+	{
+	  /* Could be an array literal pattern [1, 2] or a fixed array type
+	     [3]int.  */
+	  size_t i = pos_ + 1;
+	  int depth = 1;
+	  while (i < toks_.size () && depth > 0)
+	    {
+	      if (toks_[i].kind == T_LBRACKET)
+		depth++;
+	      else if (toks_[i].kind == T_RBRACKET)
+		depth--;
+	      i++;
+	    }
+	  if (i < toks_.size () && (toks_[i].kind == T_NAME
+				    || toks_[i].kind == T_LBRACKET
+				    || toks_[i].kind == T_AMP)
+	      && !toks_[i].nl_before)
+	    {
+	      p = new_expr (E_TYPE, pl);
+	      p->type = parse_type ();
+	    }
+	  else
+	    p = parse_expr ();
+	}
+      else
+	{
+	  p = new_expr (E_TYPE, pl);
+	  p->type = parse_type ();
+	}
+    }
+  else
+    {
+      no_struct_init_ += 1000;
+      p = parse_expr ();
+      no_struct_init_ -= 1000;
+    }
+  /* Named variant payload binding: Expr.Count(n).  */
+  if (p && p->kind == E_CALL && p->args.size () == 1
+      && p->args[0]->kind == E_IDENT && p->a
+      && (p->a->kind == E_SELECTOR))
+    {
+      br.bind_name = p->args[0]->name;
+      p = p->a;
+    }
+  if (at (T_ELLIPSIS))
+    {
+      location_t rl = loc ();
+      next ();
+      Expr *r = new_expr (E_RANGE, rl);
+      r->a = p;
+      r->flag = true;
+      no_struct_init_++;
+      r->b = parse_expr ();
+      no_struct_init_--;
+      p = r;
+    }
+  return p;
+}
+
 Expr *
 Parser::parse_match_expr ()
 {
@@ -3531,76 +3689,7 @@ Parser::parse_match_expr ()
 	}
       while (true)
 	{
-	  /* Patterns: expressions, types, ranges `a...b`.  Types such as
-	     `[]int`, `&Foo`, `?int` and `map[K]V` are parsed as types.  */
-	  Expr *p;
-	  location_t pl = loc ();
-	  if (at (T_LBRACKET) || at (T_QUESTION) || at (K_FN)
-	      || (at (T_AMP) && peek_kind () == T_NAME
-		  && is_upper_name (peek ().val))
-	      || (at (T_NAME) && cur ().val == "map"
-		  && peek_kind () == T_LBRACKET)
-	      || (at (T_NAME) && cur ().val == "chan")
-	      || (at (T_NAME) && cur ().val == "thread"))
-	    {
-	      if (at (T_LBRACKET) && peek_kind () != T_RBRACKET)
-		{
-		  /* Could be an array literal pattern [1, 2] or a fixed
-		     array type [3]int.  */
-		  size_t i = pos_ + 1;
-		  int depth = 1;
-		  while (i < toks_.size () && depth > 0)
-		    {
-		      if (toks_[i].kind == T_LBRACKET)
-			depth++;
-		      else if (toks_[i].kind == T_RBRACKET)
-			depth--;
-		      i++;
-		    }
-		  if (i < toks_.size () && (toks_[i].kind == T_NAME
-					    || toks_[i].kind == T_LBRACKET
-					    || toks_[i].kind == T_AMP)
-		      && !toks_[i].nl_before)
-		    {
-		      p = new_expr (E_TYPE, pl);
-		      p->type = parse_type ();
-		    }
-		  else
-		    p = parse_expr ();
-		}
-	      else
-		{
-		  p = new_expr (E_TYPE, pl);
-		  p->type = parse_type ();
-		}
-	    }
-	  else
-	    {
-	      no_struct_init_ += 1000;
-	      p = parse_expr ();
-	      no_struct_init_ -= 1000;
-	    }
-	  /* Named variant payload binding: Expr.Count(n).  */
-	  if (p && p->kind == E_CALL && p->args.size () == 1
-	      && p->args[0]->kind == E_IDENT && p->a
-	      && (p->a->kind == E_SELECTOR))
-	    {
-	      br.bind_name = p->args[0]->name;
-	      p = p->a;
-	    }
-	  if (at (T_ELLIPSIS))
-	    {
-	      location_t rl = loc ();
-	      next ();
-	      Expr *r = new_expr (E_RANGE, rl);
-	      r->a = p;
-	      r->flag = true;
-	      no_struct_init_++;
-	      r->b = parse_expr ();
-	      no_struct_init_--;
-	      p = r;
-	    }
-	  br.patterns.push_back (p);
+	  br.patterns.push_back (parse_match_pattern (br));
 	  if (accept (T_COMMA))
 	    continue;
 	  break;
@@ -3610,6 +3699,76 @@ Parser::parse_match_expr ()
     }
   expect (T_RBRACE);
   return e;
+}
+
+/* A compile-time match, the current token its `match': an E_MATCH of the
+   subject and the branches, the last of which may be `$else'.  */
+
+Expr *
+Parser::parse_comptime_match ()
+{
+  Expr *e = new_expr (E_MATCH, loc ());
+  next (); /* match */
+  no_struct_init_++;
+  e->a = parse_expr ();
+  no_struct_init_--;
+  expect (T_LBRACE);
+  while (!at (T_RBRACE) && !at (T_EOF))
+    {
+      if (accept (T_SEMI) || accept (T_COMMA))
+	continue;
+      MatchBranch br;
+      br.loc = loc ();
+      if (at (T_DOLLAR) && peek_kind () == K_ELSE)
+	{
+	  next ();
+	  next ();
+	  br.is_else = true;
+	}
+      else
+	while (true)
+	  {
+	    br.patterns.push_back (parse_match_pattern (br));
+	    if (!accept (T_COMMA))
+	      break;
+	  }
+      br.body = parse_block ();
+      e->matches.push_back (br);
+    }
+  expect (T_RBRACE);
+  return e;
+}
+
+/* The condition under which the compile-time match of SUBJECT takes its
+   branch BR: `SUBJECT in [patterns]', which the evaluation of compile-time
+   conditions takes as a test of types or of values.  */
+
+Expr *
+Parser::comptime_match_cond (Expr *subject, MatchBranch &br)
+{
+  Expr *list = new_expr (E_ARRAY_LIT, br.loc);
+  list->args = br.patterns;
+  Expr *c = new_expr (E_INFIX, br.loc);
+  c->op = K_IN;
+  c->a = subject;
+  c->b = list;
+  return c;
+}
+
+/* Skip the tokens up to the `}' that closes the block just opened.  */
+
+void
+Parser::skip_braced ()
+{
+  int depth = 1;
+  while (!at (T_EOF))
+    {
+      if (at (T_LBRACE))
+	depth++;
+      else if (at (T_RBRACE) && --depth == 0)
+	break;
+      next ();
+    }
 }
 
 Expr *
@@ -3743,6 +3902,25 @@ Parser::parse_comptime_expr ()
   next (); /* $ */
   if (at (K_IF))
     return parse_if_expr (true);
+  if (at (K_MATCH))
+    {
+      /* A compile-time match as a compile-time if.  */
+      Expr *m = parse_comptime_match ();
+      Expr *e = new_expr (E_IF, m->loc);
+      e->is_comptime = true;
+      for (auto &br : m->matches)
+	{
+	  IfBranch ib;
+	  ib.loc = br.loc;
+	  ib.body = br.body;
+	  if (!br.is_else)
+	    ib.cond = comptime_match_cond (m->a, br);
+	  e->ifs.push_back (ib);
+	  if (br.is_else)
+	    break;
+	}
+      return e;
+    }
   Expr *e = new_expr (E_COMPTIME_CALL, l);
   e->name = take_name ();
   if (at (T_LPAREN))

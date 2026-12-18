@@ -1,0 +1,11 @@
+main
+windows
+v123
+a
+a=int,b=f64,c=other,
+int
+float
+Bar
+other
+true
+true
