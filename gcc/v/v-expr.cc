@@ -7083,10 +7083,24 @@ lower_sizeof (FnCtx &fc, Expr *e)
     t = fc.resolve (e->type);
   else
     {
-      /* sizeof(Name) may name a type.  */
+      /* sizeof(Name) may name a type, and sizeof(typeof(x)) the type
+	 of x, as with the official compiler.  */
       VType *tt = nullptr;
+      Expr *a = strip_parens (e->a);
       if (is_type_expr (fc, e->a, &tt))
 	t = tt;
+      else if (a->kind == E_TYPEOF && (a->type || a->a))
+	{
+	  if (a->type)
+	    t = fc.resolve (a->type);
+	  else
+	    {
+	      fc.push_stmts ();
+	      Value v = lower_expr (fc, a->a);
+	      fc.pop_stmts ();
+	      t = default_literal (v).type;
+	    }
+	}
       else
 	{
 	  fc.push_stmts ();
