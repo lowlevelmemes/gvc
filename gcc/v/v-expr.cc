@@ -5501,6 +5501,17 @@ lower_as (FnCtx &fc, Expr *e)
       tree o = v.lvalue ? v.t : save_to_tmp (fc, v.t);
       if (unalias (t)->kind == TK_IFACE)
 	return to_iface (fc, Value (o, v.type), t, e->loc);
+      /* `i as &Other`: a reference to the value of the other interface,
+	 as with the official compiler.  */
+      if (unalias (t)->kind == TK_PTR
+	  && unalias (unalias (t)->elem)->kind == TK_IFACE)
+	{
+	  Value c = to_iface (fc, Value (o, v.type), unalias (t)->elem,
+			      e->loc);
+	  if (!c.ok ())
+	    return c;
+	  return Value (fold_convert (gcc_type (t), heap_box (fc, c).t), t);
+	}
       VType *ct = unalias (t)->kind == TK_PTR ? t->elem : t;
       tree itab = fold_convert (build_pointer_type (ptr_type_node),
 				component (o, "_itab"));
