@@ -685,6 +685,11 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       before_vinit_check_call (fc, ne, loc);
       return Value (build_call_n (get_fn_decl (ne), 0), iface);
     }
+  /* A reference to an interface value stands for the value, as with the
+     official compiler.  */
+  if (vt->kind == TK_PTR && unalias (vt->elem)->kind == TK_IFACE)
+    return to_iface (fc, Value (build_simple_mem_ref (v.t), vt->elem),
+		     iface, loc);
   if (vt->kind == TK_IFACE)
     {
       /* Interface to interface: look up a new method table at run time
