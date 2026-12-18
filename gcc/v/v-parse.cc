@@ -2696,6 +2696,19 @@ Parser::parse_unary ()
 	    /* `<-ch or { }`, `<-ch ?` */
 	    e = parse_postfix (e);
 	  }
+	/* As with the official compiler, ** binds tighter than a sign or
+	   ~: -2 ** 2 is -(2 ** 2).  */
+	if ((k == T_MINUS || k == T_PLUS || k == T_TILDE) && at (T_POW)
+	    && !cur ().nl_before)
+	  {
+	    location_t pl = loc ();
+	    next ();
+	    Expr *pw = new_expr (E_INFIX, pl);
+	    pw->op = T_POW;
+	    pw->a = e->a;
+	    pw->b = parse_expr (infix_prec (T_POW) - 1);
+	    e->a = pw;
+	  }
 	return e;
       }
     case T_AMP:
