@@ -861,9 +861,19 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      vec_safe_push (av, heap_box (fc, tv).t);
 	      continue;
 	    }
+	  /* A smart cast of what is passed is not what a parameter of its
+	     declared type takes, as with the official compiler: the
+	     callee may replace the whole value.  */
+	  std::string cpath;
+	  const SmartCast *sc = expr_path (a, cpath) ? fc.find_cast (cpath)
+						     : nullptr;
+	  std::string saved_uncast = fc.uncast_path;
+	  if (sc && unalias (sc->from) == unalias (pt))
+	    fc.uncast_path = cpath;
 	  /* `mut a[1..]`: the slice refers to the elements of A.  */
 	  Value v = is_slice_expr (a) ? lower_slice_view (fc, a)
 				      : lower_lvalue (fc, a);
+	  fc.uncast_path = saved_uncast;
 	  if (!v.ok ())
 	    {
 	      ok = false;

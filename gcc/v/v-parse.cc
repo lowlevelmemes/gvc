@@ -2400,6 +2400,14 @@ Parser::parse_stmt ()
       break;
     case T_LBRACE:
       {
+	/* A map literal, which a literal key followed by `:` starts, is an
+	   expression, as the value of a block: `or { {'a': 1} }`.  */
+	TokKind k1 = peek_kind ();
+	if (((k1 == T_STRING || k1 == T_INT || k1 == T_FLOAT || k1 == T_CHAR)
+	     && peek_kind (2) == T_COLON)
+	    || (k1 == T_DOT && peek_kind (2) == T_NAME
+		&& peek_kind (3) == T_COLON))
+	  break;
 	Stmt *s = new_stmt (S_BLOCK, l);
 	s->body = parse_block ();
 	return s;
@@ -3830,7 +3838,17 @@ Parser::parse_primary ()
 		       || toks_[i + 1].kind == T_DOT))
 		  || toks_[i].kind == T_AMP || toks_[i].kind == T_LBRACKET
 		  || toks_[i].kind == T_QUESTION
-		  || (toks_[i].kind == K_FN)))
+		  || (toks_[i].kind == K_FN)
+		  /* `[N]&&T{}`, with `&&` attached on both sides.  */
+		  || (toks_[i].kind == T_AND && i + 1 < toks_.size ()
+		      && LOCATION_LINE (toks_[i].loc)
+			 == LOCATION_LINE (toks_[i - 1].loc)
+		      && LOCATION_COLUMN (toks_[i].loc)
+			 == LOCATION_COLUMN (toks_[i - 1].loc) + 1
+		      && LOCATION_LINE (toks_[i + 1].loc)
+			 == LOCATION_LINE (toks_[i].loc)
+		      && LOCATION_COLUMN (toks_[i + 1].loc)
+			 == LOCATION_COLUMN (toks_[i].loc) + 2)))
 	    {
 	      TypeRef *t = parse_type ();
 	      if (at (T_LBRACE) && !cur ().nl_before)

@@ -1224,6 +1224,8 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
   std::string path;
   if (!expr_path (e, path))
     return v;
+  if (!fc.uncast_path.empty () && path == fc.uncast_path)
+    return v;
   const SmartCast *c = fc.find_cast (path);
   if (!c)
     return v;
@@ -2059,14 +2061,24 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	  {
 	    VType *vv = k >= 0 && (size_t) k < vs.size () ? vs[k] : nullptr;
 	    std::vector<const FieldInfo *> path;
-	    if (!vv || !find_struct_field (vv, name, path))
+	    /* Also the len of arrays, maps and strings, and the cap of
+	       arrays.  */
+	    VType *vu = vv ? unalias (vv) : nullptr;
+	    VType *bf = nullptr;
+	    if (vu && ((name == "len"
+			&& (vu->kind == TK_ARRAY || vu->kind == TK_MAP
+			    || vu->kind == TK_STRING))
+		       || (name == "cap" && vu->kind == TK_ARRAY)))
+	      bf = bt.int_;
+	    if (!vv || (!bf && !find_struct_field (vv, name, path)))
 	      {
 		all = false;
 		break;
 	      }
+	    VType *this_ft = bf ? bf : path.back ()->type;
 	    if (!ft)
-	      ft = path.back ()->type;
-	    else if (unalias (ft) != unalias (path.back ()->type))
+	      ft = this_ft;
+	    else if (unalias (ft) != unalias (this_ft))
 	      all = false;
 	  }
 	if (!all || !ft)
@@ -4184,7 +4196,8 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_FLOAT:
-      if (is_numeric (uf))
+      /* Also a bool, as with the official compiler: 1.0 or 0.0.  */
+      if (is_numeric (uf) || uf->kind == TK_BOOL)
 	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_ENUM:

@@ -183,6 +183,9 @@ public:
   /* Lowering the operand of typeof, which is not evaluated, so it reads
      no shared value.  */
   int type_only = 0;
+  /* The path of a value whose smart cast is not applied, as that of a
+     `mut` argument for a parameter of its declared type.  */
+  std::string uncast_path;
   /* Lowering the zero value of an array element or a global, made without
      a struct literal, whose null fields are reported as such.  */
   bool implicit_zero = false;
