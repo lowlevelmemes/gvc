@@ -716,6 +716,50 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	}
       return lower_args (fc, f, ex, loc, av);
     }
+  /* As with the official compiler, an array decomposed into a variadic
+     function whose last fixed parameter has no argument supplies it from
+     its first element, and its other elements to the variadic part.  */
+  if (f->variadic && na >= 1 && na == fixed
+      && args[na - 1]->kind == E_SPREAD)
+    {
+      Expr *sp = args[na - 1];
+      Value arr = lower_expr (fc, sp->a);
+      if (!arr.ok ())
+	return false;
+      if (unalias (arr.type)->kind != TK_ARRAY)
+	{
+	  error_at (sp->loc, "%<...%> needs an array, not %qs",
+		    arr.type->name.c_str ());
+	  return false;
+	}
+      static unsigned counter;
+      std::string name = "__v_spread_" + std::to_string (counter++);
+      tree tmp = fc.tmp_for (arr.type);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, arr.t));
+      LocalVar *lv = fc.declare (name, arr.type, tmp, false, sp->loc);
+      lv->implicit = true;
+      lv->used = true;
+      std::vector<Expr *> ex (args.begin (), args.end () - 1);
+      Expr *id = new_expr (E_IDENT, sp->loc);
+      id->name = name;
+      Expr *zero = new_expr (E_INT, sp->loc);
+      zero->name = "0";
+      Expr *first = new_expr (E_INDEX, sp->loc);
+      first->a = id;
+      first->b = zero;
+      ex.push_back (first);
+      Expr *one = new_expr (E_INT, sp->loc);
+      one->name = "1";
+      Expr *range = new_expr (E_RANGE, sp->loc);
+      range->a = one;
+      Expr *rest = new_expr (E_INDEX, sp->loc);
+      rest->a = id;
+      rest->b = range;
+      Expr *spread = new_expr (E_SPREAD, sp->loc);
+      spread->a = rest;
+      ex.push_back (spread);
+      return lower_args (fc, f, ex, loc, av);
+    }
   /* A call returning multiple values may supply consecutive arguments.  */
   if (na == 1 && np > 1 && !f->variadic && args[0]->kind == E_CALL)
     {
