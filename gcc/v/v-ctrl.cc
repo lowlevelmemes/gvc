@@ -168,6 +168,10 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
 	return;
       VType *to = nullptr;
       int variant = -1;
+      /* As with the official compiler, `is` of a named variant, whose
+	 payload a match binds to a name, leaves the value as it is.  */
+      if (us->kind == TK_SUM && !sum_variant_names (us).empty ())
+	return;
       if (!cond->name.empty () && us->kind == TK_SUM)
 	{
 	  for (size_t i = 0; i < sum_variant_names (us).size (); i++)

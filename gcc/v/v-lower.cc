@@ -3742,8 +3742,15 @@ lower_stmt (FnCtx &fc, Stmt *s)
       break;
     case S_ASSERT:
       {
+	/* As with the official compiler, an assert narrows what it tests
+	   with `is` for the statements after it, whose smart casts are
+	   checked as they are read, also where asserts are not.  */
+	extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
 	if (!flag_assert && !flag_v_test)
-	  break;
+	  {
+	    add_cond_smartcasts (fc, s->expr, true);
+	    break;
+	  }
 	Expr *e = s->expr;
 	/* Evaluate comparison operands separately to report them.  */
 	Value left, right;
@@ -3827,6 +3834,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	fc.add (build3 (COND_EXPR, void_type_node,
 			build1 (TRUTH_NOT_EXPR, boolean_type_node, cond.t),
 			fail, build_empty_stmt (s->loc)));
+	add_cond_smartcasts (fc, s->expr, true);
 	break;
       }
     case S_GOTO:

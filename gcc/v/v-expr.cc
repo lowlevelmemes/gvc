@@ -3004,8 +3004,34 @@ expr_type_quiet (FnCtx &fc, Expr *e)
 /* The operands A and B of the infix expression E, of which EXPECTED is
    expected, each typed by the other as with the official compiler.  */
 
+static void infix_operands_1 (FnCtx &fc, Expr *e, VType *expected,
+			      Value &a, Value &b);
+
 void
 infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
+{
+  /* An option that `!= none` narrows is compared with none as it is
+     declared, as with the official compiler.  */
+  std::string saved_uncast = fc.uncast_path;
+  if ((e->op == T_EQ || e->op == T_NE)
+      && (strip_parens (e->a)->kind == E_NONE
+	  || strip_parens (e->b)->kind == E_NONE))
+    {
+      Expr *o = strip_parens (e->a)->kind == E_NONE ? strip_parens (e->b)
+						     : strip_parens (e->a);
+      std::string opath;
+      if (expr_path (o, opath) && fc.find_cast (opath))
+	for (auto &sc : fc.scopes)
+	  for (auto &c : sc.casts)
+	    if (c.path == opath && unalias (c.from)->kind == TK_OPTION)
+	      fc.uncast_path = opath;
+    }
+  infix_operands_1 (fc, e, expected, a, b);
+  fc.uncast_path = saved_uncast;
+}
+
+static void
+infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
 {
   /* `.read | .write` where a flag enum is expected.  As with the
      official compiler, a shorthand on the left of a comparison, as in
@@ -5217,6 +5243,29 @@ lower_is (FnCtx &fc, Expr *e)
   Value v = lower_expr (fc, e->a);
   if (!v.ok ())
     return v;
+  /* A value that a smart cast narrows to the type tested, or to one that
+     is neither a sum nor an interface, is tested again as it is
+     declared, as with the official compiler, as after an assert.  */
+  std::string ipath;
+  if (e->type && expr_path (e->a, ipath) && fc.find_cast (ipath))
+    {
+      VType *nu = unalias (v.type);
+      while (nu->kind == TK_PTR)
+	nu = unalias (nu->elem);
+      VType *t = nu->kind == TK_SUM || nu->kind == TK_IFACE
+		 ? fc.resolve (e->type) : nullptr;
+      if ((nu->kind != TK_SUM && nu->kind != TK_IFACE
+	   && nu->kind != TK_OPTION)
+	  || (t && !is_error (t) && unalias (t) == nu))
+	{
+	  std::string saved = fc.uncast_path;
+	  fc.uncast_path = ipath;
+	  v = lower_expr (fc, e->a);
+	  fc.uncast_path = saved;
+	  if (!v.ok ())
+	    return v;
+	}
+    }
   bool through_ref = unalias (v.type)->kind == TK_PTR;
   while (unalias (v.type)->kind == TK_PTR
 	 && (unalias (unalias (v.type)->elem)->kind == TK_SUM
