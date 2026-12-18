@@ -191,6 +191,8 @@ public:
   FnCtx &operator= (const FnCtx &) = delete;
 
   FnInfo *fn = nullptr;
+  /* The body of the function or function literal being lowered.  */
+  Block *body = nullptr;
   Module *mod = nullptr;
   FileUnit *file = nullptr;
   std::map<std::string, VType *> subst;

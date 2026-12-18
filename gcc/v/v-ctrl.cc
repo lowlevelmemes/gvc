@@ -4153,6 +4153,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
   fc.ret = ret;
   fc.unsafe_depth = unsafe_depth;
   fc.outer_locals = outer;
+  fc.body = fd ? fd->body : nullptr;
   current_function_decl = fndecl;
   allocate_struct_function (fndecl, false);
   fc.push_scope ();

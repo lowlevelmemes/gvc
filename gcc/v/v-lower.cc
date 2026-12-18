@@ -1208,6 +1208,63 @@ collect_addr_taken_block (Block *b, std::set<std::string> &out)
     collect_addr_taken_stmt (s, out);
 }
 
+/* Whether a `for ... in` statement in block B binds NAME, as its key or
+   its value.  */
+
+static bool
+binds_for_in (Block *b, const std::string &name)
+{
+  bool found = false;
+  std::function<void (Expr *)> ex;
+  std::function<void (Stmt *)> st;
+  std::function<void (Block *)> bl = [&] (Block *b) {
+    if (b)
+      for (auto *x : b->stmts)
+	st (x);
+  };
+  ex = [&] (Expr *e) {
+    if (!e || found)
+      return;
+    if (e->kind == E_FN_LIT && e->fn)
+      bl (e->fn->body);
+    ex (e->a);
+    ex (e->b);
+    ex (e->c);
+    for (auto *x : e->args)
+      ex (x);
+    for (auto &br : e->ifs)
+      {
+	ex (br.cond);
+	bl (br.body);
+      }
+    for (auto &mb : e->matches)
+      bl (mb.body);
+    for (auto &sb : e->selects)
+      {
+	st (sb.stmt);
+	bl (sb.body);
+      }
+    bl (e->block);
+  };
+  st = [&] (Stmt *x) {
+    if (!x || found)
+      return;
+    if (x->kind == S_FOR_IN && (x->key_var == name || x->val_var == name))
+      found = true;
+    for (auto *e : x->lhs)
+      ex (e);
+    for (auto *e : x->rhs)
+      ex (e);
+    ex (x->expr);
+    st (x->init);
+    st (x->post);
+    st (x->else_stmt);
+    bl (x->body);
+  };
+  bl (b);
+  return found;
+}
+
 /* Whether NAME is the name of a method with a `mut` receiver in the
    program, and with NO_FIELD, of no field of a struct, which `x.name`
    would read.  */
@@ -2558,6 +2615,7 @@ emit_fn_body (FnInfo *f)
   tree fndecl = get_fn_decl (f);
   FnCtx fc;
   fc.fn = f;
+  fc.body = f->decl->body;
   fc.mod = f->mod;
   fc.file = f->decl->file;
   fc.subst = f->subst;
@@ -4125,6 +4183,23 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	  {
 	    error_at (s->loc, "%<return%> is not allowed inside %<defer%>");
 	    break;
+	  }
+	/* As with the official compiler, the address of an immutable
+	   variable that a `for ... in` of the function binds, which may be
+	   on the stack, is returned only in unsafe code.  */
+	if (s->rhs.size () == 1 && !fc.unsafe_depth)
+	  {
+	    Expr *sx = strip_parens (s->rhs[0]);
+	    if (sx && sx->kind == E_PREFIX && sx->op == T_AMP && sx->a
+		&& sx->a->kind == E_IDENT)
+	      {
+		LocalVar *lv = fc.lookup_var (sx->a->name);
+		if (lv && !lv->is_mut && binds_for_in (fc.body, sx->a->name))
+		  error_at (sx->a->loc, "%qs cannot be returned outside "
+			    "%<unsafe%> blocks as it might refer to an object "
+			    "stored on stack; declare it mutable",
+			    sx->a->name.c_str ());
+	      }
 	  }
 	/* As with the official compiler, a method with a `mut` receiver of
 	   a local variable or parameter taken as a value is not returned.  */
