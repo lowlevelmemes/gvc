@@ -463,7 +463,9 @@ Value compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b);
 bool iface_declares_str (VType *t);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
 tree locked_shared (FnCtx &fc, const std::string &name);
-bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name);
+bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
+			  bool *is_array = nullptr);
+bool refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what);
 Value with_shared_locked (FnCtx &fc, tree blk, const std::string &name,
 			  bool read, const std::function<Value ()> &lower);
 Value smartcast_value (FnCtx &fc, Value v, const SmartCast &c);

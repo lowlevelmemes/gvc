@@ -3807,9 +3807,20 @@ self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
   auto element = [&] (Expr *x) {
     while (x)
       {
+	bool arr = false;
 	if (x->kind == E_INDEX && !(x->b && x->b->kind == E_RANGE)
-	    && unlocked_shared_map (fc, x->a, blk, name))
-	  return true;
+	    && unlocked_shared_map (fc, x->a, blk, name, &arr))
+	  {
+	    /* As with the official compiler, an element of a shared array
+	       is assigned only in a lock block.  */
+	    if (arr && s->kind == S_ASSIGN)
+	      {
+		error_at (x->loc, "%qs is %<shared%> and needs an explicit "
+			  "%<lock%> block", name->c_str ());
+		return false;
+	      }
+	    return true;
+	  }
 	if (x->kind != E_INDEX && x->kind != E_SELECTOR && x->kind != E_PAREN)
 	  return false;
 	x = x->a;
@@ -3827,9 +3838,13 @@ self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
     return false;
   Expr *e = s->expr;
   if (e->kind == E_POSTFIX || (e->kind == E_INFIX && e->op == T_SHL))
-    return element (e->a);
+    return element (e->a)
+	   /* Appending to a shared array.  */
+	   || (e->kind == E_INFIX && unlocked_shared_map (fc, e->a, blk, name));
   return e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
-	 && (e->a->name == "delete" || e->a->name == "clear")
+	 && (e->a->name == "delete" || e->a->name == "clear"
+	     || e->a->name == "insert" || e->a->name == "prepend"
+	     || e->a->name == "sort")
 	 && unlocked_shared_map (fc, e->a->a, blk, name);
 }
 

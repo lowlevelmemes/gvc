@@ -1966,12 +1966,13 @@ shared_field_name_p (const std::string &name)
   return names.count (name) > 0;
 }
 
-/* Whether X is a shared map that nothing has locked: a variable, a
-   global, or a field of one.  Sets *BLK to its shared block pointer and
-   *NAME to how lock blocks name it.  */
+/* Whether X is a shared map, or array (see below), that nothing has
+   locked: a variable, a global, or a field of one.  Sets *BLK to its
+   shared block pointer and *NAME to how lock blocks name it.  */
 
 bool
-unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name)
+unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
+		     bool *is_array)
 {
   while (x && x->kind == E_PAREN)
     x = x->a;
@@ -2012,12 +2013,18 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name)
 	if (f.name == x->name && unalias (f.type)->kind == TK_SHARED)
 	  t = unalias (f.type)->elem;
     }
-  if (!t || unalias (t)->kind != TK_MAP)
+  /* As with the official compiler, single operations on a shared array
+     lock it by themselves too, in the strictly conforming mode; V's
+     documentation has them use a lock block.  */
+  if (!t || (unalias (t)->kind != TK_MAP
+	     && !(unalias (t)->kind == TK_ARRAY && flag_v_strictly_conforming)))
     return false;
   std::string n;
   if (!shared_block (fc, x, blk, &n))
     return false;
   *name = path;
+  if (is_array)
+    *is_array = unalias (t)->kind == TK_ARRAY;
   return true;
 }
 
@@ -2073,6 +2080,26 @@ self_locking_read (Expr *e)
     default:
       return nullptr;
     }
+}
+
+/* As with the official compiler, what a single read of a shared array
+   that nothing has locked gives is no argument of a call: an error for
+   the argument X, which is used as WHAT says.  */
+
+bool
+refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what)
+{
+  x = strip_parens (x);
+  Expr *m = x ? self_locking_read (x) : nullptr;
+  tree blk;
+  std::string name;
+  bool arr = false;
+  if (!m || fc.discard || !unlocked_shared_map (fc, m, &blk, &name, &arr)
+      || !arr)
+    return false;
+  error_at (x->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
+	    "%<lock%>ed to be %s", name.c_str (), what);
+  return true;
 }
 
 static Value

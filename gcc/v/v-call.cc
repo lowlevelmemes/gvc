@@ -761,6 +761,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
   size_t na = args.size ();
   size_t fixed = f->variadic ? np - 1 : np;
   bool ok = true;
+  for (Expr *a : args)
+    if (refuse_shared_array_arg (fc, a, "passed as non-mut argument"))
+      ok = false;
   /* As with the official compiler, an array decomposed with `...` as the
      last argument of a function that is not variadic supplies the rest of
      its parameters, from its first elements, and panics when it has too
@@ -2098,6 +2101,9 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
 		    expr_to_string (e->a).c_str ());
 	  return error_value ();
 	}
+      if (refuse_shared_array_arg (fc, e->args[0], "used as non-mut "
+				   "argument to print"))
+	return error_value ();
       Value v = lower_expr (fc, e->args[0]);
       if (!v.ok ())
 	return v;
