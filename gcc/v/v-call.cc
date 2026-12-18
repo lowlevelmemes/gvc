@@ -2562,15 +2562,26 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	recv = Value (fold_convert (gcc_type (bt.i64), recv.t), bt.i64);
       else if (recv.type->kind == TK_INT_LIT || recv.type->kind == TK_FLOAT_LIT)
 	recv = default_literal (recv);
-      /* Builtin methods.  */
-      {
-	bool handled = false;
-	std::vector<Expr *> args = e->args;
-	Value r = builtin_method (fc, recv, e, mname, args, expected,
-				  &handled);
-	if (handled)
-	  return r;
-      }
+      /* Builtin methods, but for a method that a module declares on an
+	 array or a map type, its str() say, which comes first, as with
+	 the official compiler.  */
+      VType *ct = recv.type;
+      while (ct && ct->kind == TK_PTR)
+	ct = ct->elem;
+      auto own = ct->methods.find (mname);
+      bool own_method = (ct->kind == TK_ARRAY || ct->kind == TK_MAP
+			 || ct->kind == TK_FIXED)
+			&& own != ct->methods.end () && own->second->mod
+			&& own->second->mod->name != "builtin";
+      if (!own_method)
+	{
+	  bool handled = false;
+	  std::vector<Expr *> args = e->args;
+	  Value r = builtin_method (fc, recv, e, mname, args, expected,
+				    &handled);
+	  if (handled)
+	    return r;
+	}
       VType *rt0 = recv.type;
       while (unalias (rt0)->kind == TK_PTR)
 	rt0 = unalias (rt0)->elem;

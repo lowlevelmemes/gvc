@@ -889,6 +889,25 @@ has_custom_str (VType *t, FnInfo **out)
 {
   if (!t)
     return false;
+  /* A module can declare str() on an array or a map type of its own
+     elements, as json2 does on []Any, which prints them.  */
+  if (t->kind == TK_ARRAY || t->kind == TK_MAP || t->kind == TK_FIXED)
+    {
+      auto it = t->methods.find ("str");
+      if (it != t->methods.end ())
+	{
+	  FnInfo *f = it->second;
+	  if (f->decl && f->decl->body && f->mod && f->mod->name != "builtin")
+	    {
+	      resolve_fn (f);
+	      if (f->params.empty () && f->ret == bt.string)
+		{
+		  *out = f;
+		  return true;
+		}
+	    }
+	}
+    }
   if (prints_itself (t))
     return false;
   /* The str() method of what an aggregate alias names prints inside
