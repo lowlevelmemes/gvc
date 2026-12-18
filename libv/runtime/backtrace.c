@@ -36,22 +36,25 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
      main()
      (build with `-g` to see the .v line of every frame)
 
-   The stack is recorded when the panic starts, before deferred code runs.
-   Function names and lines come from addr2line, run on the executable;
-   without it, the frames are written as addresses.  */
+   The stack is recorded when the panic starts, before deferred code runs,
+   with GCC's unwinder.  Function names and lines come from addr2line, or
+   on Darwin from atos, run on the executable; without them, the frames are
+   written as addresses.  */
 
-#define _GNU_SOURCE 1
 #include "config.h"
 #include "v.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <unistd.h>
+#include <unwind.h>
+#ifdef __APPLE__
 #include <dlfcn.h>
-#include <execinfo.h>
-#include <sys/syscall.h>
-#include <elf.h>
+#include <mach-o/dyld.h>
+#else
 #include <link.h>
+#endif
 
 #define MAX_FRAMES 64
 
@@ -61,10 +64,39 @@ static int n_frames;
 /* Set by __v_rt_init when the program was compiled with -g.  */
 extern int __v_debug_build;
 
+/* The return addresses of the frames of the stack, innermost first.  The
+   run time's own frames are named __v_ so that the report leaves them
+   out.  */
+
+typedef struct
+{
+  void **fr;
+  int n, max;
+} unwind_state;
+
+static _Unwind_Reason_Code
+__v_unwind_frame (struct _Unwind_Context *ctx, void *data)
+{
+  unwind_state *s = (unwind_state *) data;
+  uintptr_t ip = _Unwind_GetIP (ctx);
+  if (ip == 0 || s->n >= s->max)
+    return _URC_END_OF_STACK;
+  s->fr[s->n++] = (void *) ip;
+  return _URC_NO_REASON;
+}
+
+static int __attribute__ ((noinline))
+__v_unwind_frames (void **fr, int max)
+{
+  unwind_state s = { fr, 0, max };
+  _Unwind_Backtrace (__v_unwind_frame, &s);
+  return s.n;
+}
+
 void
 __v_panic_capture (void)
 {
-  n_frames = backtrace (frames, MAX_FRAMES);
+  n_frames = __v_unwind_frames (frames, MAX_FRAMES);
 }
 
 /* V's name of the function whose symbol is SYM: main__inner is inner,
@@ -99,8 +131,42 @@ write_str (const char *s)
   __v_glue_write (2, s, strlen (s));
 }
 
-/* The executable: its load bias and the extent of its segments.  */
+/* Which frames are in the executable, the only object whose functions
+   the report names, and the addresses that addr2line or atos takes.  */
 
+#ifdef __APPLE__
+
+static uintptr_t main_header;
+
+static int
+in_main_program (uintptr_t pc)
+{
+  if (!main_header)
+    main_header = (uintptr_t) _dyld_get_image_header (0);
+  Dl_info info;
+  return dladdr ((void *) pc, &info) && (uintptr_t) info.dli_fbase
+					    == main_header;
+}
+
+/* atos takes the run-time addresses, given where the executable is.  */
+static int
+symbolizer_command (char *cmd, size_t size, const char *exe)
+{
+  if (!main_header)
+    main_header = (uintptr_t) _dyld_get_image_header (0);
+  return snprintf (cmd, size, "atos -o '%s' -l 0x%lx", exe,
+		   (unsigned long) main_header);
+}
+
+static uintptr_t
+symbolizer_address (uintptr_t pc)
+{
+  return pc;
+}
+
+#else
+
+/* The load bias of the executable and the extent of its segments.  */
 static uintptr_t main_bias, main_lo, main_hi;
 static int main_found;
 
@@ -135,6 +201,61 @@ in_main_program (uintptr_t pc)
   return main_found && pc >= main_lo && pc < main_hi;
 }
 
+/* addr2line takes the addresses of the executable's file.  */
+static int
+symbolizer_command (char *cmd, size_t size, const char *exe)
+{
+  return snprintf (cmd, size, "addr2line -f -e '%s'", exe);
+}
+
+static uintptr_t
+symbolizer_address (uintptr_t pc)
+{
+  return pc - main_bias;
+}
+
+#endif
+
+/* Reads the next frame from the output of the symbolizer P: its function
+   in FN and its location in LOC, "??" when unknown.  addr2line writes the
+   function and the location on lines of their own, atos "FN (in EXE)
+   (FILE:LINE)" or "FN (in EXE) + OFFSET".  */
+
+static int
+read_frame (FILE *p, char *fn, size_t fn_size, char *loc, size_t loc_size)
+{
+#ifdef __APPLE__
+  char line[1024];
+  if (!fgets (line, sizeof line, p))
+    return 0;
+  line[strcspn (line, "\n")] = 0;
+  char *in = strstr (line, " (in ");
+  snprintf (loc, loc_size, "??");
+  if (!in)
+    {
+      snprintf (fn, fn_size, "??");
+      return 1;
+    }
+  *in = 0;
+  snprintf (fn, fn_size, "%s", line);
+  char *open = strrchr (in + 1, '(');
+  if (open && strchr (open, ':') && open > strchr (in + 1, ')'))
+    {
+      char *close = strchr (open, ')');
+      if (close)
+	*close = 0;
+      snprintf (loc, loc_size, "%s", open + 1);
+    }
+  return 1;
+#else
+  if (!fgets (fn, (int) fn_size, p) || !fgets (loc, (int) loc_size, p))
+    return 0;
+  fn[strcspn (fn, "\n")] = 0;
+  loc[strcspn (loc, "\n")] = 0;
+  return 1;
+#endif
+}
+
 /* Writes the V functions of the frames FR[0..NF), innermost first,
    without the first SKIP of them: their names, from addr2line, and with
    -g their lines, or the addresses without addr2line.  */
@@ -142,15 +263,13 @@ in_main_program (uintptr_t pc)
 static bool
 print_frames (void **fr, int nf, int skip)
 {
-  char buf[512];
-  /* The frames in the executable, as offsets for addr2line.  */
-  char exe[1024];
-  ssize_t el = readlink ("/proc/self/exe", exe, sizeof exe - 1);
-  if (el <= 0)
+  char buf[PATH_MAX + 64];
+  /* The frames in the executable, for addr2line or atos.  */
+  char exe[PATH_MAX];
+  if (__v_exe_path (exe) <= 0 || strchr (exe, '\''))
     return false;
-  exe[el] = 0;
   char cmd[8192];
-  int len = snprintf (cmd, sizeof cmd, "addr2line -f -e '%s'", exe);
+  int len = symbolizer_command (cmd, sizeof cmd, exe);
   int n = 0;
   for (int i = 0; i < nf && len < (int) sizeof cmd - 40; i++)
     {
@@ -158,18 +277,16 @@ print_frames (void **fr, int nf, int skip)
       if (!in_main_program (pc))
 	continue;
       len += snprintf (cmd + len, sizeof cmd - len, " 0x%lx",
-		       (unsigned long) (pc - main_bias));
+		       (unsigned long) symbolizer_address (pc));
       n++;
     }
   FILE *p = n ? popen (cmd, "r") : NULL;
-  int printed = 0, named = 0;
+  int named = 0;
   if (p)
     {
       char fn[512], loc[1024];
-      while (fgets (fn, sizeof fn, p) && fgets (loc, sizeof loc, p))
+      while (read_frame (p, fn, sizeof fn, loc, sizeof loc))
 	{
-	  fn[strcspn (fn, "\n")] = 0;
-	  loc[strcspn (loc, "\n")] = 0;
 	  if (strcmp (fn, "??") == 0)
 	    continue;
 	  named++;
@@ -200,7 +317,6 @@ print_frames (void **fr, int nf, int skip)
 	      write_str (loc);
 	      write_str ("\n");
 	    }
-	  printed++;
 	}
       pclose (p);
     }
@@ -224,7 +340,7 @@ __v_panic_report (void)
 {
   char buf[512];
   snprintf (buf, sizeof buf, "    pid: 0x%lx\n    tid: 0x%lx\n\n",
-	    (unsigned long) getpid (), (unsigned long) syscall (SYS_gettid));
+	    (unsigned long) getpid (), (unsigned long) __v_gettid ());
   write_str (buf);
   if (n_frames <= 0)
     return;
@@ -239,6 +355,6 @@ bool
 __v_backtrace_print (v_int skip)
 {
   void *fr[MAX_FRAMES];
-  int n = backtrace (fr, MAX_FRAMES);
+  int n = __v_unwind_frames (fr, MAX_FRAMES);
   return n > 0 && print_frames (fr, n, (int) skip);
 }
