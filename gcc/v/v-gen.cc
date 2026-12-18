@@ -59,7 +59,7 @@ sanitize (const std::string &s)
 
 /* A public, one-only (COMDAT) read-only variable.  */
 
-static tree
+tree
 comdat_var (const std::string &name, tree type)
 {
   tree v = build_decl (UNKNOWN_LOCATION, VAR_DECL,

@@ -6125,6 +6125,34 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    if (xt && unalias (xt)->kind == TK_FN)
 	      return lower_expr (fc, x, expected);
 	  }
+	/* As with the official compiler, & of a constant of a number or
+	   a string is the address of the constant, the same each time,
+	   which only unsafe code may write through.  */
+	if (x->kind == E_IDENT && !fc.lookup_var (x->name) && fc.mod
+	    && !find_global (fc.mod, x->name))
+	  if (ConstInfo *c = find_const (fc.mod, x->name))
+	    {
+	      resolve_const (c);
+	      if (!is_error (c->type) && c->folded)
+		{
+		  before_vinit_check_const (fc, c, x->loc);
+		  static std::map<ConstInfo *, tree> storage;
+		  tree &var = storage[c];
+		  if (!var)
+		    {
+		      std::string sym = "__v_constaddr_"
+					+ (c->mod->cprefix.empty ()
+					   ? std::string ("")
+					   : c->mod->cprefix + "__")
+					+ c->decl->name;
+		      tree gt = gcc_type (c->type);
+		      var = comdat_var (sym, gt);
+		      DECL_INITIAL (var) = fold_convert (gt, c->folded);
+		      add_global_decl (var);
+		    }
+		  return Value (build_fold_addr_expr (var), ptr_to (c->type));
+		}
+	    }
 	/* &&T(x), &&&T(x)...: a cast of a pointer or an integer to a
 	   reference of that depth, as with the official compiler.  */
 	{

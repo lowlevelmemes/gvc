@@ -532,6 +532,8 @@ extern std::set<Expr *> bound_mut_ref_sites;
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
 tree typeinfo_base (tree ti);
+/* A read-only variable NAME of TYPE, one in the whole program.  */
+tree comdat_var (const std::string &name, tree type);
 tree iface_holds_type (tree ti, VType *ct);
 /* The value of E to print or interpolate: as with the official compiler,
    one narrowed from an alias of a sum that declares str(), itself or
