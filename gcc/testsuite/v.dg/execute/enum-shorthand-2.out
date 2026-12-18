@@ -1,0 +1,5 @@
+Option(red)
+Paint(blue)
+Paint(green)
+TwoEnums(red)
+true

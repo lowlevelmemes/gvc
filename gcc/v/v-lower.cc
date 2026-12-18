@@ -3735,15 +3735,22 @@ lower_stmt (FnCtx &fc, Stmt *s)
 			  || e->op == T_LE || e->op == T_GT || e->op == T_GE);
 	if (is_cmp)
 	  {
-	    left = lower_expr (fc, e->a);
-	    right = lower_expr (fc, e->b, left.ok () ? left.type : nullptr);
+	    /* The operands typed as in a comparison anywhere else.  */
+	    size_t n_null_ok = fc.null_ok.size ();
+	    if (e->op == T_EQ || e->op == T_NE)
+	      {
+		fc.null_ok.push_back (strip_parens (e->a));
+		fc.null_ok.push_back (strip_parens (e->b));
+	      }
+	    infix_operands (fc, e, nullptr, left, right);
+	    fc.null_ok.resize (n_null_ok);
 	    if (!left.ok () || !right.ok ())
 	      break;
-	    if (left.type->kind == TK_INT_LIT && right.type->kind != TK_INT_LIT)
-	      left = lower_expr (fc, e->a, right.type);
 	    left.t = save_to_tmp (fc, left.t);
 	    right.t = save_to_tmp (fc, right.t);
-	    cond = build_binop (fc, e->op, left, right, e->loc);
+	    cond = compare_narrowed_sum (fc, e, left, right);
+	    if (!cond.t)
+	      cond = build_binop (fc, e->op, left, right, e->loc);
 	  }
 	else
 	  cond = lower_expr (fc, e, bt.bool_);

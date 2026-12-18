@@ -246,6 +246,10 @@ struct IfResult
   tree var = NULL_TREE;
   VType *type = nullptr;
   bool any_value = false;
+  /* The enum of the first branch whose value is one, which gives the
+     shorthand values of the later branches their type, as with the
+     official compiler.  */
+  VType *enum_hint = nullptr;
 };
 
 static void
@@ -257,10 +261,19 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       lower_stmts (fc, body ? body->stmts : std::vector<Stmt *> (), 0);
       return;
     }
-  Value v = lower_block_value (fc, body, res.type ? res.type : expected,
-			       false);
+  VType *want = res.type ? res.type : expected;
+  /* `.blue` after a branch of `Color.red`, where the value is of a sum
+     with several enums, or of no type yet.  */
+  if (res.enum_hint && (!want || unalias (want)->kind == TK_SUM)
+      && body && !body->stmts.empty () && body->stmts.back ()->kind == S_EXPR
+      && body->stmts.back ()->expr
+      && body->stmts.back ()->expr->kind == E_ENUM_VAL)
+    want = res.enum_hint;
+  Value v = lower_block_value (fc, body, want, false);
   if (v.noreturn)
     return;
+  if (v.ok () && !res.enum_hint && unalias (v.type)->kind == TK_ENUM)
+    res.enum_hint = v.type;
   if (!v.ok () || v.type->kind == TK_VOID)
     {
       if (v.t && v.t != error_mark_node)

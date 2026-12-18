@@ -384,6 +384,11 @@ VType *expr_static_type (FnCtx &fc, Expr *e);
 bool first_last_call (Expr *e);
 bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);
 Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
+VType *expr_type_quiet (FnCtx &fc, Expr *e);
+Expr *strip_parens (Expr *e);
+void infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a,
+		     Value &b);
+Value compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b);
 bool iface_declares_str (VType *t);
 bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name);
 tree locked_shared (FnCtx &fc, const std::string &name);

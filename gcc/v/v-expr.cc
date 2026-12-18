@@ -417,7 +417,7 @@ c_interop_code (FnCtx &fc)
   return p.size () >= 4 && p.compare (p.size () - 4, 4, ".c.v") == 0;
 }
 
-static Expr *
+Expr *
 strip_parens (Expr *e)
 {
   while (e && e->kind == E_PAREN && e->a)
@@ -1898,6 +1898,13 @@ lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
   VType *u = unalias (t);
   if (u->kind == TK_OPTION || u->kind == TK_RESULT)
     u = unalias (u->elem);
+  /* As with the official compiler, the enum that a reference refers to,
+     as in `status == .on` with `status &Status`.  */
+  if (u->kind == TK_PTR && unalias (u->elem)->kind == TK_ENUM)
+    {
+      t = u->elem;
+      u = unalias (t);
+    }
   if (u->kind != TK_ENUM)
     {
       error_at (loc, "%<.%s%> used where the expected type %qs is not an "
@@ -2701,6 +2708,89 @@ expr_static_type (FnCtx &fc, Expr *e)
   fc.pop_stmts ();
   (void) saved_errors;
   return v.ok () ? v.type : nullptr;
+}
+
+/* The type of E, lowered quietly and thrown away, or null.  */
+
+VType *
+expr_type_quiet (FnCtx &fc, Expr *e)
+{
+  diagnostics::buffer quiet (*global_dc);
+  diagnostics::buffer *saved_buf = global_dc->get_diagnostic_buffer ();
+  global_dc->set_diagnostic_buffer (&quiet);
+  fc.push_stmts ();
+  bool saved_discard = fc.discard;
+  fc.discard = true;
+  Value v = lower_expr (fc, e);
+  fc.discard = saved_discard;
+  fc.pop_stmts ();
+  global_dc->clear_diagnostic_buffer (quiet);
+  global_dc->set_diagnostic_buffer (saved_buf);
+  return v.ok () && !is_error (v.type) ? v.type : nullptr;
+}
+
+/* The operands A and B of the infix expression E, of which EXPECTED is
+   expected, each typed by the other as with the official compiler.  */
+
+void
+infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
+{
+  /* `.read | .write` where a flag enum is expected.  As with the
+     official compiler, a shorthand on the left of a comparison, as in
+     `.on == status`, takes the type of the right operand.  */
+  VType *a_want = expected && unalias (expected)->kind == TK_ENUM
+		  ? expected : nullptr;
+  Expr *la = strip_parens (e->a);
+  if (!a_want
+      && (la->kind == E_ENUM_VAL || la->kind == E_IF || la->kind == E_MATCH)
+      && e->b->kind != E_ENUM_VAL
+      && (e->op == T_EQ || e->op == T_NE || e->op == T_PIPE
+	  || e->op == T_AMP || e->op == T_CARET))
+    {
+      /* Only an enum, or a reference or an option of one.  */
+      VType *bt0 = expr_type_quiet (fc, e->b);
+      VType *bu = bt0 ? unalias (bt0) : nullptr;
+      if (bu && (bu->kind == TK_PTR || bu->kind == TK_OPTION))
+	bu = unalias (bu->elem);
+      if (bu && bu->kind == TK_ENUM)
+	a_want = bt0;
+    }
+  a = lower_expr (fc, e->a, a_want);
+  VType *want = nullptr;
+  if (a.ok ())
+    {
+      want = a.type;
+      if (want->kind == TK_INT_LIT || want->kind == TK_FLOAT_LIT)
+	want = expected && is_numeric (expected) ? expected : nullptr;
+      /* As V's documentation has it, arithmetic on integer literals and
+	 the constants declared with them is done on integers also where a
+	 float is expected: 64 / 5 gives 12.  */
+      if (a.type->kind == TK_INT_LIT && want && is_float (want))
+	want = nullptr;
+      if (e->b->kind == E_ENUM_VAL)
+	want = a.type;
+      if (e->op == T_SHL || e->op == T_SHR || e->op == T_USHR)
+	want = nullptr;
+    }
+  b = lower_expr (fc, e->b, want);
+  if (a.ok () && a.type->kind == TK_INT_LIT && b.ok ()
+      && b.type->kind != TK_INT_LIT && b.type->kind != TK_FLOAT_LIT
+      && is_numeric (b.type)
+      && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
+    a = lower_expr (fc, e->a, b.type);
+  /* As V's documentation has it, comparing a reference to an enum with an
+     enum value reads the referenced value.  */
+  if ((e->op == T_EQ || e->op == T_NE) && a.ok () && b.ok ())
+    {
+      auto enum_ref = [] (VType *x) {
+	VType *u = unalias (x);
+	return u->kind == TK_PTR && unalias (u->elem)->kind == TK_ENUM;
+      };
+      if (enum_ref (a.type) && unalias (b.type)->kind == TK_ENUM)
+	a = deref (a);
+      else if (enum_ref (b.type) && unalias (a.type)->kind == TK_ENUM)
+	b = deref (b);
+    }
 }
 
 /* ---------------------------------------------------------------------
@@ -4208,7 +4298,7 @@ static Value cast_value (FnCtx &fc, VType *to, Value v, Expr *arg,
    V compiler, the comparison of the variant that the sum holds.  Its
    value has a null tree when E is no such comparison.  */
 
-static Value
+Value
 compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b)
 {
   Value none;
@@ -4307,8 +4397,12 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 	    }
 	}
     }
-  Value v = lower_expr (fc, arg, ut->kind == TK_SUM || ut->kind == TK_IFACE
-				  || ut->kind == TK_OPTION ? nullptr : to);
+  VType *want = ut->kind == TK_SUM || ut->kind == TK_IFACE
+		|| ut->kind == TK_OPTION ? nullptr : to;
+  /* `?Color(.red)`: the shorthand of the enum of the option or the sum.  */
+  if (!want && strip_parens (arg)->kind == E_ENUM_VAL)
+    want = to;
+  Value v = lower_expr (fc, arg, want);
   if (!v.ok ())
     return error_value ();
   /* A sum value that a match branch of several variants narrows: as with
@@ -5389,7 +5483,12 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    /* x in [a, b, c]: compare without building an array.  */
 	    if (e->b->kind == E_ARRAY_LIT && !e->b->args.empty ())
 	      {
-		Value x = lower_expr (fc, e->a);
+		/* `.b in [Kind.a, Kind.b]`: the shorthand of the type of the
+		   elements, as with the official compiler.  */
+		VType *x_want = nullptr;
+		if (strip_parens (e->a)->kind == E_ENUM_VAL)
+		  x_want = expr_type_quiet (fc, e->b->args[0]);
+		Value x = lower_expr (fc, e->a, x_want);
 		if (!x.ok ())
 		  {
 		    r = x;
@@ -5606,35 +5705,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    fc.null_ok.push_back (strip_parens (e->a));
 	    fc.null_ok.push_back (strip_parens (e->b));
 	  }
-	/* `.read | .write` where a flag enum is expected.  */
-	Value a = lower_expr (fc, e->a,
-			      expected && unalias (expected)->kind == TK_ENUM
-			      ? expected : nullptr);
-	VType *want = nullptr;
-	if (a.ok ())
-	  {
-	    want = a.type;
-	    if (want->kind == TK_INT_LIT || want->kind == TK_FLOAT_LIT)
-	      want = expected && is_numeric (expected) ? expected : nullptr;
-	    /* As V's documentation has it, arithmetic on integer literals
-	       and the constants declared with them is done on integers
-	       also where a float is expected: 64 / 5 gives 12.  */
-	    if (a.type->kind == TK_INT_LIT && want && is_float (want))
-	      want = nullptr;
-	    if (e->b->kind == E_ENUM_VAL)
-	      want = a.type;
-	    if (e->op == T_SHL || e->op == T_SHR || e->op == T_USHR)
-	      want = nullptr;
-	  }
-	Value b = lower_expr (fc, e->b, want);
-	if (a.ok () && b.ok () && a.type->kind == TK_INT_LIT
-	    && b.type->kind != TK_INT_LIT && e->a->kind == E_ENUM_VAL)
-	  ;
-	if (a.ok () && a.type->kind == TK_INT_LIT && b.ok ()
-	    && b.type->kind != TK_INT_LIT && b.type->kind != TK_FLOAT_LIT
-	    && is_numeric (b.type)
-	    && e->op != T_SHL && e->op != T_SHR && e->op != T_USHR)
-	  a = lower_expr (fc, e->a, b.type);
+	Value a, b;
+	infix_operands (fc, e, expected, a, b);
 	r = compare_narrowed_sum (fc, e, a, b);
 	if (!r.t)
 	  r = build_binop (fc, e->op, a, b, e->loc);
