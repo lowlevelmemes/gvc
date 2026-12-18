@@ -2408,8 +2408,20 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	    tree offs = component (build_simple_mem_ref (itab), "offsets");
 	    tree off = build4 (ARRAY_REF, TREE_TYPE (TREE_TYPE (offs)), offs,
 			       size_int (idx), NULL_TREE, NULL_TREE);
-	    tree addr = fold_build_pointer_plus (component (o, "_object"),
-						 fold_convert (sizetype, off));
+	    /* An interface value that holds a null reference has fields
+	       that read as zero, as with the official compiler: those of a
+	       zeroed temporary.  */
+	    tree objp = component (o, "_object");
+	    tree zt = fc.tmp (gcc_type (ft));
+	    v_mark_addressable (zt);
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (zt), zt, zero_val (ft).t));
+	    tree addr = fold_build3 (COND_EXPR, ptr_type_node,
+				     build2 (NE_EXPR, boolean_type_node, objp,
+					     null_pointer_node),
+				     fold_build_pointer_plus
+				       (objp, fold_convert (sizetype, off)),
+				     fold_convert (ptr_type_node,
+						   build_fold_addr_expr (zt)));
 	    Value r (build_simple_mem_ref (fold_convert
 					   (build_pointer_type (gcc_type (ft)),
 					    addr)), ft);
