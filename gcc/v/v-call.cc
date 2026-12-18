@@ -421,6 +421,9 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
     case TK_RESULT: case TK_CHAN: case TK_THREAD: case TK_SHARED:
       if (ua->kind == param->kind)
 	unify (param->elem, ua->elem, out);
+      /* A fixed array passes for an array of its elements.  */
+      else if (param->kind == TK_ARRAY && ua->kind == TK_FIXED)
+	unify (param->elem, ua->elem, out);
       else if (param->kind == TK_PTR)
 	unify (param->elem, ua, out);
       else if (param->kind == TK_OPTION || param->kind == TK_RESULT)
