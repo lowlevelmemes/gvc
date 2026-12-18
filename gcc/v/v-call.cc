@@ -3559,10 +3559,34 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  else
 	    {
+	      /* The storage of an element, or a reference to it, which the
+		 element is written through, as V's documentation has it.  */
 	      Value v = lower_lvalue (fc, args[0]);
 	      if (!v.ok ())
 		return error_value ();
-	      p = addr_of (fc, v);
+	      VType *vu = unalias (v.type);
+	      if (vu != unalias (et) && vu->kind == TK_PTR
+		  && unalias (vu->elem) == unalias (et))
+		p = v.t;
+	      else if (vu != unalias (et))
+		{
+		  error_at (args[0]->loc, "cannot use %qs as %qs in argument",
+			    v.type->name.c_str (), et->name.c_str ());
+		  return error_value ();
+		}
+	      else if (!v.lvalue)
+		{
+		  error_at (args[0]->loc, "%<mut%> arguments must be variables");
+		  return error_value ();
+		}
+	      else
+		{
+		  if (!v.is_mut)
+		    error_at (args[0]->loc, "%qs is immutable, it cannot be "
+			      "passed as a %<mut%> argument",
+			      expr_to_string (args[0]).c_str ());
+		  p = addr_of (fc, v);
+		}
 	    }
 	  /* ChanState enum from builtin.  */
 	  VType *cs = comp.builtin && comp.builtin->types.count ("ChanState")
