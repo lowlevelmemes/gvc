@@ -885,6 +885,15 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	if (kv.first.compare (0, 7, "static:") != 0 && kv.second->decl
 	    && !kv.second->decl->is_operator)
 	  ms.push_back (kv);
+      /* The methods of an instance of a generic struct are those of its
+	 template, for its type arguments.  */
+      if (t->generic_of)
+	for (auto &kv : t->generic_of->methods)
+	  if (kv.first.compare (0, 7, "static:") != 0 && kv.second->decl
+	      && !kv.second->decl->is_operator && !t->methods.count (kv.first))
+	    if (FnInfo *mi = find_method (t, kv.first, nullptr))
+	      if (mi->decl)
+		ms.push_back ({ kv.first, mi });
       std::sort (ms.begin (), ms.end (),
 		 [] (const std::pair<std::string, FnInfo *> &a,
 		     const std::pair<std::string, FnInfo *> &b) {
