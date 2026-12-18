@@ -4259,7 +4259,10 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
       LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut || local_mut, ploc);
       lv->is_param = true;
       if (is_mut)
-	lv->is_ref = true;
+	{
+	  lv->is_ref = true;
+	  lv->is_mut_param = true;
+	}
       /* An immutable reference parameter of a function literal compares
 	 by address, as that of a function does, but for one of a generic
 	 type that a reference instantiates.  */

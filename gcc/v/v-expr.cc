@@ -3285,6 +3285,23 @@ type_property (VType *t, const std::string &name, Value *r)
   return true;
 }
 
+/* T, the type of X for typeof: as V's documentation has it, a value that
+   a smart cast narrows from an interface to the type that it holds is a
+   reference to it there, `&Dog`.  */
+
+static VType *
+typeof_narrowed (FnCtx &fc, Expr *x, VType *t)
+{
+  std::string p;
+  if (!t || is_error (t) || !x || !expr_path (x, p))
+    return t;
+  const SmartCast *c = fc.find_cast (p);
+  if (c && c->from && unalias (c->from)->kind == TK_IFACE
+      && unalias (t)->kind != TK_IFACE && unalias (t)->kind != TK_PTR)
+    return ptr_to (t);
+  return t;
+}
+
 static Value lower_typeof (FnCtx &fc, Expr *e);
 
 Value
@@ -3353,6 +3370,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	      && unalias (t)->kind == TK_STRUCT
 	      && strip_parens (a->a)->kind == E_STRUCT_INIT)
 	    t = unalias (t);
+	  if (v.ok ())
+	    t = typeof_narrowed (fc, a->a, t);
 	}
       if (is_error (t))
 	return error_value ();
@@ -3383,7 +3402,13 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       if (e->name == "name" && a->a && a->a->kind == E_IDENT)
 	if (LocalVar *lv = fc.lookup_var (a->a->name))
 	  {
-	    if (lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
+	    /* That of a `mut a ?T` parameter is `?&T`, as the option holds
+	       a reference to the caller's value.  */
+	    if (lv->is_mut_param && lv->is_param && t->kind == TK_OPTION
+		&& t->elem)
+	      return Value (build_v_string ("?" + ptr_to (t->elem)->name),
+			    bt.string);
+	    if (lv->is_mut_param && lv->is_param)
 	      t = ptr_to (t);
 	    /* And that of a shared variable is `shared T`, `shared &T`
 	       when it was made with a reference.  */
@@ -3392,6 +3417,25 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 					    + (lv->shared_ref ? ptr_to (t)
 					       : t)->name), bt.string);
 	  }
+      /* And that of `typeof[T]()` names the types of the module that
+	 it is in without their module, as with the official compiler:
+	 `&Node`, `Box[int]`.  */
+      if (e->name == "name" && a->type && fc.mod && fc.mod->path != "main"
+	  && fc.mod->path != "builtin")
+	{
+	  size_t dot = fc.mod->path.rfind ('.');
+	  std::string q = (dot == std::string::npos ? fc.mod->path
+			   : fc.mod->path.substr (dot + 1)) + ".";
+	  std::string n = t->name, out;
+	  for (size_t i = 0; i < n.size ();)
+	    if (n.compare (i, q.size (), q) == 0
+		&& (i == 0 || !(ISALNUM (n[i - 1]) || n[i - 1] == '_'
+				|| n[i - 1] == '.')))
+	      i += q.size ();
+	    else
+	      out += n[i++];
+	  return Value (build_v_string (out), bt.string);
+	}
       Value r;
       if (type_property (t, e->name, &r))
 	return r;
@@ -6877,6 +6921,8 @@ lower_typeof (FnCtx &fc, Expr *e)
       if (v.ok () && t->kind == TK_ALIAS && unalias (t)->kind == TK_STRUCT
 	  && strip_parens (e->a)->kind == E_STRUCT_INIT)
 	t = unalias (t);
+      if (v.ok ())
+	t = typeof_narrowed (fc, e->a, t);
     }
   if (is_error (t))
     return error_value ();

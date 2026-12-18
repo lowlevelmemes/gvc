@@ -1,0 +1,11 @@
+?&Point
+&Point
+?&Point
+?&int
+?Point ?&Point
+Point &Point
+Point &Point
+[]int &[]int
+?&Point
+&Point
+['&Dog', 'Named']
