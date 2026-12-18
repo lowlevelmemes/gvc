@@ -112,12 +112,126 @@ __v_memdup (const void *p, v_int size)
   return q;
 }
 
-/* Closure trampolines live in executable memory obtained in chunks from
-   the environment and are never freed.  */
+/* Closures live in executable memory obtained in chunks from the
+   environment and are never freed.  The pointers to their environments
+   in it are roots of the garbage collector, when there is one.  */
+
+void __v_gc_add_roots (void *lo, void *hi) __attribute__ ((weak));
+
+static volatile int exec_lock;
+
+#ifdef V_CLOSURE_THUNKS
+
+/* A closure is a thunk of machine code that loads the closure's
+   environment into the static chain register and jumps to its function.
+   Thunks come in code areas of CLOSURE_AREA bytes of identical copies,
+   which are written once and then made read-only and executable; each
+   thunk finds its function and environment at its own offset in the data
+   area of CLOSURE_AREA bytes just below its code area.  So no memory is
+   writable and executable at once, as W^X systems such as OpenBSD
+   demand.  CLOSURE_AREA is a multiple of every page size.  */
+
+#define CLOSURE_AREA 65536
+#define CLOSURE_SLOT 32
+
+static uint8_t *thunk_next, *thunk_end;
+
+#ifdef __aarch64__
+/* LDR Xt, <PC + OFFSET>.  */
+static uint32_t
+ldr_literal (unsigned rt, int32_t offset)
+{
+  return 0x58000000u | (((uint32_t) (offset / 4) & 0x7ffffu) << 5) | rt;
+}
+#endif
+
+static void
+fill_thunks (uint8_t *code)
+{
+  for (size_t off = 0; off < CLOSURE_AREA; off += CLOSURE_SLOT)
+    {
+      uint8_t *t = code + off;
+#ifdef __x86_64__
+      /* endbr64; mov r10, [rip - AREA + 8 - 11]; jmp [rip - AREA - 17]
+	 (each relative to the end of its instruction).  */
+      static const uint8_t insns[17] = {
+	0xf3, 0x0f, 0x1e, 0xfa, 0x4c, 0x8b, 0x15, 0, 0, 0, 0, 0xff, 0x25,
+	0, 0, 0, 0
+      };
+      int32_t env_disp = -CLOSURE_AREA + 8 - 11;
+      int32_t fn_disp = -CLOSURE_AREA - 17;
+      __builtin_memcpy (t, insns, sizeof insns);
+      __builtin_memcpy (t + 7, &env_disp, 4);
+      __builtin_memcpy (t + 13, &fn_disp, 4);
+      __builtin_memset (t + sizeof insns, 0xcc, CLOSURE_SLOT - sizeof insns);
+#else
+      /* bti c; ldr x18, env; ldr x16, fn; br x16; brk #0 ...  */
+      uint32_t insns[CLOSURE_SLOT / 4];
+      insns[0] = 0xd503245fu;
+      insns[1] = ldr_literal (18, -CLOSURE_AREA + 8 - 4);
+      insns[2] = ldr_literal (16, -CLOSURE_AREA - 8);
+      insns[3] = 0xd61f0200u;
+      for (size_t i = 4; i < CLOSURE_SLOT / 4; i++)
+	insns[i] = 0xd4200000u;
+      __builtin_memcpy (t, insns, sizeof insns);
+#endif
+    }
+}
+
+void *
+__v_closure_new (void *fn, void *env)
+{
+  while (__atomic_exchange_n (&exec_lock, 1, __ATOMIC_ACQUIRE))
+    ;
+  if (thunk_next == thunk_end)
+    {
+      const char *err = NULL;
+#ifdef LIBV_CORE
+      if (!__v_glue_alloc_exec)
+	err = "closures need the __v_glue_alloc_exec glue function";
+#endif
+      uint8_t *data = err ? NULL
+			  : (uint8_t *) __v_glue_alloc_exec (2 * CLOSURE_AREA);
+      if (!data && !err)
+	err = "cannot allocate memory for closures";
+      if (!err)
+	{
+	  uint8_t *code = data + CLOSURE_AREA;
+	  fill_thunks (code);
+	  __builtin___clear_cache ((char *) code,
+				   (char *) code + CLOSURE_AREA);
+#ifdef LIBV_CORE
+	  if (__v_glue_protect_exec)
+#endif
+	    if (__v_glue_protect_exec (code, CLOSURE_AREA) != 0)
+	      err = "cannot make the code of closures executable";
+	  if (__v_gc_add_roots)
+	    __v_gc_add_roots (data, code);
+	  thunk_next = code;
+	  thunk_end = code + CLOSURE_AREA;
+	}
+      if (err)
+	{
+	  thunk_next = thunk_end = NULL;
+	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  __v_panic_cstr (err);
+	}
+    }
+  uint8_t *t = thunk_next;
+  thunk_next += CLOSURE_SLOT;
+  void **slot = (void **) (t - CLOSURE_AREA);
+  slot[0] = fn;
+  slot[1] = env;
+  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+  return t;
+}
+
+#endif
+
+/* Memory for one of GCC's trampolines, which gvc writes there.  */
 
 static uint8_t *exec_chunk;
 static size_t exec_left;
-static volatile int exec_lock;
 
 void *
 __v_closure_alloc (v_int size)
@@ -145,6 +259,8 @@ __v_closure_alloc (v_int size)
 	  __v_panic_cstr ("cannot allocate executable memory for a closure");
 	}
       exec_left = chunk;
+      if (__v_gc_add_roots)
+	__v_gc_add_roots (exec_chunk, exec_chunk + chunk);
     }
   void *p = exec_chunk;
   exec_chunk += sz;

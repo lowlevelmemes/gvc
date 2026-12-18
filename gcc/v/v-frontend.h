@@ -390,6 +390,7 @@ FileScope &file_scope (FileUnit *fu);
 bool eval_static_condition (Expr *e);
 bool comptime_ident_true (const std::string &name, bool is_custom);
 std::string target_os_name ();
+bool closure_thunks_p ();
 
 /* Type resolution in a context.  */
 struct TypeCtx

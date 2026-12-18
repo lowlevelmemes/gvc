@@ -101,6 +101,23 @@ target_arch_name ()
   return "unknown";
 }
 
+/* Whether libv makes the thunks of closures for the target (see
+   V_CLOSURE_THUNKS in libv/runtime/v.h), which then need no memory that
+   is writable and executable.  */
+
+bool
+closure_thunks_p ()
+{
+  if (POINTER_SIZE != 64)
+    return false;
+  std::string arch = target_arch_name ();
+  std::string os = target_os_name ();
+  if (arch == "amd64")
+    return true;
+  return arch == "arm64" && os != "macos" && os != "windows"
+	 && !BYTES_BIG_ENDIAN;
+}
+
 bool
 comptime_ident_true (const std::string &n, bool is_custom)
 {

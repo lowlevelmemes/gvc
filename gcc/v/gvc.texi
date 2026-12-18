@@ -462,8 +462,20 @@ error.  Required.
 @item void __v_glue_exit (int code)
 Stop the program.  Required; it must not return.
 @item void *__v_glue_alloc_exec (size_t size)
-Memory that can hold machine code, for closures.  Optional: without it,
+Memory for the machine code of closures: writable memory that
+@code{__v_glue_protect_exec} then makes executable, or without that
+function memory that is writable and executable.  Optional: without it,
 closures that capture variables panic.
+@item int __v_glue_protect_exec (void *p, size_t size)
+Make @var{size} bytes at @var{p}, in memory from
+@code{__v_glue_alloc_exec} that the run time has filled with machine
+code, executable and read-only, and return 0, or -1 when that fails.
+Optional.  On x86-64 and AArch64, the run time writes that code once and
+keeps the data of closures in other memory, so that no memory needs to
+be writable and executable at once, as systems that enforce W^X, such
+as OpenBSD, require; on other processors, the code of each closure is
+written when it is made, into memory that must be writable and
+executable.
 @item long __v_glue_read (int fd, void *buf, size_t len)
 Input.  Optional.
 @item void *__v_glue_thread_create (void (*fn) (void *), void *arg)

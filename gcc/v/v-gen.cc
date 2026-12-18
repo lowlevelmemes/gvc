@@ -1501,6 +1501,12 @@ eq_fn_decl (VType *t)
 tree
 closure_tramp (FnCtx &fc, tree fnaddr, tree env, VType *fn_t)
 {
+  /* A thunk of libv's, which passes ENV in the static chain register.  */
+  if (closure_thunks_p ())
+    return fold_convert (gcc_type (fn_t),
+			 build_call_n (rt ("__v_closure_new"), 2,
+				       fold_convert (ptr_type_node, fnaddr),
+				       fold_convert (ptr_type_node, env)));
   unsigned size = TRAMPOLINE_SIZE;
   if (size < 64)
     size = 64;

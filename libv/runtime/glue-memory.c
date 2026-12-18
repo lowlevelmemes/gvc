@@ -263,10 +263,40 @@ __v_glue_free (void *p)
   free (p);
 }
 
+void
+__v_gc_add_roots (void *lo, void *hi)
+{
+#ifdef LIBV_WITH_GC
+  if (use_gc)
+    GC_add_roots (lo, hi);
+#else
+  (void) lo;
+  (void) hi;
+#endif
+}
+
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+
+/* The machine code of closures.  The thunks of core.c are written into
+   writable memory that then becomes executable; GCC's trampolines, on the
+   other processors, need memory that is writable and executable, which
+   systems that enforce W^X refuse.  */
+
 void *
 __v_glue_alloc_exec (size_t size)
 {
-  void *p = mmap (NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC,
-		  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  int prot = PROT_READ | PROT_WRITE;
+#ifndef V_CLOSURE_THUNKS
+  prot |= PROT_EXEC;
+#endif
+  void *p = mmap (NULL, size, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   return p == MAP_FAILED ? NULL : p;
+}
+
+int
+__v_glue_protect_exec (void *p, size_t size)
+{
+  return mprotect (p, size, PROT_READ | PROT_EXEC) == 0 ? 0 : -1;
 }

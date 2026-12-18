@@ -5396,6 +5396,7 @@ rt_before_vinit_use (const char *name)
     { "__v_realloc", "allocate memory" },
     { "__v_memdup", "allocate memory" },
     { "__v_closure_alloc", "make a closure, as that allocates memory" },
+    { "__v_closure_new", "make a closure, as that allocates memory" },
     { "__v_free", "free memory" },
     { "__v_print", "print, as that needs the V run time" },
     { "__v_string_slice", "slice a string, as that allocates memory" },

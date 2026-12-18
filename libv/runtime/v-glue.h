@@ -65,8 +65,15 @@ void *__v_glue_alloc (size_t size, int noscan);
 void *__v_glue_realloc (void *p, size_t old_size, size_t new_size);
 void __v_glue_free (void *p);
 
-/* Memory that can hold machine code, for closure trampolines.  */
+/* Memory for the machine code of closures: writable memory that
+   __v_glue_protect_exec then makes executable, or without it memory that
+   is writable and executable.  */
 void *__v_glue_alloc_exec (size_t size) V_GLUE_OPTIONAL;
+
+/* Makes the SIZE bytes at P, in memory from __v_glue_alloc_exec that the
+   run time has filled with machine code, executable and read-only.
+   Returns 0, or -1 when it cannot.  */
+int __v_glue_protect_exec (void *p, size_t size) V_GLUE_OPTIONAL;
 
 /* Output: FD is 1 for standard output and 2 for standard error.  */
 void __v_glue_write (int fd, const void *buf, size_t len);

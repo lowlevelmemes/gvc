@@ -111,6 +111,21 @@ void __v_free (void *p);
 void *__v_memdup (const void *p, v_int size);
 void *__v_closure_alloc (v_int size);
 
+/* Closures on processors whose thunks the run time writes itself
+   (core.c), as gvc's closure_thunks_p knows: x86-64, and AArch64 but on
+   Darwin and Windows, whose static chain register differs.  Elsewhere,
+   GCC's trampolines are written into __v_closure_alloc's memory.  */
+#if (defined(__x86_64__) && defined(__LP64__)) \
+    || (defined(__aarch64__) && defined(__LP64__) && !defined(__APPLE__) \
+	&& !defined(_WIN32) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#define V_CLOSURE_THUNKS 1
+void *__v_closure_new (void *fn, void *env);
+#endif
+
+/* Makes the memory from LO to HI a root of the garbage collector, which
+   then keeps alive what it points to.  */
+void __v_gc_add_roots (void *lo, void *hi);
+
 /* Start up.  */
 void __v_rt_init (int argc, void *argv, int gc_mode);
 void __v_rt_cleanup (void);
