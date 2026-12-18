@@ -1328,10 +1328,22 @@ param_borrows (FnInfo *f, const Param &p, int idx)
   if (p.type && p.type->kind == TR_OPTION && p.type->elem
       && p.type->elem->kind == TR_PTR && !f->is_c)
     return true;
-  if (f->is_c || idx < 0)
+  if (f->is_c)
     return false;
-  VType *pt = (size_t) idx < f->params.size () ? f->params[idx] : nullptr;
-  return pt && unalias (pt)->kind == TK_VOIDPTR;
+  VType *pt = idx < 0 ? f->recv
+	      : f->variadic && !f->params.empty () && f->params.back ()
+		&& (size_t) idx + 1 >= f->params.size ()
+	      ? f->params.back ()->elem
+	      : (size_t) idx < f->params.size () ? f->params[idx] : nullptr;
+  if (!pt)
+    return false;
+  /* References and options of them under an alias.  */
+  VType *u = unalias (pt);
+  if (u->kind == TK_OPTION && u->elem)
+    u = unalias (u->elem);
+  if (u->kind == TK_PTR)
+    return true;
+  return idx >= 0 && unalias (pt)->kind == TK_VOIDPTR;
 }
 
 static bool
@@ -1453,6 +1465,8 @@ struct EscapeScan
   std::set<std::string> by_value;
   std::set<std::string> locals;		/* Declared in the body.  */
   std::set<std::string> params;		/* The parameters and receiver.  */
+  /* The variadic parameter, whose elements are the arguments.  */
+  std::string variadic;
   bool escapes = false;
   bool changed = false;
 };
@@ -1623,8 +1637,13 @@ derives (EscapeScan &sc, Expr *e)
 	}
       /* A value read through the reference is not the reference.  */
       return false;
-    case E_SELECTOR:
     case E_INDEX:
+      /* An element of the variadic parameter is an argument.  */
+      if (!sc.variadic.empty () && e->a && e->a->kind == E_IDENT
+	  && e->a->name == sc.variadic)
+	return true;
+      return false;
+    case E_SELECTOR:
       /* A value read from what the reference refers to, or a pointer
 	 stored there, is not the reference.  */
       return false;
@@ -1822,6 +1841,8 @@ fn_keeps_param (FnInfo *f, int idx)
   sc.mod = f->mod;
   sc.file = d->file;
   sc.tainted.insert (p->name);
+  if (p->is_variadic)
+    sc.variadic = p->name;
   if (param_names_value (*p))
     {
       /* But for an interface, whose copies refer to what it holds, the
@@ -1850,6 +1871,21 @@ fn_keeps_param (FnInfo *f, int idx)
     sc.escapes = true;
   memo[key] = sc.escapes;
   return sc.escapes;
+}
+
+/* Whether the function F may keep the reference that its parameter IDX
+   is, for the argument lowering: a function value may.  */
+
+bool
+v_fn_may_keep_param (FnInfo *f, int idx)
+{
+  if (!f)
+    return true;
+  if (f->is_c)
+    return false;
+  if (!(f->generic_of ? f->generic_of : f)->decl)
+    return true;
+  return fn_keeps_param (f, idx);
 }
 
 /* Whether the callee of CALL may keep the reference that its argument
@@ -2012,6 +2048,29 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 	    Expr *a = e->args[i];
 	    BorrowSite b;
 	    b.idx = (int) i;
+	    /* `&x.f` and `&x[i]`, a part of a local, which `&x` already
+	       keeps on the heap: on the heap too if the callee may keep the
+	       reference.  */
+	    Expr *ax = a;
+	    while (ax && ax->kind == E_PAREN)
+	      ax = ax->a;
+	    if (ax && ax->kind == E_PREFIX && ax->op == T_AMP && ax->a)
+	      {
+		Expr *r = local_root (ax->a, b);
+		if (!r || b.direct)
+		  continue;
+		if (kind == CALLEE_UNKNOWN)
+		  borrows[r->name].push_back (b);
+		else if (kind == CALLEE_FNS)
+		  {
+		    for (FnInfo *cf : cands)
+		      if (fn_param (cf, (int) i) && fn_keeps_param (cf, (int) i))
+			b.cands.push_back (cf);
+		    if (!b.cands.empty ())
+		      borrows[r->name].push_back (b);
+		  }
+		continue;
+	      }
 	    Expr *r = local_root (a, b);
 	    if (!r)
 	      continue;
@@ -2220,6 +2279,15 @@ declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
   if (name == "_")
     return nullptr;
   return fc.declare (name, t, v, is_mut, loc);
+}
+
+/* declare_local, for the other parts of the front end.  */
+
+LocalVar *
+v_declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
+		 bool is_mut, location_t loc)
+{
+  return declare_local (fc, name, t, init, is_mut, loc);
 }
 
 static void begin_before_vinit (FnCtx &fc, FnInfo *f);

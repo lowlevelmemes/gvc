@@ -1912,12 +1912,10 @@ lower_select (FnCtx &fc, Expr *e, bool is_stmt)
 	    {
 	      check_shadowing (fc, s->lhs[0]->name, s->lhs[0]->loc,
 			       ShadowKind::select, infos[i].et);
-	      tree v = fc.make_var (gcc_type (infos[i].et),
-				    s->lhs[0]->name.c_str ());
-	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, infos[i].buf));
-	      fc.declare (s->lhs[0]->name, infos[i].et, v,
-			  s->lhs_mut.empty () ? false : (bool) s->lhs_mut[0],
-			  s->loc);
+	      v_declare_local (fc, s->lhs[0]->name, infos[i].et,
+			       infos[i].buf,
+			       s->lhs_mut.empty () ? false
+			       : (bool) s->lhs_mut[0], s->loc);
 	    }
 	  else if (s->kind == S_ASSIGN && !s->lhs.empty ())
 	    {

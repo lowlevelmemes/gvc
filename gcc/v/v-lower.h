@@ -225,6 +225,9 @@ public:
      of sort()...): a slice of a fixed array refers to its elements
      instead of copying them.  */
   bool slice_view = false;
+  /* The argument being converted may be kept by the callee: a value
+     that it gets a reference to goes on the heap.  */
+  bool arg_kept = false;
   /* Panic recovery: the function has recover() calls in its defers.
      UNWINDING_VAR is set when a panic unwinds through the code that a
      defer protects, RECOVERED_VAR when a deferred recover() stopped it.  */
@@ -427,6 +430,9 @@ Value make_array_from (FnCtx &fc, VType *arr_type,
 Value lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc);
 bool call_borrowed_addr_p (Expr *e);
 bool fixed_array_ref_ok (FnCtx &fc, Expr *x);
+bool v_fn_may_keep_param (FnInfo *f, int idx);
+LocalVar *v_declare_local (FnCtx &fc, const std::string &name, VType *t,
+			   tree init, bool is_mut, location_t loc);
 Value lower_ident (FnCtx &fc, Expr *e, VType *expected);
 Value lower_selector (FnCtx &fc, Expr *e, VType *expected);
 Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);

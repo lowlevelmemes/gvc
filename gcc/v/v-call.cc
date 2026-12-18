@@ -1256,8 +1256,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      continue;
 	    }
 	}
+      bool saved_kept = fc.arg_kept;
+      fc.arg_kept = v_fn_may_keep_param (f, (int) i);
       Value c = convert_to (fc, v, pt, a->loc,
 			    f->is_c ? "C argument" : "argument");
+      fc.arg_kept = saved_kept;
       if (!c.ok ())
 	{
 	  ok = false;
@@ -1324,7 +1327,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 						 build_fold_addr_expr (tmp)));
 		  continue;
 		}
+	      bool saved_kept = fc.arg_kept;
+	      fc.arg_kept = v_fn_may_keep_param (f, (int) i);
 	      Value c = convert_to (fc, v, et, args[i]->loc, "argument");
+	      fc.arg_kept = saved_kept;
 	      if (!c.ok ())
 		{
 		  ok = false;

@@ -1339,6 +1339,10 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  tree p;
 	  if (v.lvalue)
 	    p = addr_of (fc, v);
+	  else if (fc.arg_kept)
+	    /* A value that the callee may keep a reference to lives on the
+	       heap, as with the official compiler.  */
+	    p = heap_box (fc, v).t;
 	  else
 	    {
 	      tree tmp = fc.tmp (TREE_TYPE (v.t));
