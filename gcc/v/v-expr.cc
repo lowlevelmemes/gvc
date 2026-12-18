@@ -2894,6 +2894,8 @@ type_property (VType *t, const std::string &name, Value *r)
   return true;
 }
 
+static Value lower_typeof (FnCtx &fc, Expr *e);
+
 Value
 lower_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -2927,6 +2929,12 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
   /* typeof(x).name / .idx */
   if (a->kind == E_TYPEOF)
     {
+      /* In a match branch of several variants, the name of the variant
+	 that X holds.  */
+      std::string vpath;
+      if (e->name == "name" && !a->type && a->a && expr_path (a->a, vpath)
+	  && fc.find_variant_set (vpath))
+	return lower_typeof (fc, a);
       VType *t = nullptr;
       if (a->type)
 	t = fc.resolve (a->type);
@@ -5701,6 +5709,35 @@ lower_as (FnCtx &fc, Expr *e)
 static Value
 lower_typeof (FnCtx &fc, Expr *e)
 {
+  /* In a match branch of several variants, the name of the variant that
+     the subject holds, as with the official compiler.  */
+  std::string vpath;
+  if (!e->type && e->a && expr_path (e->a, vpath))
+    if (const std::vector<int> *vset = fc.find_variant_set (vpath))
+      {
+	fc.push_stmts ();
+	Value v = lower_expr (fc, e->a);
+	tree pre = fc.pop_stmts ();
+	VType *st = v.ok () ? unalias (v.type) : nullptr;
+	if (st && st->kind == TK_SUM)
+	  {
+	    fc.add (pre);
+	    tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
+	    const std::vector<VType *> &vs = sum_variants (st);
+	    tree res = build_v_string (v.type->name);
+	    for (size_t n = vset->size (); n-- > 0;)
+	      {
+		int i = (*vset)[n];
+		if (i < 0 || (size_t) i >= vs.size () || !vs[i])
+		  continue;
+		res = build3 (COND_EXPR, gcc_string_type (),
+			      build2 (EQ_EXPR, boolean_type_node, sum_tag (s),
+				      build_int_cst (unsigned_type_node, i)),
+			      build_v_string (vs[i]->name), res);
+	      }
+	    return Value (res, bt.string);
+	  }
+      }
   VType *t = nullptr;
   if (e->type)
     t = fc.resolve (e->type);
