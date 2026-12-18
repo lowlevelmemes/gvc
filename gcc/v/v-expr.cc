@@ -4417,12 +4417,24 @@ build_shift (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   /* V reads the count at its own width, as an unsigned number: a negative
      count, or one of at least the width of the shifted value, gives 0,
      for >> of a negative value too (V's C backend does the same).  */
+  bool lit_count = unalias (b.type)->kind == TK_INT_LIT && b.src
+		   && strip_parens (b.src)->kind == E_INT;
   b = default_literal (b);
   tree uct = unsigned_type_for (TREE_TYPE (b.t));
   tree cnt_u = fold_convert (uct, b.t);
   /* As V's documentation has it, >> of a negative i128 by all of its
      bits or more gives -1.  */
   bool sign_fill = op == T_SHR && t->is_signed && bits == 128;
+  /* As with the official compiler, a literal count of the width of the
+     shifted integer or more is refused.  */
+  if (lit_count && TREE_CODE (b.t) == INTEGER_CST && tree_int_cst_sgn (b.t) >= 0
+      && fc.subst.empty () && !fc.discard
+      && (!tree_fits_uhwi_p (b.t) || tree_to_uhwi (b.t) >= bits))
+    {
+      error_at (loc, "shift count for type %qs too large (maximum: %u bits)",
+		a.type->name.c_str (), bits - 1);
+      return error_value ();
+    }
   if (TREE_CODE (cnt_u) == INTEGER_CST)
     {
       if (!tree_fits_uhwi_p (cnt_u) || tree_to_uhwi (cnt_u) >= bits)
