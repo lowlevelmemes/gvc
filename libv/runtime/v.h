@@ -93,6 +93,7 @@ typedef struct v_typeinfo
   const v_field_entry *fields;
   v_int is_iface;
   void *str;
+  v_string qname;		/* With its module, for messages.  */
 } v_typeinfo;
 
 #define V_NORETURN __attribute__ ((__noreturn__))
@@ -183,6 +184,7 @@ bool __v_iface_nil (const void *p);
 int __v_str_enter (const void *p);
 void __v_str_leave (const void *p);
 void __v_panic_as (v_string have, v_string want) V_NORETURN;
+void __v_panic_as_iface (const void *itab, v_string want) V_NORETURN;
 void __v_panic_none (v_string what) V_NORETURN;
 void __v_panic_err (v_string what, v_string err) V_NORETURN;
 void __v_exit (int code) V_NORETURN;

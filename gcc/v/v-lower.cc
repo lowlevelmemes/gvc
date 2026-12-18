@@ -5419,7 +5419,8 @@ rt_before_vinit_use (const char *name)
   static const char *const ok[] = {
     "__v_panic", "__v_panic_at", "__v_panic_index", "__v_panic_slice",
     "__v_panic_substr", "__v_panic_div0", "__v_panic_mod0", "__v_panic_as",
-    "__v_panic_none", "__v_panic_err", "__v_assert_failed", "__v_exit",
+    "__v_panic_as_iface", "__v_panic_none", "__v_panic_err",
+    "__v_assert_failed", "__v_exit",
     "__v_str_enter", "__v_str_leave", "__v_string_eq", "__v_string_cmp",
     "__v_string_hash", "__v_array_slice", "__v_array_slice_gated",
     "__v_array_eq_bytes", "__v_array_index_bytes", "__v_copy",

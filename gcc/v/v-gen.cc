@@ -139,7 +139,8 @@ typeinfo_type ()
 			{ "nfields", v_int_type () },
 			{ "fields", build_pointer_type (field_entry_type ()) },
 			{ "is_iface", v_int_type () },
-			{ "str", ptr_type_node } });
+			{ "str", ptr_type_node },
+			{ "qname", gcc_string_type () } });
   return t;
 }
 
@@ -519,6 +520,8 @@ typeinfo_decl (VType *t)
   CONSTRUCTOR_APPEND_ELT (ce, f, isize_cst (is_iface));
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ce, f, strfn);
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ce, f, string_entry (qualified_type_name (t)));
   DECL_INITIAL (var) = build_constructor (ti_t, ce);
   add_global_decl (var);
   return var;

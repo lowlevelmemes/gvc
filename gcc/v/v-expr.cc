@@ -4939,9 +4939,11 @@ lower_as (FnCtx &fc, Expr *e)
       tree ti = build_simple_mem_ref (itab);
       tree want = fold_convert (ptr_type_node,
 				build_fold_addr_expr (typeinfo_decl (ct)));
-      tree call = build_call_n (rt ("__v_panic_as"), 2,
-				build_v_string (v.type->name),
-				build_v_string (qualified_type_name (t)));
+      /* Name the type that the interface holds, as V does.  */
+      tree call = build_call_n (rt ("__v_panic_as_iface"), 2,
+				fold_convert (ptr_type_node,
+					      component (o, "_itab")),
+				build_v_string (qualified_type_name (ct)));
       SET_EXPR_LOCATION (call, e->loc);
       fc.add (build3 (COND_EXPR, void_type_node,
 		      build2 (NE_EXPR, boolean_type_node, ti, want),

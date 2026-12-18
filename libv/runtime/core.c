@@ -542,6 +542,16 @@ __v_panic_as (v_string have, v_string want)
   __v_panic (cat (5, parts));
 }
 
+/* An `as` cast of an interface value whose method table is ITAB to the
+   type WANT failed: name the type that it holds.  */
+
+void
+__v_panic_as_iface (const void *itab, v_string want)
+{
+  const v_typeinfo *t = itab ? *(const v_typeinfo *const *) itab : NULL;
+  __v_panic_as (t ? t->qname : V_LIT ("nil"), want);
+}
+
 void
 __v_panic_none (v_string what)
 {
