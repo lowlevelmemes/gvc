@@ -219,9 +219,12 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
     fc.mod = f->mod;
     fc.push_scope ();
     fc.push_stmts ();
+    /* An alias of a reference holds what it refers to.  */
+    VType *oc = c->kind == TK_ALIAS && unalias (c)->kind == TK_PTR
+		? unalias (c)->elem : c;
     Value self (build_simple_mem_ref (fold_convert
-				      (build_pointer_type (gcc_type (c)),
-				       pds[0])), c);
+				      (build_pointer_type (gcc_type (oc)),
+				       pds[0])), oc);
     self.lvalue = true;
     self.is_mut = true;
     for (auto &p : path)
@@ -231,6 +234,9 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
     if (f->recv_ptr)
       vec_safe_push (av, fold_convert (build_pointer_type (gcc_type (rt_)),
 				       addr_of (fc, self)));
+    else if (unalias (rt_)->kind == TK_PTR)
+      /* A receiver of an alias of a reference.  */
+      vec_safe_push (av, fold_convert (gcc_type (rt_), addr_of (fc, self)));
     else
       {
 	tree s = self.t;
@@ -707,6 +713,10 @@ itab_decl (VType *concrete, VType *iface)
   tree var = comdat_var (name, t);
   itabs[name] = var;
   resolve_iface (ui);
+  /* An alias of a reference holds what it refers to.  */
+  VType *held = concrete;
+  if (concrete->kind == TK_ALIAS && unalias (concrete)->kind == TK_PTR)
+    held = unalias (unalias (concrete)->elem);
   vec<constructor_elt, va_gc> *ce = NULL;
   tree f_type = TYPE_FIELDS (t);
   tree f_methods = DECL_CHAIN (f_type);
@@ -714,7 +724,7 @@ itab_decl (VType *concrete, VType *iface)
   CONSTRUCTOR_APPEND_ELT (ce, f_type,
 			  fold_convert (ptr_type_node,
 					build_fold_addr_expr
-					  (typeinfo_decl (concrete))));
+					  (typeinfo_decl (held))));
   vec<constructor_elt, va_gc> *me = NULL;
   for (size_t i = 0; i < ui->iface->methods.size (); i++)
     {
@@ -741,7 +751,7 @@ itab_decl (VType *concrete, VType *iface)
   for (size_t i = 0; i < ui->iface->fields.size (); i++)
     {
       tree off = size_zero_node;
-      find_field_offset (concrete, ui->iface->fields[i].name, &off);
+      find_field_offset (held, ui->iface->fields[i].name, &off);
       CONSTRUCTOR_APPEND_ELT (oe, size_int (i),
 			      fold_convert (v_int_type (), off));
     }

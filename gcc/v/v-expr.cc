@@ -935,6 +935,13 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
     /* Interface to interface: look up a new method table at run time
        from the dynamic type.  */
     return Value (recast_iface (fc, v.t, ui), iface);
+  /* A reference to a reference holds what the inner one refers to, as
+     with the official compiler.  */
+  while (vt->kind == TK_PTR && unalias (vt->elem)->kind == TK_PTR)
+    {
+      v = deref (v);
+      vt = unalias (v.type);
+    }
   VType *concrete = vt;
   bool is_ptr = false;
   if (vt->kind == TK_PTR)
@@ -942,9 +949,12 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       concrete = unalias (vt->elem);
       is_ptr = true;
     }
-  /* Keep the declared (possibly alias) type for method lookup.  */
+  /* Keep the declared (possibly alias) type for method lookup: an alias
+     of a reference has its own methods and those of what it refers
+     to.  */
   VType *decl_t = is_ptr ? v.type->kind == TK_PTR ? v.type->elem
-				     : unalias (v.type)->elem
+			   : v.type->kind == TK_ALIAS ? v.type
+			   : unalias (v.type)->elem
 		  : v.type;
   std::string why;
   if (!type_implements (decl_t, ui, &why))

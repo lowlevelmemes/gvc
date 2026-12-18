@@ -2823,8 +2823,10 @@ find_method (VType *t, const std::string &name, VType **found_on,
 	}
       break;
     }
-  /* Embedded structs.  */
+  /* Embedded structs, also of what an alias of a reference refers to.  */
   VType *u = unalias (t);
+  if (u && u->kind == TK_PTR)
+    u = unalias (u->elem);
   if (u && u->kind == TK_STRUCT)
     {
       resolve_struct (u);
