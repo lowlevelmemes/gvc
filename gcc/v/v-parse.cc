@@ -20,6 +20,9 @@ along with GCC; see the file COPYING3.  If not see
 
 namespace vfe {
 
+/* The name of the target system, as `$if` and @OS know it (v-module.cc).  */
+std::string target_os_name ();
+
 Expr *
 new_expr (ExprKind k, location_t loc)
 {
@@ -441,9 +444,31 @@ Parser::parse_old_style_attrs (Attrs &attrs)
 /* ---------------------------------------------------------------------
    Top level.  */
 
+/* Make the pseudo variables @MOD and @OS in the compile-time condition E
+   the strings that they stand for.  */
+
+static void
+fold_at_names (Expr *e, const std::string &mod)
+{
+  if (!e)
+    return;
+  if (e->kind == E_AT && (e->name == "MOD" || e->name == "OS"))
+    {
+      e->name = e->name == "MOD" ? (mod.empty () ? "main" : mod)
+				 : target_os_name ();
+      e->kind = E_STRING;
+      return;
+    }
+  fold_at_names (e->a, mod);
+  fold_at_names (e->b, mod);
+  for (Expr *x : e->args)
+    fold_at_names (x, mod);
+}
+
 bool
 Parser::eval_comptime_cond (Expr *cond)
 {
+  fold_at_names (cond, fu_ ? fu_->module_name : std::string ());
   return eval_cond_ ? eval_cond_ (cond) : false;
 }
 

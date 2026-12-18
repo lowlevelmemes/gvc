@@ -297,6 +297,38 @@ comptime_ident_true (const std::string &n, bool is_custom, bool *known)
   return comptime_ident_true (n, true);
 }
 
+/* The literal E as text that tells its kind and value apart, for the
+   comparisons of compile-time conditions outside functions.  */
+
+static bool
+static_literal (Expr *e, std::string &out)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_PAREN:
+      return static_literal (e->a, out);
+    case E_STRING:
+      out = "s" + e->name;
+      return true;
+    case E_BOOL:
+      out = e->flag ? "btrue" : "bfalse";
+      return true;
+    case E_INT:
+      {
+	bool ok = false;
+	long long v = parse_int_text (e->name, &ok);
+	if (!ok)
+	  return false;
+	out = "i" + std::to_string (v);
+	return true;
+      }
+    default:
+      return false;
+    }
+}
+
 bool
 eval_static_condition (Expr *e)
 {
@@ -319,6 +351,25 @@ eval_static_condition (Expr *e)
 	return eval_static_condition (e->a) && eval_static_condition (e->b);
       if (e->op == T_OR)
 	return eval_static_condition (e->a) || eval_static_condition (e->b);
+      if (e->op == T_EQ || e->op == T_NE)
+	{
+	  std::string a, b;
+	  if (static_literal (e->a, a) && static_literal (e->b, b))
+	    return (a == b) == (e->op == T_EQ);
+	}
+      if ((e->op == K_IN || e->op == T_NOT_IN) && e->b
+	  && e->b->kind == E_ARRAY_LIT)
+	{
+	  std::string a, b;
+	  bool found = false, ok = static_literal (e->a, a);
+	  for (Expr *x : e->b->args)
+	    {
+	      ok = ok && static_literal (x, b);
+	      found |= ok && a == b;
+	    }
+	  if (ok)
+	    return found == (e->op == K_IN);
+	}
       break;
     case E_OR:
       /* `name ?` - a custom define.  */
