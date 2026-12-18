@@ -2503,7 +2503,11 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 					build_int_cst (integer_type_node,
 						       indent)), bt.string);
 	  }
-	if (e->kind == TK_ENUM)
+	/* An enum, or another value with a str() of its own, which it
+	   prints after `&`, as with the official compiler.  */
+	FnInfo *custom;
+	if (e->kind == TK_ENUM
+	    || (depth == 1 && has_custom_str (u->elem, &custom)))
 	  {
 	    tree p = save_to_tmp (fc, v.t);
 	    Value d (build_simple_mem_ref (p), u->elem);
@@ -2511,8 +2515,6 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 	    Value s = to_string (fc, d, loc, quote, indent);
 	    if (!s.ok ())
 	      return s;
-	    /* With a str() of its own, after `&`.  */
-	    FnInfo *custom;
 	    if (has_custom_str (u->elem, &custom))
 	      s.t = build_call_n (rt ("__v_string_concat"), 2,
 				  build_v_string ("&"), s.t);
