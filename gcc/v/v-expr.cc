@@ -4766,6 +4766,53 @@ lower_offsetof (FnCtx &fc, Expr *e)
   return Value (fold_convert (gcc_type (bt.u32), byte_position (f)), bt.u32);
 }
 
+/* The text that dump shows for V: as the official compiler, a string as
+   itself, without quotes, a reference as `&` and what it refers to, at
+   any depth, or `&nil`, and a voidptr as its address without 0x.  */
+
+static tree
+dump_text (FnCtx &fc, Value v, location_t loc)
+{
+  VType *u = unalias (v.type);
+  if (u->kind == TK_VOIDPTR || u->kind == TK_NIL)
+    return build_call_n (rt ("__v_ptr_hex"), 1,
+			 fold_convert (ptr_type_node, v.t));
+  if (u->kind != TK_PTR)
+    {
+      Value s = to_string (fc, v, loc, false);
+      return s.ok () ? s.t : NULL_TREE;
+    }
+  /* A reference to an aggregate shows as println shows it, which knows
+     the references being shown, for cycles.  */
+  VType *base = u;
+  while (base->kind == TK_PTR)
+    base = unalias (base->elem);
+  if (base->kind == TK_STRUCT || base->kind == TK_ARRAY
+      || base->kind == TK_MAP || base->kind == TK_SUM
+      || base->kind == TK_FIXED)
+    return build_call_n (str_fn_decl (v.type), 2, v.t,
+			 build_int_cst (integer_type_node, 0));
+  tree p = save_to_tmp (fc, v.t);
+  Value d (build_simple_mem_ref (p), u->elem);
+  d.lvalue = true;
+  tree res = fc.tmp (gcc_string_type ());
+  fc.push_stmts ();
+  tree inner = dump_text (fc, d, loc);
+  if (inner)
+    fc.add (build2 (MODIFY_EXPR, gcc_string_type (), res,
+		    build_call_n (rt ("__v_string_concat"), 2,
+				  build_v_string ("&"), inner)));
+  tree some = fc.pop_stmts ();
+  if (!inner)
+    return NULL_TREE;
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node, p, null_pointer_node),
+		  build2 (MODIFY_EXPR, gcc_string_type (), res,
+			  build_v_string ("&nil")),
+		  some));
+  return res;
+}
+
 static Value
 lower_dump (FnCtx &fc, Expr *e)
 {
@@ -4776,16 +4823,27 @@ lower_dump (FnCtx &fc, Expr *e)
   tree val = save_to_tmp (fc, v.t);
   Value vv (val, v.type);
   vv.lvalue = DECL_P (val);
-  /* A string shows as itself, without quotes.  */
-  Value s = to_string (fc, vv, e->loc, false);
-  if (!s.ok ())
-    return s;
+  tree text = dump_text (fc, vv, e->loc);
+  if (!text)
+    return error_value ();
+  Value s (text, bt.string);
+  /* As the official compiler, a mutable parameter or receiver, and a
+     shared variable, which refer to a value elsewhere, show as `&` and
+     that value.  */
+  if (e->a->kind == E_IDENT)
+    if (LocalVar *lv = fc.lookup_var (e->a->name))
+      if ((lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
+	  || lv->is_shared)
+	s.t = build_call_n (rt ("__v_string_concat"), 2,
+			    build_v_string ("&"), s.t);
   std::string file = loc_file (e->loc);
   size_t slash = file.rfind ('/');
   if (slash != std::string::npos)
     file = file.substr (slash + 1);
+  /* The source text of the argument, as the official compiler shows.  */
+  std::string shown = e->name.empty () ? expr_to_string (e->a) : e->name;
   std::string prefix = "[" + file + ":" + std::to_string (loc_line (e->loc))
-		       + "] " + expr_to_string (e->a) + ": ";
+		       + "] " + shown + ": ";
   tree parts = fc.tmp (build_array_type_nelts (gcc_string_type (), 2));
   fc.add (build2 (MODIFY_EXPR, gcc_string_type (),
 		  build4 (ARRAY_REF, gcc_string_type (), parts, size_int (0),

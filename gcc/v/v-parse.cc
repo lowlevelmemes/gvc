@@ -3952,8 +3952,20 @@ Parser::parse_primary ()
       {
 	next ();
 	Expr *e = new_expr (E_DUMP, l);
+	/* dump shows the source text of its argument.  */
+	size_t start = cur ().end;
 	expect (T_LPAREN);
 	e->a = parse_expr ();
+	size_t stop = cur ().end ? cur ().end - 1 : 0;
+	if (const std::string *text = fu_ ? source_text (fu_->path) : nullptr)
+	  if (stop >= start && stop <= text->size ())
+	    {
+	      std::string s = text->substr (start, stop - start);
+	      size_t b = s.find_first_not_of (" \t\r\n");
+	      size_t z = s.find_last_not_of (" \t\r\n");
+	      if (b != std::string::npos)
+		e->name = s.substr (b, z - b + 1);
+	    }
 	expect (T_RPAREN);
 	return e;
       }

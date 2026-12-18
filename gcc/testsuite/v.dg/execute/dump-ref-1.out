@@ -1,0 +1,33 @@
+[dump-ref-1.v:28] i: 42
+[dump-ref-1.v:30] ir: &42
+[dump-ref-1.v:32] irr: &&42
+[dump-ref-1.v:33] &irr: &&&42
+[dump-ref-1.v:36] s: hi
+[dump-ref-1.v:37] ps: &hi
+[dump-ref-1.v:38] &ps: &&hi
+[dump-ref-1.v:40] np: &nil
+[dump-ref-1.v:42] nnp: &&nil
+[dump-ref-1.v:43] voidptr(u64(42)): 2a
+[dump-ref-1.v:44] voidptr(unsafe { nil }): 0
+[dump-ref-1.v:16] a: &[1, 2]
+[dump-ref-1.v:17] p: &Point{
+    x: 3
+}
+[dump-ref-1.v:18] a.len: 2
+[dump-ref-1.v:19] p.x: 3
+[dump-ref-1.v:12] p: &Point{
+    x: 3
+}
+[dump-ref-1.v:50] x: 1
+[dump-ref-1.v:50] x: 2
+[dump-ref-1.v:54] sp: &Point{
+    x: 4
+}
+[dump-ref-1.v:55] sp.x: 4
+[dump-ref-1.v:57] arr [0]: 1
+[dump-ref-1.v:58] 1 + 2: 3
+[dump-ref-1.v:59] arr.map(it * 2): [2, 4]
+[2, 4]
+[dump-ref-1.v:62] ?&int(&five): &Option(5)
+[dump-ref-1.v:63] get() or { &five }: &5
+[dump-ref-1.v:64] main: fn ()
