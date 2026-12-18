@@ -636,6 +636,11 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
       if (idx >= 0)
 	v = convert_to (fc, v, bt.f64, loc);
     }
+  /* As with the official compiler, a reference to a variant gives the
+     sum the value that it refers to.  */
+  if (idx < 0 && unalias (v.type)->kind == TK_PTR
+      && sum_variant_index (us, unalias (v.type)->elem) >= 0)
+    return to_sum (fc, deref (v), sum, loc);
   if (idx < 0)
     {
       /* A variant which is itself a sum containing the type.  */
