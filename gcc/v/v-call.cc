@@ -2149,6 +2149,12 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
       if (!str.ok ())
 	return str;
       s = str.t;
+      /* As V's documentation has it, a value that a smart cast narrows
+	 from an interface is a reference to what it holds, which prints
+	 after `&`, as with the official compiler.  */
+      if (iface_narrowed_p (fc, e->args[0]) && fc.uncast_path.empty ())
+	s = build_call_n (rt ("__v_string_concat"), 2, build_v_string ("&"),
+			  s);
     }
   return Value (build_call_n (rt ("__v_print"), 3, s,
 			      build_int_cst (integer_type_node, fd),

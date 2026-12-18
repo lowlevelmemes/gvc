@@ -3012,6 +3012,15 @@ lower_string_interp (FnCtx &fc, Expr *e)
 		    : format_value (fc, v, fmt, e->args[i]->loc);
 	  if (!s.ok ())
 	    return error_value ();
+	  /* A struct that a smart cast narrows from an interface, which is a
+	     reference to what it holds, interpolates after `&`, as with the
+	     official compiler.  */
+	  if ((fmt.empty () || fmt == "s")
+	      && unalias (v.type)->kind == TK_STRUCT
+	      && iface_narrowed_p (fc, e->args[i]))
+	    s = Value (build_call_n (rt ("__v_string_concat"), 2,
+				     build_v_string ("&"), s.t),
+		       bt.string);
 	  /* As with the official compiler, the parts are evaluated in
 	     order.  */
 	  parts.push_back (TREE_SIDE_EFFECTS (s.t) && !fc.discard

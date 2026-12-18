@@ -3290,6 +3290,21 @@ type_property (VType *t, const std::string &name, Value *r)
   return true;
 }
 
+/* Whether X is a value that a smart cast narrows from an interface to
+   a type that it holds, other than an interface or a reference.  */
+
+bool
+iface_narrowed_p (FnCtx &fc, Expr *x)
+{
+  std::string p;
+  if (!x || !expr_path (x, p))
+    return false;
+  const SmartCast *c = fc.find_cast (p);
+  return c && c->from && c->to && unalias (c->from)->kind == TK_IFACE
+	 && unalias (c->to)->kind != TK_IFACE
+	 && unalias (c->to)->kind != TK_PTR;
+}
+
 /* T, the type of X for typeof: as V's documentation has it, a value that
    a smart cast narrows from an interface to the type that it holds is a
    reference to it there, `&Dog`.  */
@@ -3297,11 +3312,7 @@ type_property (VType *t, const std::string &name, Value *r)
 static VType *
 typeof_narrowed (FnCtx &fc, Expr *x, VType *t)
 {
-  std::string p;
-  if (!t || is_error (t) || !x || !expr_path (x, p))
-    return t;
-  const SmartCast *c = fc.find_cast (p);
-  if (c && c->from && unalias (c->from)->kind == TK_IFACE
+  if (t && !is_error (t) && iface_narrowed_p (fc, x)
       && unalias (t)->kind != TK_IFACE && unalias (t)->kind != TK_PTR)
     return ptr_to (t);
   return t;

@@ -1,0 +1,35 @@
+&Xyz{
+    a: 1
+}
+&Xyz{
+    a: 1
+}
+&Xyz{
+    a: 1
+}
+&Xyz{
+    a: 1
+}
+&5
+5
+&5
+&s
+s
+&custom
+&custom
+&[1, 2]
+[1, 2]
+&red
+red
+&Xyz{
+    a: 2
+}
+&Xyz{
+    a: 2
+}
+&Xyz{
+    a: 2
+}
+&Xyz{
+    a: 2
+}
