@@ -29,7 +29,6 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
-#include <sys/syscall.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <limits.h>
@@ -49,10 +48,38 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <sys/utsname.h>
 #ifdef __linux__
 #include <sys/ptrace.h>
+#include <sys/syscall.h>
 #include <time.h>
 #endif
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__) \
+    || defined(__OpenBSD__) || defined(__NetBSD__)
+#include <sys/sysctl.h>
+#endif
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#endif
+#if defined(__FreeBSD__) || defined(__DragonFly__)
+#include <pthread_np.h>
+#endif
+#ifdef __FreeBSD__
+#include <sys/procctl.h>
+#endif
+#ifdef __OpenBSD__
+#include <sys/proc.h>
+#endif
+#ifdef __NetBSD__
+#include <lwp.h>
+#endif
 
+/* The environment.  A shared library on Darwin cannot refer to environ,
+   which only programs have.  */
+#ifdef __APPLE__
+#define v_environ (*_NSGetEnviron ())
+#else
 extern char **environ;
+#define v_environ environ
+#endif
 
 /* A NUL terminated copy of S, which V strings need not be.  */
 
@@ -121,7 +148,7 @@ v_array
 __v_os_environ (void)
 {
   v_array a = string_array ();
-  for (char **e = environ; e && *e; e++)
+  for (char **e = v_environ; e && *e; e++)
     push_string (&a, vstr (*e));
   return a;
 }
@@ -351,17 +378,91 @@ __v_os_realpath (v_string path)
   return vstr (buf);
 }
 
+#if !defined(__linux__) && !defined(__APPLE__) && !defined(__FreeBSD__) \
+    && !defined(__DragonFly__) && !defined(__NetBSD__)
+/* Without a way to ask the kernel for the executable, it is found from
+   argv[0], which may be relative to the directory the program started
+   in.  */
+static char start_dir[PATH_MAX];
+
+static void __attribute__ ((constructor))
+record_start_dir (void)
+{
+  if (!getcwd (start_dir, sizeof start_dir))
+    start_dir[0] = 0;
+}
+#define V_EXE_FROM_ARGV0 1
+#endif
+
+/* Writes the absolute path of the executable to BUF, of PATH_MAX bytes,
+   and returns its length, or -1 when it is unknown.  */
+v_int
+__v_exe_path (char *buf)
+{
+#if defined(__linux__)
+  ssize_t n = readlink ("/proc/self/exe", buf, PATH_MAX - 1);
+  if (n > 0)
+    {
+      buf[n] = 0;
+      return n;
+    }
+#elif defined(__APPLE__)
+  char tmp[PATH_MAX];
+  uint32_t size = sizeof tmp;
+  if (_NSGetExecutablePath (tmp, &size) == 0 && realpath (tmp, buf))
+    return (v_int) strlen (buf);
+#elif defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__)
+#ifdef __NetBSD__
+  int mib[4] = { CTL_KERN, KERN_PROC_ARGS, -1, KERN_PROC_PATHNAME };
+#else
+  int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+#endif
+  size_t len = PATH_MAX;
+  if (sysctl (mib, 4, buf, &len, NULL, 0) == 0 && len > 1 && buf[0] == '/')
+    return (v_int) strlen (buf);
+#endif
+  if (__v_argc < 1 || !__v_argv[0] || !__v_argv[0][0])
+    return -1;
+  const char *a0 = __v_argv[0];
+  char cand[PATH_MAX];
+  if (strchr (a0, '/'))
+    {
+#ifdef V_EXE_FROM_ARGV0
+      if (a0[0] != '/' && start_dir[0])
+	{
+	  snprintf (cand, sizeof cand, "%s/%s", start_dir, a0);
+	  a0 = cand;
+	}
+#endif
+      return realpath (a0, buf) ? (v_int) strlen (buf) : -1;
+    }
+  /* A name that the shell found in PATH.  */
+  const char *path = getenv ("PATH");
+  if (!path)
+    path = "/usr/bin:/bin";
+  while (*path)
+    {
+      size_t dl = strcspn (path, ":");
+      if (dl == 0)
+	snprintf (cand, sizeof cand, "%s", a0);
+      else
+	snprintf (cand, sizeof cand, "%.*s/%s", (int) dl, path, a0);
+      if (access (cand, X_OK) == 0 && realpath (cand, buf))
+	return (v_int) strlen (buf);
+      path += dl;
+      if (*path == ':')
+	path++;
+    }
+  return -1;
+}
+
 v_string
 __v_os_executable (void)
 {
   char buf[PATH_MAX];
-#ifdef __linux__
-  ssize_t n = readlink ("/proc/self/exe", buf, sizeof buf - 1);
+  v_int n = __v_exe_path (buf);
   if (n > 0)
     return __v_string_from_bytes (buf, n);
-#endif
-  if (__v_argc > 0 && realpath (__v_argv[0], buf))
-    return vstr (buf);
   return __v_argc > 0 ? vstr (__v_argv[0]) : V_LIT ("");
 }
 
@@ -394,10 +495,27 @@ __v_getpid (void)
   return (uint64_t) getpid ();
 }
 
+/* The id that the system gives the calling thread.  */
 uint64_t
 __v_gettid (void)
 {
+#if defined(__linux__)
   return (uint64_t) syscall (SYS_gettid);
+#elif defined(__APPLE__)
+  uint64_t tid = 0;
+  pthread_threadid_np (NULL, &tid);
+  return tid;
+#elif defined(__FreeBSD__)
+  return (uint64_t) pthread_getthreadid_np ();
+#elif defined(__DragonFly__)
+  return (uint64_t) lwp_gettid ();
+#elif defined(__OpenBSD__)
+  return (uint64_t) getthrid ();
+#elif defined(__NetBSD__)
+  return (uint64_t) _lwp_self ();
+#else
+  return (uint64_t) (uintptr_t) pthread_self ();
+#endif
 }
 
 const char *
@@ -721,7 +839,9 @@ __v_os_pipe (int *fds)
 static int
 pipe_cloexec (int *fds)
 {
-#ifdef O_CLOEXEC
+#if defined(O_CLOEXEC) \
+    && (defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) \
+	|| defined(__NetBSD__) || defined(__DragonFly__))
   return pipe2 (fds, O_CLOEXEC);
 #else
   if (pipe (fds) != 0)
@@ -769,8 +889,8 @@ __v_os_capture_start (v_array argv, v_string cmd, int shell, int *pid,
     err = posix_spawn_file_actions_adddup2 (&fa, p[1], STDERR_FILENO);
   pid_t child = 0;
   if (!err)
-    err = shell ? posix_spawn (&child, "/bin/sh", &fa, 0, av, environ)
-		: posix_spawnp (&child, av[0], &fa, 0, av, environ);
+    err = shell ? posix_spawn (&child, "/bin/sh", &fa, 0, av, v_environ)
+		: posix_spawnp (&child, av[0], &fa, 0, av, v_environ);
   posix_spawn_file_actions_destroy (&fa);
   close (p[1]);
   if (err)
@@ -1108,12 +1228,33 @@ __v_os_set_echo (int fd, int on)
   return tcsetattr (fd, TCSANOW, &t);
 }
 
-/* Whether a debugger traces the program: a child that cannot trace its
-   parent says so.  */
+/* Whether a debugger traces the program: on Linux, a child that cannot
+   trace its parent says so, and elsewhere the kernel.  */
 v_int
 __v_os_debugger_present (void)
 {
-#ifdef __linux__
+#if defined(__APPLE__)
+  struct kinfo_proc kp;
+  size_t size = sizeof kp;
+  int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int) getpid () };
+  memset (&kp, 0, sizeof kp);
+  if (sysctl (mib, 4, &kp, &size, NULL, 0) != 0)
+    return 0;
+  return (kp.kp_proc.p_flag & P_TRACED) != 0;
+#elif defined(__FreeBSD__)
+  int tracer = -1;
+  if (procctl (P_PID, getpid (), PROC_TRACE_STATUS, &tracer) != 0)
+    return 0;
+  return tracer > 0;
+#elif defined(__OpenBSD__)
+  struct kinfo_proc kp;
+  size_t size = sizeof kp;
+  int mib[6] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int) getpid (),
+		 (int) sizeof kp, 1 };
+  if (sysctl (mib, 6, &kp, &size, NULL, 0) != 0 || size == 0)
+    return 0;
+  return (kp.p_psflags & PS_TRACED) != 0;
+#elif defined(__linux__)
   pid_t pid = fork ();
   if (pid == 0)
     {

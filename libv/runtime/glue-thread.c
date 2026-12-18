@@ -99,7 +99,7 @@ __v_glue_thread_yield (void)
 uint64_t
 __v_glue_thread_self (void)
 {
-  return (uint64_t) pthread_self ();
+  return (uint64_t) (uintptr_t) pthread_self ();
 }
 
 int
@@ -150,13 +150,19 @@ __v_glue_mutex_unlock (void *m)
   pthread_mutex_unlock ((pthread_mutex_t *) m);
 }
 
+/* Timed waits measure the monotonic clock, which a change of the time of
+   day does not move.  Darwin has no clock attribute for condition
+   variables, but waits that are given a relative time.  */
+
 void *
 __v_glue_cond_new (void)
 {
   pthread_cond_t *c = (pthread_cond_t *) malloc (sizeof *c);
   pthread_condattr_t a;
   pthread_condattr_init (&a);
+#ifndef __APPLE__
   pthread_condattr_setclock (&a, CLOCK_MONOTONIC);
+#endif
   pthread_cond_init (c, &a);
   pthread_condattr_destroy (&a);
   return c;
@@ -172,12 +178,19 @@ int
 __v_glue_cond_timedwait (void *c, void *m, int64_t timeout_ns)
 {
   struct timespec ts;
+#ifdef __APPLE__
+  ts.tv_sec = (time_t) (timeout_ns / 1000000000);
+  ts.tv_nsec = (long) (timeout_ns % 1000000000);
+  int r = pthread_cond_timedwait_relative_np ((pthread_cond_t *) c,
+					      (pthread_mutex_t *) m, &ts);
+#else
   clock_gettime (CLOCK_MONOTONIC, &ts);
   int64_t ns = (int64_t) ts.tv_nsec + timeout_ns;
   ts.tv_sec += (time_t) (ns / 1000000000);
   ts.tv_nsec = (long) (ns % 1000000000);
   int r = pthread_cond_timedwait ((pthread_cond_t *) c,
 				  (pthread_mutex_t *) m, &ts);
+#endif
   return r == ETIMEDOUT;
 }
 

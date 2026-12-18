@@ -122,6 +122,9 @@ bool __v_print_backtrace (v_int skip);
    have them, and in core.c for freestanding ones, which do not.  */
 uint64_t __v_getpid (void);
 uint64_t __v_gettid (void);
+/* Hosted only: the path of the executable, in a buffer of PATH_MAX
+   bytes.  */
+v_int __v_exe_path (char *buf);
 const char *__v_strerror (int errnum);
 v_int __v_input_char (void);
 int __v_gc_is_enabled (void);
