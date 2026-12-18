@@ -1227,12 +1227,27 @@ gen_str_body (tree decl, VType *t)
 	if (t != bt.ierror)
 	  inner = cat (cat (build_v_string (t->name + "("), call),
 		       build_v_string (")"));
+	/* An object already being printed is a cycle, which the official
+	   compiler prints as <circular> too.  */
+	tree vp = fold_convert (ptr_type_node, component (px, "_object"));
+	fc.push_stmts ();
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, inner));
+	fc.add (build_call_n (rt ("__v_str_leave"), 1, vp));
+	tree print = fc.pop_stmts ();
+	tree guarded = build3 (COND_EXPR, void_type_node,
+			       build2 (NE_EXPR, boolean_type_node,
+				       build_call_n (rt ("__v_str_enter"), 1,
+						     vp),
+				       integer_zero_node),
+			       build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				       build_v_string ("<circular>")),
+			       print);
 	fc.add (build3 (COND_EXPR, void_type_node,
 			build2 (EQ_EXPR, boolean_type_node, itab,
 				null_pointer_node),
 			build2 (MODIFY_EXPR, TREE_TYPE (res), res,
 				build_v_string (t->name + "(nil)")),
-			build2 (MODIFY_EXPR, TREE_TYPE (res), res, inner)));
+			guarded));
 	break;
       }
     case TK_OPTION:
@@ -1259,9 +1274,21 @@ gen_str_body (tree decl, VType *t)
 	    tree p = component (px, "data");
 	    Value d (build_simple_mem_ref (p), unalias (u->elem)->elem);
 	    d.lvalue = true;
+	    /* A reference already being printed is a cycle.  */
+	    tree vp = fold_convert (ptr_type_node, p);
 	    fc.push_stmts ();
 	    set (cat (cat (build_v_string ("&Option("),
 			   elem_str (d, false, false)), build_v_string (")")));
+	    fc.add (build_call_n (rt ("__v_str_leave"), 1, vp));
+	    tree print = fc.pop_stmts ();
+	    fc.push_stmts ();
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (NE_EXPR, boolean_type_node,
+				    build_call_n (rt ("__v_str_enter"), 1, vp),
+				    integer_zero_node),
+			    build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				    build_v_string ("&Option(<circular>)")),
+			    print));
 	    tree some = fc.pop_stmts ();
 	    fc.add (build3 (COND_EXPR, void_type_node,
 			    build2 (EQ_EXPR, boolean_type_node, p,

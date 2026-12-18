@@ -1,0 +1,13 @@
+&S{
+    n: 1
+    peer: <circular>
+}
+[Named(S{
+    n: 1
+    peer: <circular>
+})]
+Teste{
+    teste: &Option(ITeste(Teste{
+        teste: &Option(<circular>)
+    }))
+}
