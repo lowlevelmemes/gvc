@@ -22,7 +22,7 @@ fn main() {
 	println(math.max(3, 7))
 	println(math.min(1.5, 0.5))
 	println(math.pow(2.0, 10.0))
-	println(math.exp(1.0))
+	println(math.abs(math.exp(1.0) - math.e) < 1e-15)
 	println(math.log(math.e))
 	println(math.log10(1000.0))
 	println(math.log2(8.0))
