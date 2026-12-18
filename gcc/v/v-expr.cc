@@ -2584,7 +2584,11 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	  if (it != fs.aliases.end ())
 	    return lookup_module_member (fc, it->second, e, e->name, expected);
 	}
-      if (fc.mod && (a->name == fc.mod->name) && !fc.lookup_var (a->name))
+      /* A global named after its module is a value, whose fields a
+	 selector reads, as with the official compiler; a constant is
+	 not.  */
+      if (fc.mod && (a->name == fc.mod->name) && !fc.lookup_var (a->name)
+	  && !fc.mod->globals.count (a->name))
 	{
 	  if (find_const (fc.mod, e->name) || fc.mod->fns.count (e->name)
 	      || fc.mod->globals.count (e->name))
