@@ -2960,6 +2960,71 @@ new_shared_block (FnCtx &fc, VType *sh, tree val)
   return p;
 }
 
+/* Whether the V default of T is more than its zero value: a struct
+   whose fields have defaults or start out as maps or channels of their
+   own, also as the elements of fixed arrays and as the first variant of
+   a sum, which the official compiler gives these defaults.  */
+
+bool
+type_has_defaults (VType *t, int depth)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || is_error (u) || depth > 16)
+    return false;
+  switch (u->kind)
+    {
+    case TK_FIXED:
+      return u->len > 0 && type_has_defaults (u->elem, depth + 1);
+    case TK_SUM:
+      {
+	const std::vector<VType *> &vs = sum_variants (u);
+	const std::vector<std::string> &vn = sum_variant_names (u);
+	if (vs.empty () || !vs[0]
+	    || (!vn.empty () && !vn[0].empty () && vn[0] != vs[0]->name))
+	  return false;
+	return type_has_defaults (vs[0], depth + 1);
+      }
+    case TK_STRUCT:
+      if (u->is_c)
+	return false;
+      resolve_struct (u);
+      if (!u->st)
+	return false;
+      for (auto &f : u->st->fields)
+	{
+	  VType *ft = f.type ? unalias (f.type) : nullptr;
+	  if (f.def || (ft && (ft->kind == TK_MAP || ft->kind == TK_CHAN))
+	      || type_has_defaults (f.type, depth + 1))
+	    return true;
+	}
+      return false;
+    default:
+      return false;
+    }
+}
+
+/* The V default of T: what `T{}' gives for a struct, a fixed array or a
+   sum, the zero value for the other types.  */
+
+Value
+default_value (FnCtx &fc, VType *t, location_t loc)
+{
+  VType *u = unalias (t);
+  if ((u->kind == TK_STRUCT && !u->is_c) || u->kind == TK_FIXED
+      || (u->kind == TK_SUM && type_has_defaults (u)))
+    {
+      Expr fake;
+      fake.kind = E_STRUCT_INIT;
+      fake.loc = loc;
+      bool saved = fc.implicit_zero;
+      fc.implicit_zero = true;
+      Value v = lower_struct_init (fc, &fake, t);
+      fc.implicit_zero = saved;
+      return v;
+    }
+  return zero_val (t);
+}
+
 static Value
 lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
 {
@@ -2996,6 +3061,9 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
       fake.loc = f.loc;
       return lower_struct_init (fc, &fake, f.type);
     }
+  /* A sum starts out as the default of its first variant.  */
+  if (ft->kind == TK_SUM && type_has_defaults (ft))
+    return default_value (fc, f.type, f.loc);
   /* As with the official compiler, a channel field starts out as a
      channel of its own, which has no buffer, like the arrays and maps
      that fields start out with.  */
@@ -3390,7 +3458,9 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	}
       else
 	{
-	  if (f.attrs && find_attr (*f.attrs, "required"))
+	  /* Not in the default that the compiler gives a value, of a
+	     missing map key say.  */
+	  if (f.attrs && find_attr (*f.attrs, "required") && !fc.implicit_zero)
 	    error_at (e->loc, "field %<%s.%s%> must be initialized",
 		      t->name.c_str (), f.name.c_str ());
 	  /* As with the official compiler, a union literal that gives no
@@ -3667,8 +3737,13 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       Value z = zero_val (t);
       fc.add (build2 (MODIFY_EXPR, gt, tmp, z.t));
       VType *uet = unalias (et);
-      bool need_fill = init_e || uet->kind == TK_STRING
-		       || (uet->kind == TK_STRUCT && !uet->is_c);
+      /* Nested fixed arrays give their elements the defaults too.  */
+      VType *base = uet;
+      while (base->kind == TK_FIXED && base->len > 0)
+	base = unalias (base->elem);
+      bool need_fill = init_e || base->kind == TK_STRING
+		       || (base->kind == TK_STRUCT && !base->is_c)
+		       || (base->kind == TK_SUM && type_has_defaults (base));
       if (need_fill && u->len > 0)
 	{
 	  tree idx = fc.tmp (v_int_type ());
@@ -3685,16 +3760,9 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 	  Value v;
 	  if (init_e)
 	    v = lower_expr (fc, init_e, et);
-	  else if (uet->kind == TK_STRUCT)
-	    {
-	      Expr fake;
-	      fake.kind = E_STRUCT_INIT;
-	      fake.loc = e->loc;
-	      bool saved = fc.implicit_zero;
-	      fc.implicit_zero = true;
-	      v = lower_struct_init (fc, &fake, et);
-	      fc.implicit_zero = saved;
-	    }
+	  else if (uet->kind == TK_STRUCT || uet->kind == TK_FIXED
+		   || uet->kind == TK_SUM)
+	    v = default_value (fc, et, e->loc);
 	  else
 	    v = zero_val (et);
 	  fc.pop_scope ();
@@ -3748,6 +3816,10 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 		      || uet0->kind == TK_ARRAY || uet0->kind == TK_MAP
 		      || uet0->kind == TK_CHAN
 		      || (uet0->kind == TK_STRUCT && type_contains_pointers (et)));
+  /* So are the defaults of the fields of the elements, as with the
+     official compiler, which gives each element arrays of its own.  */
+  if (!init_e && type_has_defaults (et))
+    per_elem = true;
   if (per_elem)
     {
       tree arr = fc.tmp (gcc_array_type ());
@@ -3763,10 +3835,12 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 		      build1 (GOTO_EXPR, void_type_node, brk),
 		      build_empty_stmt (e->loc)));
       fc.push_scope ();
-      fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
-      Value v = lower_expr (fc, init_e, et);
+      if (init_e)
+	fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
+      Value v = init_e ? lower_expr (fc, init_e, et)
+			: default_value (fc, et, e->loc);
       fc.pop_scope ();
-      v = convert_to (fc, v, et, init_e->loc);
+      v = convert_to (fc, v, et, init_e ? init_e->loc : e->loc);
       if (!v.ok ())
 	return error_value ();
       tree p = fold_build_pointer_plus (array_data_ptr (arr, et),
@@ -3784,6 +3858,9 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   Value init;
   if (init_e)
     init = lower_expr (fc, init_e, et);
+  else if ((uet->kind == TK_FIXED || uet->kind == TK_SUM)
+	   && type_has_defaults (et))
+    init = default_value (fc, et, e->loc);
   else if (uet->kind == TK_STRING || uet->kind == TK_OPTION
 	   || uet->kind == TK_FIXED
 	   || (uet->kind == TK_ENUM && !initializer_zerop (zero_val (et).t)))

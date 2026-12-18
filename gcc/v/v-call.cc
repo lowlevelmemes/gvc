@@ -68,20 +68,31 @@ map_key_ptr (FnCtx &fc, Value key, VType *ktype)
 Value
 map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found)
 {
-  (void) loc;
   (void) found;
   VType *t = unalias (m.type);
   tree kp = map_key_ptr (fc, key, t->elem);
   tree p = save_to_tmp (fc, build_call_n (rt ("__v_map_get"), 2, m.t, kp));
   tree vgt = gcc_type (t->elem2);
   tree res = fc.tmp (vgt);
-  Value z = zero_val (t->elem2);
+  /* A missing key gives the default of the value type, as with the
+     official compiler: a struct with its field defaults.  */
+  tree miss;
+  if (type_has_defaults (t->elem2))
+    {
+      fc.push_stmts ();
+      Value z = default_value (fc, t->elem2, loc);
+      if (z.ok ())
+	fc.add (build2 (MODIFY_EXPR, vgt, res, z.t));
+      miss = fc.pop_stmts ();
+    }
+  else
+    miss = build2 (MODIFY_EXPR, vgt, res, zero_val (t->elem2).t);
   fc.add (build3 (COND_EXPR, void_type_node,
 		  build2 (NE_EXPR, boolean_type_node, p, null_pointer_node),
 		  build2 (MODIFY_EXPR, vgt, res,
 			  build_simple_mem_ref (fold_convert
 						(build_pointer_type (vgt), p))),
-		  build2 (MODIFY_EXPR, vgt, res, z.t)));
+		  miss));
   return Value (res, t->elem2);
 }
 

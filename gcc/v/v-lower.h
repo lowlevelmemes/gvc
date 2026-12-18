@@ -432,6 +432,8 @@ Value lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt);
 Value lower_or (FnCtx &fc, Expr *e, VType *expected);
 Value lower_string_interp (FnCtx &fc, Expr *e);
 Value lower_struct_init (FnCtx &fc, Expr *e, VType *expected);
+bool type_has_defaults (VType *t, int depth = 0);
+Value default_value (FnCtx &fc, VType *t, location_t loc);
 Value lower_array_lit (FnCtx &fc, Expr *e, VType *expected);
 Value lower_map_lit (FnCtx &fc, Expr *e, VType *expected);
 Value make_array_from (FnCtx &fc, VType *arr_type,

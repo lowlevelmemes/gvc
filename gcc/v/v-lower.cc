@@ -5376,6 +5376,26 @@ emit_module_init (Module *m)
 				      build_simple_mem_ref (g->var), mf,
 				      NULL_TREE),
 			      build_call_n (rt ("__v_mutex_new"), 0)));
+	      /* The value starts out as the default of its type, as with
+		 the official compiler: the first value of an enum, also as
+		 the elements of a fixed array, a struct with its field
+		 defaults.  */
+	      VType *inner = unalias (g->type)->elem;
+	      Value iv = default_value (fc, inner, gd->loc);
+	      if (iv.ok ()
+		  && !(TREE_CODE (iv.t) == CONSTRUCTOR
+		       && CONSTRUCTOR_NELTS (iv.t) == 0)
+		  && !initializer_zerop (iv.t))
+		{
+		  tree vf = DECL_CHAIN (mf);
+		  iv = convert_to (fc, iv, inner, gd->loc);
+		  if (iv.ok ())
+		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vf),
+				    build3 (COMPONENT_REF, TREE_TYPE (vf),
+					    build_simple_mem_ref (g->var), vf,
+					    NULL_TREE),
+				    fold_convert (TREE_TYPE (vf), iv.t)));
+		}
 	      continue;
 	    }
 	  Value v;
