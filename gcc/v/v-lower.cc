@@ -4628,6 +4628,9 @@ referenced_names (Expr *e, std::set<std::string> &out)
     return;
   if (e->kind == E_IDENT)
     out.insert (e->name);
+  /* A constant qualified with its module's name, `mod.name`.  */
+  if (e->kind == E_SELECTOR && e->a && e->a->kind == E_IDENT)
+    out.insert (e->name);
   referenced_names (e->a, out);
   referenced_names (e->b, out);
   referenced_names (e->c, out);
