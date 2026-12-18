@@ -1100,6 +1100,21 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 
 /* field.name, m.name, e.value, ...  */
 
+/* The field NAME of OBJ that obj.$(field.name) names.  The official V
+   compiler lets code write any field that it names so, as generic
+   decoders do through a mutable value; and through an immutable one too,
+   which gvc refuses but with -fv-strictly-conforming.  */
+
+static Value
+comptime_field (FnCtx &fc, Value obj, const std::string &name,
+		location_t loc)
+{
+  Value r = field_access (fc, obj, name, loc);
+  if (r.ok () && r.lvalue && (obj.is_mut || flag_v_strictly_conforming))
+    r.is_mut = true;
+  return r;
+}
+
 Value
 lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -1123,12 +1138,12 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
 	      error_at (e->loc, "%<$(...)%> needs a compile-time name");
 	      return error_value ();
 	    }
-	  return field_access (fc, obj, name, e->loc);
+	  return comptime_field (fc, obj, name, e->loc);
 	}
       if (fc.ct.count (e->name))
 	{
 	  name = fc.ct[e->name].str;
-	  return field_access (fc, obj, name, e->loc);
+	  return comptime_field (fc, obj, name, e->loc);
 	}
       error_at (e->loc, "unknown compile-time selector");
       return error_value ();
