@@ -564,6 +564,20 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	  return false;
 	}
       break;
+    case E_IDENT:
+      /* As with the official compiler, a constant of a bool known at
+	 compile time is that bool, as one made with $d.  */
+      if (!fc.ct.count (e->name) && !fc.lookup_var (e->name)
+	  && find_const (fc.mod, e->name))
+	{
+	  fc.push_stmts ();
+	  Value v = lower_expr (fc, e, bt.bool_);
+	  fc.pop_stmts ();
+	  if (v.ok () && unalias (v.type)->kind == TK_BOOL
+	      && TREE_CODE (v.t) == INTEGER_CST)
+	    return !integer_zerop (v.t);
+	}
+      break;
     case E_IS:
       {
 	VType *t = comptime_type_of (fc, e->a);
