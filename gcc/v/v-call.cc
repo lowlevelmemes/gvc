@@ -637,6 +637,76 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
   size_t na = args.size ();
   size_t fixed = f->variadic ? np - 1 : np;
   bool ok = true;
+  /* As with the official compiler, an array decomposed with `...` as the
+     last argument of a function that is not variadic supplies the rest of
+     its parameters, from its first elements, and panics when it has too
+     few.  */
+  if (!f->variadic && na >= 1 && na <= np && args[na - 1]->kind == E_SPREAD)
+    {
+      Expr *sp = args[na - 1];
+      Value arr = lower_expr (fc, sp->a);
+      if (!arr.ok ())
+	return false;
+      VType *au = unalias (arr.type);
+      if (au->kind != TK_ARRAY && au->kind != TK_FIXED)
+	{
+	  error_at (sp->loc, "%<...%> needs an array, not %qs",
+		    arr.type->name.c_str ());
+	  return false;
+	}
+      size_t need = np - (na - 1);
+      /* An array literal: an error, as with the official compiler.  */
+      size_t known = sp->a->kind == E_ARRAY_LIT ? sp->a->args.size ()
+		     : need;
+      if (known < need)
+	{
+	  error_at (sp->loc, "array decompose has %u %s but %u are needed "
+		    "for %qs", (unsigned) known,
+		    known == 1 ? "element" : "elements", (unsigned) need,
+		    f->name.c_str ());
+	  return false;
+	}
+      static unsigned counter;
+      std::string name = "__v_decompose_" + std::to_string (counter++);
+      tree tmp = fc.tmp_for (arr.type);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, arr.t));
+      LocalVar *lv = fc.declare (name, arr.type, tmp, false, sp->loc);
+      lv->implicit = true;
+      lv->used = true;
+      tree len = au->kind == TK_ARRAY ? arr_field (tmp, "len")
+		 : isize_cst (au->len);
+      tree have = save_to_tmp (fc, fold_convert (gcc_type (bt.i64), len));
+      auto cat = [] (tree a, tree b) {
+	return build_call_n (rt ("__v_string_concat"), 2, a, b);
+      };
+      std::string needed = " but " + std::to_string (need)
+			   + (need == 1 ? " element is needed"
+			      : " elements are needed");
+      tree msg = cat (cat (build_v_string ("array decompose: array has "),
+			   build_call_n (rt ("__v_i64_str"), 1, have)),
+		      build3 (COND_EXPR, gcc_string_type (),
+			      build2 (EQ_EXPR, boolean_type_node, have,
+				      build_int_cst (TREE_TYPE (have), 1)),
+			      build_v_string (" element" + needed),
+			      build_v_string (" elements" + needed)));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (LT_EXPR, boolean_type_node, have,
+			      build_int_cst (TREE_TYPE (have), need)),
+		      build_panic_str (msg, sp->loc), build_empty_stmt (loc)));
+      std::vector<Expr *> ex (args.begin (), args.end () - 1);
+      for (size_t k = 0; k < need; k++)
+	{
+	  Expr *id = new_expr (E_IDENT, sp->loc);
+	  id->name = name;
+	  Expr *in = new_expr (E_INT, sp->loc);
+	  in->name = std::to_string (k);
+	  Expr *ix = new_expr (E_INDEX, sp->loc);
+	  ix->a = id;
+	  ix->b = in;
+	  ex.push_back (ix);
+	}
+      return lower_args (fc, f, ex, loc, av);
+    }
   /* A call returning multiple values may supply consecutive arguments.  */
   if (na == 1 && np > 1 && !f->variadic && args[0]->kind == E_CALL)
     {
