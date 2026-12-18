@@ -5272,6 +5272,24 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
   tree gt = gcc_type (to);
   if (uf == ut)
     return Value (v.t, to);
+  /* ?T(x) of a scalar: x cast to T, in the option, as with the official
+     compiler: ?int(false) is 0.  */
+  if (ut->kind == TK_OPTION && ut->elem)
+    {
+      VType *pe = unalias (ut->elem);
+      auto scalar = [] (VType *x) {
+	return x->kind == TK_INT || x->kind == TK_INT_LIT || x->kind == TK_BOOL
+	       || x->kind == TK_FLOAT || x->kind == TK_FLOAT_LIT
+	       || x->kind == TK_ENUM;
+      };
+      if (scalar (pe) && scalar (uf) && pe != uf)
+	{
+	  Value c = cast_value (fc, ut->elem, v, arg, loc);
+	  if (!c.ok ())
+	    return c;
+	  return wrap_option (fc, c, to, loc);
+	}
+    }
   switch (ut->kind)
     {
     case TK_INT:
