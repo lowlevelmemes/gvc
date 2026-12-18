@@ -566,6 +566,17 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	bool r = type_matches (t, e->type, fc);
 	return e->flag ? !r : r;
       }
+    case E_SELECTOR:
+      /* field.is_embed, field.is_mut and the like.  */
+      if (e->a && e->a->kind == E_IDENT && fc.ct.count (e->a->name))
+	{
+	  fc.push_stmts ();
+	  Value v = lower_expr (fc, e, bt.bool_);
+	  fc.pop_stmts ();
+	  if (v.ok () && TREE_CODE (v.t) == INTEGER_CST)
+	    return !integer_zerop (v.t);
+	}
+      break;
     case E_CALL:
       /* field.name.starts_with('x') and similar.  */
       if (e->a && e->a->kind == E_SELECTOR && e->args.size () == 1
