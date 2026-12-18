@@ -1304,8 +1304,9 @@ mut_method_name_p (const std::string &name, bool no_field = true)
 
 /* The method values of a `mut` receiver that refer to the variable that
    they are taken of rather than to a copy of it, as with the official
-   compiler: those of `x := v.method` (or a field of v), X being called
-   and used in no other way in the function.  */
+   compiler: those of `v.method`, or of a field of v, given directly as
+   arguments, or that a local `x := v.method` only calls, and the other
+   method values of such a variable.  */
 std::set<Expr *> bound_mut_ref_sites;
 
 /* Find those in the body of F, adding the local variables that they are
@@ -1327,7 +1328,8 @@ collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
     Expr *sel;
     std::string root;
   };
-  std::vector<Site> sites;
+  /* `x := v.m`, `v.m` as an argument, and every method value.  */
+  std::vector<Site> decls, args, all;
   std::map<std::string, int> uses, calls;
   std::set<std::string> captured;
   std::function<void (Expr *)> ex;
@@ -1337,20 +1339,43 @@ collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
       for (auto *x : b->stmts)
 	st (x);
   };
+  auto method_value = [] (Expr *e, std::string *root_name) {
+    if (!e || e->kind != E_SELECTOR || !e->a
+	|| !mut_method_name_p (e->name, false))
+      return false;
+    Expr *root = e->a;
+    while (root && (root->kind == E_SELECTOR || root->kind == E_PAREN))
+      root = root->a;
+    if (!root || root->kind != E_IDENT)
+      return false;
+    *root_name = root->name;
+    return true;
+  };
   ex = [&] (Expr *e) {
     if (!e)
       return;
+    std::string rn;
     if (e->kind == E_IDENT)
       uses[e->name]++;
     if (e->kind == E_CALL && e->a && e->a->kind == E_IDENT)
       calls[e->a->name]++;
+    if (e->kind == E_CALL)
+      for (Expr *a : e->args)
+	if (method_value (strip_parens (a), &rn))
+	  args.push_back ({ "", strip_parens (a), rn });
+    if (method_value (e, &rn))
+      all.push_back ({ "", e, rn });
     if (e->kind == E_FN_LIT && e->fn)
       {
 	for (auto &c : e->fn->captures)
 	  captured.insert (c.name);
 	bl (e->fn->body);
       }
-    ex (e->a);
+    /* The method of a call is no method value.  */
+    if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR)
+      ex (e->a->a);
+    else
+      ex (e->a);
     ex (e->b);
     ex (e->c);
     for (auto *x : e->args)
@@ -1386,15 +1411,9 @@ collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
 	    && r->block->stmts.size () == 1
 	    && r->block->stmts[0]->kind == S_EXPR)
 	  r = strip_parens (r->block->stmts[0]->expr);
-	if (r && r->kind == E_SELECTOR && r->a
-	    && mut_method_name_p (r->name, false))
-	  {
-	    Expr *root = r->a;
-	    while (root && (root->kind == E_SELECTOR || root->kind == E_PAREN))
-	      root = root->a;
-	    if (root && root->kind == E_IDENT)
-	      sites.push_back ({ x->lhs[0]->name, r, root->name });
-	  }
+	std::string rn;
+	if (method_value (r, &rn))
+	  decls.push_back ({ x->lhs[0]->name, r, rn });
       }
     for (auto *y : x->lhs)
       if (!(x->kind == S_DECL && y && y->kind == E_IDENT))
@@ -1409,9 +1428,19 @@ collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
     st (x->else_stmt);
   };
   bl (body);
-  for (const Site &site : sites)
+  /* As with the official compiler, a method value given directly as an
+     argument, or that a local only calls, refers to its variable, which
+     then lives on the heap; so do the other method values of that
+     variable.  The others refer to a copy of it.  */
+  std::set<std::string> roots;
+  for (const Site &site : decls)
     if (uses[site.var] > 0 && uses[site.var] == calls[site.var]
 	&& !captured.count (site.var))
+      roots.insert (site.root);
+  for (const Site &site : args)
+    roots.insert (site.root);
+  for (const Site &site : all)
+    if (roots.count (site.root))
       {
 	if (!params.count (site.root))
 	  heap.insert (site.root);

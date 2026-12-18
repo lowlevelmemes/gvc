@@ -3122,10 +3122,10 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 		    m->recv->name.c_str ());
 	  return error_value ();
 	}
-      /* A `mut` method of a variable, or of a field of one, that a local
-	 only calls refers to it, as with the official compiler: the
-	 variable then lives on the heap, or a `mut` parameter refers to
-	 it; another one refers to a copy of it (see
+      /* A `mut` method of a variable, or of a field of one, given as an
+	 argument or that a local only calls, refers to it, as with the
+	 official compiler: the variable then lives on the heap, or a `mut`
+	 parameter refers to it; another one refers to a copy of it (see
 	 collect_bound_mut_refs).  */
       Expr *root = e->a;
       while (root && (root->kind == E_SELECTOR || root->kind == E_PAREN))
