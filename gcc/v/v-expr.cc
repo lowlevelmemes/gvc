@@ -3292,6 +3292,23 @@ unsigned_index (tree idx)
 	 ? 16 : 0;
 }
 
+/* The index I of a#[i] into a value of length LEN: as with the official
+   compiler, a negative one counts from the end.  */
+
+tree
+gated_index (FnCtx &fc, tree i, tree len)
+{
+  tree t = TREE_TYPE (i);
+  if (INTEGRAL_TYPE_P (t) && TYPE_UNSIGNED (t))
+    return i;
+  tree vi = save_to_tmp (fc, fold_convert (v_int_type (), i));
+  return build3 (COND_EXPR, v_int_type (),
+		 build2 (LT_EXPR, boolean_type_node, vi, isize_cst (0)),
+		 fold_build2 (PLUS_EXPR, v_int_type (), vi,
+			      fold_convert (v_int_type (), len)),
+		 vi);
+}
+
 static tree
 bounds_check (tree idx, tree len, location_t loc, int kind = 0)
 {
@@ -3582,6 +3599,13 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	    error_at (e->b->loc, "array index must be an integer");
 	    return error_value ();
 	  }
+	if (e->flag)
+	  {
+	    if (!base.lvalue)
+	      base.t = save_to_tmp (fc, base.t);
+	    idx = Value (gated_index (fc, idx.t, arr_field (base.t, "len")),
+			 bt.int_);
+	  }
 	return index_array (fc, base, idx, e->loc, true, want_lvalue);
       }
     case TK_FIXED:
@@ -3591,6 +3615,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  return error_value ();
 	tree a = base.lvalue ? base.t : save_to_tmp (fc, base.t);
 	tree i = idx.t;
+	if (e->flag)
+	  i = fold (gated_index (fc, i, isize_cst (t->len)));
 	if (TREE_CODE (i) != INTEGER_CST)
 	  {
 	    int kind = 2 | unsigned_index (i);
@@ -3622,6 +3648,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  }
 	tree s = save_to_tmp (fc, base.t);
 	int kind = 3 | unsigned_index (idx.t);
+	if (e->flag)
+	  idx.t = gated_index (fc, idx.t, str_field (s, "len"));
 	tree i = save_to_tmp (fc, fold_convert (v_int_type (), idx.t));
 	if (flag_bounds_check && fc.unsafe_depth == 0)
 	  fc.add (bounds_check (i, str_field (s, "len"), e->loc, kind));

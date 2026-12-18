@@ -141,6 +141,8 @@ official compiler leaves some of those references dangling.
 - `strconv.atof_quick` takes the exponents that are out of its tables of
   powers of ten for infinities or zeros, where the official one reads past
   the tables.
+- An if guard on `a#[i]` counts a negative index from the end, as the
+  index does elsewhere, where the official compiler's guard fails.
 
 ## Strictly conforming mode
 

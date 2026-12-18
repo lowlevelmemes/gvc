@@ -539,10 +539,15 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
       if (t->kind == TK_ARRAY)
 	{
 	  Value idx = lower_expr (fc, x->b, bt.int_);
-	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree a = save_to_tmp (fc, base.t);
+	  if (x->flag)
+	    idx = Value (gated_index (fc, idx.t, arr_field (a, "len")),
+			 bt.int_);
+	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  if (!idx.ok ())
+	    return error_mark_node;
 	  tree i = save_to_tmp (fc, idx.t);
 	  Value el = index_array (fc, Value (a, base.type), Value (i, bt.int_),
 				  x->loc, false);
@@ -558,10 +563,15 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
       if (t->kind == TK_STRING)
 	{
 	  Value idx = lower_expr (fc, x->b, bt.int_);
-	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree str = save_to_tmp (fc, base.t);
+	  if (x->flag)
+	    idx = Value (gated_index (fc, idx.t, str_field (str, "len")),
+			 bt.int_);
+	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  if (!idx.ok ())
+	    return error_mark_node;
 	  tree i = save_to_tmp (fc, idx.t);
 	  tree ok = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
 			    build2 (GE_EXPR, boolean_type_node, i,
