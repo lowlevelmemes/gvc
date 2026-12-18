@@ -295,7 +295,7 @@ file_selected (const std::string &name,
 {
   if (!ends_with (name, ".v"))
     return false;
-  if (ends_with (name, "_test.v"))
+  if (ends_with (name, "_test.v") || ends_with (name, "_test.c.v"))
     return false;
   if (ends_with (name, ".js.v") || ends_with (name, ".native.v")
       || ends_with (name, ".wasm.v") || ends_with (name, ".go.v"))
