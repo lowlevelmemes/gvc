@@ -1683,6 +1683,7 @@ find_fn_named (FnCtx &fc, const std::string &name)
   if (fc.file)
     {
       FileScope &fs = file_scope (fc.file);
+      import_symbol (fs, name);
       auto it = fs.symbols.find (name);
       if (it != fs.symbols.end ())
 	{

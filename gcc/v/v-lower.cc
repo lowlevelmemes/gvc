@@ -1457,6 +1457,7 @@ resolve_callee (EscapeScan &sc, Expr *call, std::vector<FnInfo *> &cands)
       else if (sc.file)
 	{
 	  FileScope &fs = file_scope (sc.file);
+	  import_symbol (fs, c->name);
 	  auto si = fs.symbols.find (c->name);
 	  if (si != fs.symbols.end ())
 	    {

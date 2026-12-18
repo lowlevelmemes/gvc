@@ -22,6 +22,7 @@ along with GCC; see the file COPYING3.  If not see
    compiled together, as one V module, by a single invocation of v1.  */
 
 {".v",  "@v", 0, 1, 0},
+{".vsh",  "@v", 0, 1, 0},
 {"@v",
  "%{E:%e-E is not supported for V} "
  "v1 %i %(cc1_options) %I %{nostdinc*} %{I*} %{D*} "

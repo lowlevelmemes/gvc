@@ -528,6 +528,26 @@ parse_one_file (const std::string &path)
   const char *fname = ggc_strdup (path.c_str ());
   lex_file (fname, buf.data (), buf.size (), toks);
   FileUnit *fu = parse_file (fname, toks, eval_static_condition);
+  /* A .vsh script imports os, and uses its public functions and
+     constants without the module's name, as V's documentation has it.  */
+  if (fu && ends_with (path, ".vsh"))
+    {
+      bool have = false;
+      for (auto &imp : fu->imports)
+	if (imp.path == "os")
+	  {
+	    imp.all_symbols = true;
+	    have = true;
+	  }
+      if (!have)
+	{
+	  ImportDecl imp;
+	  imp.path = "os";
+	  imp.alias = "os";
+	  imp.all_symbols = true;
+	  fu->imports.push_back (imp);
+	}
+    }
   if (flag_v_dump_ast && fu)
     dump_file_unit (fu, stderr);
   return fu;
@@ -592,6 +612,27 @@ build_file_scope (FileUnit *fu)
       fs.aliases[imp.alias] = it->second;
       for (auto &sym : imp.symbols)
 	fs.symbols[sym] = std::make_pair (it->second, sym);
+      if (imp.all_symbols)
+	fs.all_of.push_back (it->second);
+    }
+}
+
+void
+import_symbol (FileScope &fs, const std::string &name)
+{
+  if (fs.all_of.empty () || fs.symbols.count (name))
+    return;
+  for (Module *m : fs.all_of)
+    {
+      auto f = m->fns.find (name);
+      auto c = m->consts.find (name);
+      if ((f != m->fns.end () && f->second->decl && f->second->decl->is_pub)
+	  || (c != m->consts.end () && c->second->decl
+	      && c->second->decl->is_pub))
+	{
+	  fs.symbols[name] = std::make_pair (m, name);
+	  return;
+	}
     }
 }
 
@@ -1009,7 +1050,7 @@ warn_unused_imports (Module *m)
 	}
       for (auto &imp : fu->imports)
 	{
-	  if (imp.alias == "_" || imp.alias.empty ())
+	  if (imp.alias == "_" || imp.alias.empty () || imp.all_symbols)
 	    continue;
 	  bool used = mentions (rest, imp.alias, true);
 	  for (auto &sym : imp.symbols)

@@ -22,7 +22,7 @@ dg-init
 
 set saved-dg-do-what-default ${dg-do-what-default}
 set dg-do-what-default "run"
-v-dg-runtest [lsort [glob -nocomplain $srcdir/$subdir/*.v]] "" ""
+v-dg-runtest [lsort [glob -nocomplain $srcdir/$subdir/*.v $srcdir/$subdir/*.vsh]] "" ""
 set dg-do-what-default ${saved-dg-do-what-default}
 
 dg-finish

@@ -325,7 +325,14 @@ struct FileScope
 {
   std::map<std::string, Module *> aliases;
   std::map<std::string, std::pair<Module *, std::string> > symbols;
+  /* The modules whose public symbols are all imported (see
+     ImportDecl::all_symbols).  */
+  std::vector<Module *> all_of;
 };
+
+/* Add to FS's symbols NAME, if one of the modules whose symbols it
+   imports all has it in public.  */
+void import_symbol (FileScope &fs, const std::string &name);
 
 struct Module
 {

@@ -1573,6 +1573,7 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
   if (!c && fc.file)
     {
       FileScope &fs = file_scope (fc.file);
+      import_symbol (fs, n);
       auto it = fs.symbols.find (n);
       if (it != fs.symbols.end ())
 	{

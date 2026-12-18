@@ -398,6 +398,9 @@ struct ImportDecl
   std::string alias;		/* Defaults to the last path component.  */
   std::vector<std::string> symbols;
   location_t loc = UNKNOWN_LOCATION;
+  /* The import of os that a .vsh script has, whose public functions and
+     constants it uses without the module's name.  */
+  bool all_symbols = false;
 };
 
 struct FileUnit

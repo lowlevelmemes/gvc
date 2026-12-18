@@ -204,6 +204,7 @@ calls_comptime_fn (Module *m, FileUnit *fu, Expr *e)
       if (it != target->fns.end ())
 	return has_comptime_attr (it->second);
       FileScope &fs = file_scope (fu);
+      import_symbol (fs, callee->name);
       auto si = fs.symbols.find (callee->name);
       if (si != fs.symbols.end ())
 	{
