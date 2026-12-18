@@ -3628,18 +3628,41 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 		  idx = i.t;
 		}
 	      bool spread = ve->kind == E_SPREAD;
-	      Value v = lower_expr (fc, spread ? ve->a : ve, spread ? dyn : et);
+	      /* As with the official compiler, an array inserted is typed by
+		 itself, a literal one too.  */
+	      Expr *src = spread ? ve->a : ve;
+	      while (src->kind == E_PAREN)
+		src = src->a;
+	      Value v = lower_expr (fc, spread ? ve->a : ve,
+				    spread || src->kind == E_ARRAY_LIT ? nullptr
+				    : et);
 	      if (!v.ok ())
 		return v;
 	      /* As V's documentation has it, the elements of an array spread
-		 into an array of interfaces are converted one by one.  */
-	      if (spread && elems_to_iface (v.type, et))
+		 into an array of interfaces are converted one by one, also
+		 without `...` where the array is no such interface value
+		 itself, as with the official compiler.  */
+	      VType *vu = unalias (v.type);
+	      bool many = spread || vu->kind == TK_ARRAY;
+	      if (many && elems_to_iface (v.type, et)
+		  && (spread || !type_implements (v.type, unalias (et))))
 		{
 		  v = array_to_ifaces (fc, v, dyn, loc);
 		  if (!v.ok ())
 		    return v;
+		  vu = unalias (v.type);
 		}
-	      if (spread || unalias (v.type)->kind == TK_ARRAY)
+	      else if (!spread && vu->kind == TK_ARRAY
+		       && unalias (et)->kind == TK_IFACE)
+		many = false;
+	      if (many && (vu->kind != TK_ARRAY
+			   || unalias (vu->elem) != unalias (et)))
+		{
+		  error_at (loc, "cannot %s %qs to %qs", name.c_str (),
+			    v.type->name.c_str (), dyn->name.c_str ());
+		  return error_value ();
+		}
+	      if (many)
 		{
 		  tree s = save_to_tmp (fc, v.t);
 		  return Value (build_call_n (rt ("__v_array_insert_many"), 5, a,
