@@ -1254,6 +1254,20 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}
+      /* A constant of a number passed to a reference parameter is passed
+	 by a reference to a copy of it, as with the official compiler,
+	 but not a literal.  */
+      if (ctx && strcmp (ctx, "argument") == 0
+	  && (f->kind == TK_INT_LIT || f->kind == TK_FLOAT_LIT) && v.src
+	  && v.src->kind != E_INT && v.src->kind != E_FLOAT
+	  && v.src->kind != E_PREFIX && v.src->kind != E_INFIX
+	  && v.src->kind != E_PAREN && is_numeric (unalias (t->elem)))
+	{
+	  Value c = convert_to (fc, v, t->elem, loc, ctx);
+	  if (!c.ok ())
+	    return error_value ();
+	  return Value (fold_convert (gt, heap_box (fc, c).t), to);
+	}
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed), a struct, and as
 	 with the official compiler, any other value too.  */
