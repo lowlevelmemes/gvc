@@ -3615,6 +3615,21 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.type = lv->type;
 	  ci.is_mut = c.is_mut;
 	  ci.by_ref = captures_by_ref (lv);
+	  /* A variable that a smart cast narrows is captured as it narrows
+	     it, as with the official compiler.  */
+	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name))
+	    {
+	      Expr *id = new_expr (E_IDENT, c.loc);
+	      id->name = c.name;
+	      fc.push_stmts ();
+	      bool saved = fc.discard;
+	      fc.discard = true;
+	      Value nv = lower_expr (fc, id);
+	      fc.discard = saved;
+	      fc.pop_stmts ();
+	      if (nv.ok ())
+		ci.type = nv.type;
+	    }
 	  /* `shared x` of a shared variable: the closure shares its object,
 	     which it locks as the function does.  The official compiler
 	     also takes a plain `x` of one, which refers to its value without
@@ -3655,7 +3670,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  tree f = build_decl (loc, FIELD_DECL,
 			       get_identifier (c.name.c_str ()),
 			       ci.by_ref || ci.is_shared
-			       ? TREE_TYPE (lv->decl) : gcc_type (lv->type));
+			       ? TREE_TYPE (lv->decl) : gcc_type (ci.type));
 	  DECL_CONTEXT (f) = env_type;
 	  *fp = f;
 	  fp = &DECL_CHAIN (f);
@@ -3691,6 +3706,15 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	v = Value (lv->decl, ptr_to (lv->type));
       else if (c.is_shared)
 	v = Value (lv->decl, lv->type);
+      else if (c.type != lv->type)
+	{
+	  /* As it narrows it.  */
+	  Expr *id = new_expr (E_IDENT, loc);
+	  id->name = c.name;
+	  v = lower_expr (fc, id);
+	  if (!v.ok ())
+	    continue;
+	}
       else if (lv->is_ref)
 	v = Value (build_simple_mem_ref (lv->decl), lv->type);
       else
