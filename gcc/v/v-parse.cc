@@ -928,7 +928,11 @@ Parser::parse_params (FnSig &sig, bool allow_unnamed)
 	    sig.c_variadic = true;
 	}
       else if (at (T_NAME) && !is_upper_name (cur ().val)
-	       && !is_builtin_type_name (cur ().val)
+	       && (!is_builtin_type_name (cur ().val)
+		   /* Deprecated type names that name variables, as with the
+		      official compiler: `fn f(byte, other u8)`.  */
+		   || cur ().val == "byte" || cur ().val == "isize"
+		   || cur ().val == "usize")
 	       && peek_kind () != T_DOT
 	       && (peek_kind () == T_COMMA || peek_kind () == T_RPAREN)
 	       && !peek ().nl_before)
