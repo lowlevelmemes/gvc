@@ -456,6 +456,15 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
 	for (size_t i = 0; i < param->elems.size () && i < ua->elems.size ();
 	     i++)
 	  unify (param->elems[i], ua->elems[i], out);
+      /* A variant of a generic sum, as `Node[f64]` given for a `Chain[T]`
+	 of `Node[T] | Empty`, gives the arguments of its own.  */
+      else if (param->kind == TK_SUM && param->generic_of && ua->generic_of)
+	for (VType *v : sum_variants (param))
+	  if (v && v->generic_of == ua->generic_of)
+	    {
+	      unify (v, ua, out);
+	      break;
+	    }
       break;
     default:
       break;
