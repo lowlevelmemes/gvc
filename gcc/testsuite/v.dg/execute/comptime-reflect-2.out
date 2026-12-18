@@ -1,0 +1,9 @@
+a variant int
+a variant string
+b field y
+b field z
+name = ann
+int has 0 fields
+Inner has 2 fields
+a: int 7
+a: string seven

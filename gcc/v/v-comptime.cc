@@ -169,8 +169,12 @@ comptime_type_of (FnCtx &fc, Expr *x)
   if (x->kind == E_IDENT)
     {
       LocalVar *lv = fc.lookup_var (x->name);
+      /* What a smart cast narrows it to.  */
       if (lv)
-	return lv->type;
+	{
+	  const SmartCast *c = fc.find_cast (x->name);
+	  return c && c->to ? c->to : lv->type;
+	}
     }
   return nullptr;
 }
@@ -630,6 +634,10 @@ static VType *
 comptime_subject_type (FnCtx &fc, Expr *e)
 {
   VType *t = nullptr;
+  /* A variable of an outer $for: its type, as `f.variants` for a field F
+     of a sum type.  */
+  if (e->kind == E_IDENT && fc.ct.count (e->name) && fc.ct[e->name].type)
+    return fc.ct[e->name].type;
   if (is_type_expr (fc, e, &t))
     return t;
   if (e->kind == E_IDENT)
@@ -735,7 +743,14 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
     bool had = fc.ct.count (s->val_var);
     b.depth = fc.scopes.size ();
     fc.ct[s->val_var] = b;
+    /* A variant names its type, as in `value is variant`.  */
+    bool as_type = b.kind == "variant" && b.type
+		   && !fc.local_types.count (s->val_var);
+    if (as_type)
+      fc.local_types[s->val_var] = b.type;
     fc.add (lower_block (fc, s->body));
+    if (as_type)
+      fc.local_types.erase (s->val_var);
     if (had)
       fc.ct[s->val_var] = saved;
     else
@@ -769,8 +784,28 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
   VType *u = unalias (t);
   if (what == "fields")
     {
+      if (u->kind == TK_IFACE)
+	{
+	  /* The fields of an interface.  */
+	  resolve_iface (u);
+	  for (auto &f : u->iface->fields)
+	    {
+	      FnCtx::ComptimeBinding b;
+	      b.kind = "field";
+	      b.owner = u;
+	      b.field = &f;
+	      b.type = f.type;
+	      b.str = f.name;
+	      run (b);
+	    }
+	  return;
+	}
       if (u->kind != TK_STRUCT)
 	{
+	  /* As with the official compiler, a type argument that is not a
+	     struct has no fields.  */
+	  if (!fc.subst.empty ())
+	    return;
 	  error_at (src->loc, "%qs is not a struct", t->name.c_str ());
 	  return;
 	}
