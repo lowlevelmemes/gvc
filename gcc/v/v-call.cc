@@ -269,6 +269,15 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
   const IfaceMethod &m = it->iface->methods[idx];
   tree o = obj.lvalue && !TREE_SIDE_EFFECTS (obj.t) ? obj.t
 						     : save_to_tmp (fc, obj.t);
+  /* An interface value that holds nothing has no methods: as with the
+     official compiler, calling one panics.  */
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node,
+			  fold_convert (ptr_type_node, component (o, "_itab")),
+			  null_pointer_node),
+		  build_panic ("interface method " + obj.type->name + "."
+			       + name + " not implemented", loc),
+		  build_empty_stmt (loc)));
   tree itab = fold_convert (build_pointer_type (itab_type (it)),
 			    component (o, "_itab"));
   tree methods = component (build_simple_mem_ref (itab), "methods");
