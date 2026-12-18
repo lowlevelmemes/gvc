@@ -351,6 +351,30 @@ static tree guard_condition (FnCtx &fc, IfBranch &br, Value *payload,
 			     tree *err_out, VType **payload_type,
 			     bool *map_lookup = nullptr);
 
+/* Whether the guard BR binds `mut v` to the payload that a `mut a ?T`
+   parameter refers to, as the official compiler does: changes through v
+   reach the caller's option.  A generic body, as with the official
+   compiler, guards such a parameter also where `!= none` narrows it.  */
+
+static bool
+guard_binds_ref (FnCtx &fc, IfBranch &br)
+{
+  if (!br.is_guard || br.guard_vars.size () != 1 || !br.guard_mut[0]
+      || br.guard_vars[0] == "_")
+    return false;
+  Expr *x = strip_parens (br.cond);
+  if (x->kind != E_IDENT)
+    return false;
+  if (const SmartCast *sc = fc.find_cast (x->name))
+    if (fc.subst.empty () || unalias (sc->from)->kind != TK_OPTION)
+      return false;
+  LocalVar *lv = fc.lookup_var (x->name);
+  if (!lv || !lv->is_mut_param || !lv->is_ref)
+    return false;
+  VType *t = unalias (lv->type);
+  return t->kind == TK_OPTION && unalias (t->elem)->kind != TK_VOID;
+}
+
 static void
 lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 		VType *expected)
@@ -404,6 +428,20 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 				  br.guard_mut[k], br.loc);
 		    }
 		}
+	    }
+	  else if (br.guard_vars[0] != "_" && guard_binds_ref (fc, br))
+	    {
+	      check_shadowing (fc, br.guard_vars[0],
+			       br.guard_locs.empty () ? br.loc
+			       : br.guard_locs[0], ShadowKind::guard, pt);
+	      tree ptrt = build_pointer_type (gcc_type (pt));
+	      tree v = fc.make_var (ptrt, br.guard_vars[0].c_str ());
+	      fc.add (build2 (MODIFY_EXPR, ptrt, v,
+			      build_fold_addr_expr (payload.t)));
+	      LocalVar *lv = fc.declare (br.guard_vars[0], pt, v, true,
+					 br.loc);
+	      lv->is_ref = true;
+	      lv->is_mut_param = true;
 	    }
 	  else if (br.guard_vars[0] != "_")
 	    {
@@ -628,7 +666,10 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	      && (!local || c.in_else_chain))
 	    fc.uncast_path = opath;
   }
-  Value v = lower_expr (fc, x);
+  bool by_ref = guard_binds_ref (fc, br);
+  if (by_ref)
+    fc.uncast_path = strip_parens (x)->name;
+  Value v = by_ref ? lower_lvalue (fc, x) : lower_expr (fc, x);
   fc.uncast_path = saved_uncast;
   if (!v.ok ())
     return error_mark_node;
@@ -640,7 +681,8 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 		v.type->name.c_str ());
       return error_mark_node;
     }
-  tree o = save_to_tmp (fc, v.t);
+  /* The option itself, when the binding refers to its payload.  */
+  tree o = by_ref ? v.t : save_to_tmp (fc, v.t);
   if (unalias (t->elem)->kind != TK_VOID)
     {
       *payload = Value (opt_data (o), t->elem);

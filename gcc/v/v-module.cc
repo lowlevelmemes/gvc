@@ -2612,11 +2612,13 @@ resolve_fn (FnInfo *f)
 	break;
       VType *pt = resolve_type (p.type, ctx);
       /* As with the official V compiler, mut parameters are references
-	 to values that a function changes in place.  A `mut value T` of a
-	 generic T takes any type, int and string included.  */
-      bool generic_param = p.type && p.type->kind == TR_NAME
-			   && p.type->mod.empty () && p.type->args.empty ()
-			   && subst.count (p.type->name);
+	 to values that a function changes in place.  A `mut value T` or a
+	 `mut value ?T` of a generic T takes any type, int and string
+	 included.  */
+      TypeRef *gt = p.type && p.type->kind == TR_OPTION ? p.type->elem
+							  : p.type;
+      bool generic_param = gt && gt->kind == TR_NAME && gt->mod.empty ()
+			   && gt->args.empty () && subst.count (gt->name);
       if (p.is_mut && !fd->is_c && pt && pt->kind != TK_ALIAS
 	  && !generic_param)
 	{
