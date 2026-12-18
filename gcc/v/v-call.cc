@@ -2388,10 +2388,19 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  VType *t = nullptr;
 	  if (is_type_expr (fc, a, &t) && t)
 	    {
-	      auto sm = t->methods.find ("static:" + mname);
-	      if (sm != t->methods.end ())
-		return call_fn (fc, sm->second, nullptr, e->args, loc,
-				expected, e);
+	      /* As with the official compiler, an alias has the static
+		 methods of the type that it names too, but not those of
+		 one that that type names.  */
+	      if (t->kind == TK_ALIAS && !t->elem)
+		resolve_alias (t);
+	      for (VType *st = t; st;
+		   st = st == t && st->kind == TK_ALIAS ? st->elem : nullptr)
+		{
+		  auto sm = st->methods.find ("static:" + mname);
+		  if (sm != st->methods.end ())
+		    return call_fn (fc, sm->second, nullptr, e->args, loc,
+				    expected, e);
+		}
 	      VType *u = unalias (t);
 	      if (u->kind == TK_ENUM && (mname == "from" || mname == "zero"
 					 || mname == "from_string"))
@@ -2437,10 +2446,19 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  VType *t = nullptr;
 	  if (is_type_expr (fc, a, &t) && t)
 	    {
-	      auto sm = t->methods.find ("static:" + mname);
-	      if (sm != t->methods.end ())
-		return call_fn (fc, sm->second, nullptr, e->args, loc,
-				expected, e);
+	      /* As with the official compiler, an alias has the static
+		 methods of the type that it names too, but not those of
+		 one that that type names.  */
+	      if (t->kind == TK_ALIAS && !t->elem)
+		resolve_alias (t);
+	      for (VType *st = t; st;
+		   st = st == t && st->kind == TK_ALIAS ? st->elem : nullptr)
+		{
+		  auto sm = st->methods.find ("static:" + mname);
+		  if (sm != st->methods.end ())
+		    return call_fn (fc, sm->second, nullptr, e->args, loc,
+				    expected, e);
+		}
 	      if (unalias (t)->kind == TK_SUM)
 		{
 		  bool handled = false;
