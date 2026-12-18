@@ -5554,6 +5554,11 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    want = a.type;
 	    if (want->kind == TK_INT_LIT || want->kind == TK_FLOAT_LIT)
 	      want = expected && is_numeric (expected) ? expected : nullptr;
+	    /* As V's documentation has it, arithmetic on integer literals
+	       and the constants declared with them is done on integers
+	       also where a float is expected: 64 / 5 gives 12.  */
+	    if (a.type->kind == TK_INT_LIT && want && is_float (want))
+	      want = nullptr;
 	    if (e->b->kind == E_ENUM_VAL)
 	      want = a.type;
 	    if (e->op == T_SHL || e->op == T_SHR || e->op == T_USHR)
