@@ -2636,20 +2636,22 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
   v = default_literal (v);
   VType *u = unalias (v.type);
   /* As with the official compiler, a numeric format of a reference to a
-     number formats the number: `${ref:x}`.  */
-  if (u->kind == TK_PTR && is_numeric (unalias (u->elem)) && f.type
-      && strchr ("xXobdcfFeEgG", f.type))
+     number, or one with no type, formats the number: `${ref:x}`,
+     `${ref:5}`.  */
+  if (u->kind == TK_PTR && is_numeric (unalias (u->elem))
+      && (!f.type || strchr ("xXobdcfFeEgG", f.type)))
     {
       v = deref (v);
       u = unalias (v.type);
     }
-  /* An option takes only a width, as with the official compiler, but in
-     a compile-time loop over fields, where a format with a type formats
-     its payload, or the zero value for none.  */
+  /* As with the official compiler, a format of an option formats its
+     payload, or the zero value for none.  It takes only a width and
+     flags, but in a compile-time loop over fields, where it may have a
+     type and a precision too.  */
   if (u->kind == TK_OPTION && u->elem && unalias (u->elem)->kind != TK_VOID
-      && ((f.type && f.type != 's') || f.prec >= 0 || f.prec_expr))
+      && f.type != 's')
     {
-      if (fc.ct.empty ())
+      if (fc.ct.empty () && (f.type || f.prec >= 0 || f.prec_expr))
 	{
 	  if (f.prec >= 0 || f.prec_expr)
 	    error_at (loc, "precision specification only valid for float "
@@ -2695,10 +2697,14 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
 						 && u->bits == 32)),
 		    bt.string);
     }
-  if ((u->kind == TK_INT && !(u->is_rune && f.type == 0)) || u->kind == TK_ENUM
-      || (u->kind == TK_BOOL && f.type == 'd'))
+  /* A rune with no type or a `d` is its character, but with a sign or
+     with zeros to pad it, as with the official compiler.  */
+  if ((u->kind == TK_INT
+       && !(u->is_rune && (f.type == 0 || f.type == 'd') && !f.plus
+	    && !(f.zero && (f.width > 0 || f.width_expr))))
+      || u->kind == TK_ENUM || (u->kind == TK_BOOL && f.type == 'd'))
     {
-      if (u->kind == TK_ENUM && f.type == 0)
+      if (u->kind == TK_ENUM && (f.type == 0 || f.type == 's'))
 	goto as_string;
       int base = 10;
       int upper = 0;
