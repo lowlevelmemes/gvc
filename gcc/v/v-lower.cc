@@ -3408,7 +3408,13 @@ lower_for_cond (FnCtx &fc, Stmt *s)
   li.break_label = brk;
   li.continue_label = top;
   fc.loops.push_back (li);
+  /* As V's documentation has it, `for x is T {` narrows X in the body, as
+     `if x is T {` does.  */
+  fc.push_scope ();
+  extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
+  add_cond_smartcasts (fc, s->expr, true);
   tree b = lower_block (fc, s->body);
+  fc.pop_scope ();
   fc.add (b);
   fc.loops.pop_back ();
   fc.add (goto_label (top));
