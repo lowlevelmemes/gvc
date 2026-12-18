@@ -782,6 +782,9 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
       return;
     }
   VType *u = unalias (t);
+  /* `$for f in c.fields` with `c &T`: the fields of T.  */
+  while (u->kind == TK_PTR)
+    u = unalias (u->elem);
   if (what == "fields")
     {
       if (u->kind == TK_IFACE)
@@ -1424,7 +1427,12 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  return error_value ();
 	}
       Value z;
-      if (unalias (t)->kind == TK_STRUCT)
+      /* The defaults of a struct's fields, also in each element of a
+	 fixed array of structs.  */
+      VType *base = unalias (t);
+      while (base->kind == TK_FIXED)
+	base = unalias (base->elem);
+      if (base->kind == TK_STRUCT && !base->is_c)
 	{
 	  Expr fake;
 	  fake.kind = E_STRUCT_INIT;

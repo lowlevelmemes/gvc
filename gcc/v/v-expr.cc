@@ -2321,6 +2321,9 @@ comptime_type_expr (FnCtx &fc, Expr *e)
 VType *
 typeof_meta_type (FnCtx &fc, Expr *e)
 {
+  /* typeof[T]() and typeof(x) as types, as in $zero(typeof[T]()).  */
+  if (e && e->kind == E_TYPEOF)
+    return comptime_type_expr (fc, e);
   if (!e || e->kind != E_SELECTOR || !e->a)
     return nullptr;
   return comptime_type_expr (fc, e);
