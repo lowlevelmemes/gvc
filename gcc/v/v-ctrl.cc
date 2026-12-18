@@ -1994,7 +1994,11 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
       return v;
     }
   VType *ft = unalias (f.type);
-  if (ft->kind == TK_STRUCT && !ft->is_c)
+  /* The elements of a fixed array of structs too.  */
+  VType *base = ft;
+  while (base->kind == TK_FIXED)
+    base = unalias (base->elem);
+  if (base->kind == TK_STRUCT && !base->is_c)
     {
       /* Nested struct: its own defaults apply.  */
       Expr fake;
