@@ -274,7 +274,53 @@ struct IfResult
   /* Whether a branch's value is a float literal, to which the integer
      literals of the others promote.  */
   bool float_arms = false;
+  /* Whether a branch's value is `none`, which makes an option of the
+     value of the others where nothing else gives the type.  */
+  bool none_arm = false;
 };
+
+/* The option that an if or a match expression of the branches BODIES
+   gives where EXPECTED does not say, as with the official compiler: a
+   ?T, where a branch gives `none` and the others a T.  Null otherwise.  */
+
+static VType *
+none_branch_option (FnCtx &fc, const std::vector<Block *> &bodies,
+		    VType *expected, IfResult &res)
+{
+  if (expected && unalias (expected)->kind != TK_VOID)
+    return nullptr;
+  bool &has_none = res.none_arm;
+  auto value_of = [] (Block *b) -> Expr * {
+    if (!b || b->stmts.empty () || b->stmts.back ()->kind != S_EXPR
+	|| !b->stmts.back ()->expr)
+      return nullptr;
+    return strip_parens (b->stmts.back ()->expr);
+  };
+  for (Block *b : bodies)
+    if (Expr *x = value_of (b))
+      if (x->kind == E_NONE)
+	has_none = true;
+  if (!has_none)
+    return nullptr;
+  /* The type of the first other value that has one by itself; not of an
+     anonymous function, whose body would be lowered.  */
+  VType *t = nullptr;
+  for (Block *b : bodies)
+    if (Expr *x = value_of (b))
+      if (x->kind != E_NONE && x->kind != E_FN_LIT && !t)
+	t = expr_type_quiet (fc, x);
+  if (!t || is_error (t))
+    return nullptr;
+  VType *u = unalias (t);
+  if (u->kind == TK_VOID || u->kind == TK_NONE || u->kind == TK_OPTION
+      || u->kind == TK_RESULT)
+    return nullptr;
+  if (u->kind == TK_INT_LIT)
+    t = bt.int_;
+  else if (u->kind == TK_FLOAT_LIT)
+    t = bt.f64;
+  return option_of (t);
+}
 
 /* Whether the value of block B is a float literal.  */
 
@@ -324,11 +370,16 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       if (!t || unalias (t)->kind == TK_INT_LIT
 	  || unalias (t)->kind == TK_FLOAT_LIT)
 	t = default_literal (v).type;
-      if (v.type->kind == TK_NONE && !expected)
+      if (v.type->kind == TK_NONE && !res.type && !expected)
 	{
 	  error_at (body->loc, "cannot infer the type of %<none%>");
 	  return;
 	}
+      /* Another branch gives `none`.  */
+      if (res.none_arm && !res.type && !expected
+	  && unalias (t)->kind != TK_OPTION && unalias (t)->kind != TK_RESULT
+	  && unalias (t)->kind != TK_TUPLE)
+	t = option_of (t);
       res.type = t;
       res.var = fc.tmp_for (t);
     }
@@ -517,6 +568,13 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   for (auto &br : e->ifs)
     if (float_lit_value (br.body))
       res.float_arms = true;
+  if (!as_stmt)
+    {
+      std::vector<Block *> bodies;
+      for (auto &br : e->ifs)
+	bodies.push_back (br.body);
+      res.type = none_branch_option (fc, bodies, expected, res);
+    }
   if (!as_stmt && expected && unalias (expected)->kind != TK_VOID)
     res.type = nullptr;
   lower_if_chain (fc, e, 0, res, as_stmt, as_stmt ? nullptr : expected);
@@ -902,6 +960,13 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   for (auto &br : e->matches)
     if (float_lit_value (br.body))
       res.float_arms = true;
+  if (!as_stmt)
+    {
+      std::vector<Block *> bodies;
+      for (auto &br : e->matches)
+	bodies.push_back (br.body);
+      res.type = none_branch_option (fc, bodies, expected, res);
+    }
   /* Exhaustive matches without else: the last branch needs no test.  */
   bool has_else = false;
   for (auto &br : e->matches)
