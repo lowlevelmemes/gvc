@@ -2740,6 +2740,23 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
       v = deref (v);
       u = unalias (v.type);
     }
+  /* And `s` of a reference formats what it refers to, after `&`, or
+     within a width without it: `&hi`, `[    hi]`.  */
+  else if ((f.type == 's' || f.type == 'S') && u->kind == TK_PTR && u->elem
+	   && unalias (u->elem)->kind != TK_VOID)
+    {
+      v = deref (v);
+      u = unalias (v.type);
+      if (f.width < 0 && !f.width_expr)
+	{
+	  Value inner = to_string (fc, v, loc);
+	  if (!inner.ok ())
+	    return inner;
+	  return Value (build_call_n (rt ("__v_string_concat"), 2,
+				      build_v_string ("&"), inner.t),
+			bt.string);
+	}
+    }
   /* As with the official compiler, a format of an option formats its
      payload, or the zero value for none.  It takes only a width and
      flags, but in a compile-time loop over fields, where it may have a
