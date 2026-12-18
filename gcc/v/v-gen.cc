@@ -456,22 +456,47 @@ typeinfo_decl (VType *t)
 	{
 	  resolve_struct (u);
 	  complete_struct (u);
-	  if (!u->st->fields.empty ())
+	  /* Its fields and, for the interfaces that casts look up at run
+	     time, those of the structs embedded in it, which its own
+	     fields hide.  */
+	  std::vector<std::pair<std::string, tree> > fl;
+	  std::set<std::string> seen;
+	  std::function<void (VType *, tree, int)> add
+	    = [&] (VType *st, tree base, int depth) {
+		for (auto &fi : st->st->fields)
+		  if (seen.insert (fi.name).second)
+		    fl.push_back (std::make_pair
+				    (fi.name, size_binop (PLUS_EXPR, base,
+							  byte_position
+							    (fi.field))));
+		for (auto &fi : st->st->fields)
+		  {
+		    VType *et = unalias (fi.type);
+		    if (fi.is_embed && et->kind == TK_STRUCT && depth < 8)
+		      {
+			resolve_struct (et);
+			complete_struct (et);
+			add (et, size_binop (PLUS_EXPR, base,
+					     byte_position (fi.field)),
+			     depth + 1);
+		      }
+		  }
+	      };
+	  add (u, size_zero_node, 0);
+	  if (!fl.empty ())
 	    {
 	      tree at = build_array_type_nelts (field_entry_type (),
-						u->st->fields.size ());
+						fl.size ());
 	      vec<constructor_elt, va_gc> *ce = NULL;
-	      for (size_t i = 0; i < u->st->fields.size (); i++)
+	      for (size_t i = 0; i < fl.size (); i++)
 		{
-		  auto &fi = u->st->fields[i];
 		  vec<constructor_elt, va_gc> *ee = NULL;
 		  CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (field_entry_type ()),
-					  string_entry (fi.name));
+					  string_entry (fl[i].first));
 		  CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
 							  (field_entry_type ())),
 					  fold_convert (v_int_type (),
-							byte_position
-							  (fi.field)));
+							fl[i].second));
 		  CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 					  build_constructor
 					    (field_entry_type (), ee));
@@ -480,7 +505,7 @@ typeinfo_decl (VType *t)
 	      DECL_INITIAL (arr) = build_constructor (at, ce);
 	      add_global_decl (arr);
 	      fields = build_fold_addr_expr (arr);
-	      nf = u->st->fields.size ();
+	      nf = fl.size ();
 	    }
 	}
     }
