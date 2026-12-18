@@ -523,6 +523,7 @@ Value map_lvalue (FnCtx &fc, Value m, Value key, location_t loc);
 Value array_contains (FnCtx &fc, Value arr, Value elem, location_t loc);
 Value lower_print (FnCtx &fc, Expr *e, int fd, bool nl);
 Value clone_array_deep (Value d, VType *et, VType *type);
+Value implicit_slice_clone (FnCtx &fc, Expr *r, Value v, bool dest_mut);
 extern std::set<Expr *> bound_mut_ref_sites;
 
 /* v-gen.cc */

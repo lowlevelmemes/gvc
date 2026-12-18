@@ -3431,6 +3431,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 			      "reference)");
 		}
 	      v = lower_expr (fc, it->second, f.type);
+	      v = implicit_slice_clone (fc, strip_parens (it->second), v,
+					f.is_mut);
 	      v = convert_to (fc, v, f.type, it->second->loc, "field value");
 	    }
 	}

@@ -3477,6 +3477,26 @@ check_collection_copy (FnCtx &fc, Stmt *s, size_t i, VType *rt, VType *lt)
     error_at (rhs->loc, map_copy);
 }
 
+/* V, the value of R, as a variable or a field that DEST_MUT tells to be
+   mutable gets it: a slice of an array shares the memory of its parent,
+   which, when either is mutable, V copies, with its nested arrays
+   (outside unsafe), as the official compiler does.  */
+
+Value
+implicit_slice_clone (FnCtx &fc, Expr *r, Value v, bool dest_mut)
+{
+  if (!v.ok () || fc.unsafe_depth > 0 || r->kind != E_INDEX || !r->b
+      || r->b->kind != E_RANGE || unalias (v.type)->kind != TK_ARRAY)
+    return v;
+  bool parent_mut = false;
+  if (r->a->kind == E_IDENT)
+    if (LocalVar *pv = fc.lookup_var (r->a->name))
+      parent_mut = pv->is_mut;
+  if (!dest_mut && !parent_mut)
+    return v;
+  return clone_array_deep (v, unalias (v.type)->elem, v.type);
+}
+
 static void
 lower_decl_stmt (FnCtx &fc, Stmt *s)
 {
@@ -3546,25 +3566,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	}
       vals.push_back (v);
     }
-  /* A slice of an array initializing a variable shares the memory of its
-     parent; when either is mutable, V copies it (outside unsafe).  */
   for (size_t i = 0; i < vals.size (); i++)
-    {
-      Expr *r = s->rhs[i];
-      Value &v = vals[i];
-      if (!v.ok () || fc.unsafe_depth > 0 || r->kind != E_INDEX || !r->b
-	  || r->b->kind != E_RANGE || unalias (v.type)->kind != TK_ARRAY)
-	continue;
-      bool parent_mut = false;
-      if (r->a->kind == E_IDENT)
-	if (LocalVar *pv = fc.lookup_var (r->a->name))
-	  parent_mut = pv->is_mut;
-      if (!s->lhs_mut[i] && !parent_mut)
-	continue;
-      v = Value (build_call_n (rt ("__v_array_clone"), 2, v.t,
-			       elem_size_tree (unalias (v.type)->elem)),
-		 v.type);
-    }
+    vals[i] = implicit_slice_clone (fc, s->rhs[i], vals[i], s->lhs_mut[i]);
   if (s->lhs.size () > 1)
     for (auto &v : vals)
       if (v.ok () && !TREE_CONSTANT (v.t))
