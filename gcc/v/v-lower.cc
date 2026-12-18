@@ -1448,6 +1448,18 @@ collect_bound_mut_refs (FnInfo *f, std::set<std::string> &heap)
       }
 }
 
+Expr *
+array_header_cast_arg (Expr *e)
+{
+  if (!e || e->kind != E_PREFIX || e->op != T_AMP || !e->a)
+    return nullptr;
+  Expr *c = e->a;
+  if (c->kind != E_CALL || c->args.size () != 1 || !c->a
+      || c->a->kind != E_TYPE || !c->a->type || c->a->type->kind != TR_ARRAY)
+    return nullptr;
+  return c->args[0];
+}
+
 static void
 collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
 {
@@ -1456,6 +1468,8 @@ collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
   if (e->kind == E_PREFIX && e->op == T_AMP && e->a)
     {
       Expr *x = e->a;
+      if (Expr *ha = array_header_cast_arg (e))
+	x = ha;
       while (x && (x->kind == E_PAREN))
 	x = x->a;
       if (x && x->kind == E_IDENT && x->targs.empty ())
@@ -3412,6 +3426,8 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
       || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
     return;
   Expr *root = rhs->a;
+  if (Expr *ha = array_header_cast_arg (rhs))
+    root = ha;
   while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
 		  || root->kind == E_INDEX))
     root = root->a;

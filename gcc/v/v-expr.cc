@@ -5407,6 +5407,24 @@ warn_invalid_enum_cast (FnCtx &fc, VType *e, Expr *arg, location_t loc)
 		type_name (e).c_str ());
 }
 
+/* V, the value of ARG of a cast to a reference to T, as the cast takes
+   it: as with the official compiler, `&u8(&a)` of a dynamic array A, to a
+   reference to anything but an array, refers to its elements.  A
+   reference to an array as such, and `&[]u8(&a)`, keep its address.  */
+
+static Value
+array_cast_source (FnCtx &fc, VType *t, Value v, Expr *arg)
+{
+  Expr *sa = strip_parens (arg);
+  VType *vu = unalias (v.type);
+  if (unalias (t)->kind == TK_ARRAY || sa->kind != E_PREFIX
+      || sa->op != T_AMP || vu->kind != TK_PTR || !vu->elem
+      || unalias (vu->elem)->kind != TK_ARRAY)
+    return v;
+  tree hdr = build_simple_mem_ref (save_to_tmp (fc, v.t));
+  return Value (arr_field (hdr, "data"), bt.voidptr);
+}
+
 /* Whether E is a type conversion, T(x) or &T(x).  */
 
 static bool
@@ -6125,6 +6143,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	      Value v = lower_expr (fc, y->args[0]);
 	      if (!v.ok ())
 		return v;
+	      v = array_cast_source (fc, ptr_to (t), v, y->args[0]);
 	      if (is_ptr_like (v.type) || is_integer (v.type)
 		  || v.type->kind == TK_NIL)
 		{
@@ -6164,7 +6183,9 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    if (is_type_expr (fc, x->a, &t) && t
 		&& unalias (t)->kind != TK_SUM && unalias (t)->kind != TK_IFACE)
 	      {
-		Value v = lower_expr (fc, x->args[0]);
+		Value v = lower_expr (fc, array_header_cast_arg (e)
+					  ? strip_parens (x->args[0])
+					  : x->args[0]);
 		if (!v.ok ())
 		  return v;
 		VType *pt = ptr_to (t);
@@ -6189,6 +6210,24 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		   refers to what it holds.  */
 		if (v.lvalue && v.mut_ref && unalias (v.type) == unalias (t))
 		  return Value (fold_convert (gcc_type (pt), addr_of (fc, v)), pt);
+		/* `&[]u8(a)` of an array A that is a place, also through an
+		   alias, refers to it, as V's documentation has it; another
+		   array, as the value of an if or a match, and `&Alias(a)`,
+		   are copied, as with the official compiler, also outside
+		   unsafe code.  */
+		VType *avu = unalias (v.type);
+		if (avu->kind == TK_ARRAY && unalias (t)->kind == TK_ARRAY
+		    && avu->elem && unalias (t)->elem
+		    && unalias (avu->elem) == unalias (unalias (t)->elem))
+		  {
+		    if (array_header_cast_arg (e) && v.lvalue)
+		      return Value (fold_convert (gcc_type (pt),
+						  addr_of (fc, v)), pt);
+		    Value c = convert_to (fc, v, t, x->loc);
+		    if (!c.ok ())
+		      return c;
+		    return heap_box (fc, c);
+		  }
 		if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
 		  return error_value ();
 		/* &Variant(p) of a reference P to a sum refers to the value of
@@ -6208,6 +6247,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 						  build_fold_addr_expr (pl)),
 				    pt);
 		  }
+		v = array_cast_source (fc, t, v, x->args[0]);
 		if (is_ptr_like (v.type) || is_integer (v.type)
 		    || v.type->kind == TK_NIL)
 		  return Value (fold_convert (gcc_type (pt),
