@@ -964,7 +964,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 				f->decl->generic_params.end (),
 				f->decl->sig.params[i].type->name)
 		     != f->decl->generic_params.end ();
-	      if (generic_param && unalias (pv.type)->kind == TK_PTR
+	      /* As with the official compiler, `mut &p` of a reference P
+		 passes P's own storage, which the callee may rebind.  */
+	      if ((generic_param || unalias (pt)->kind == TK_PTR)
+		  && unalias (pv.type)->kind == TK_PTR
 		  && unalias (unalias (pv.type)->elem) == unalias (pt))
 		{
 		  vec_safe_push (av, pv.t);
