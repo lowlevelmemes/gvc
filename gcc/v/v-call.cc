@@ -3831,6 +3831,9 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
       if ((name == "contains" || name == "index" || name == "last_index")
 	  && args.size () == 1)
 	{
+	  /* The array first, as with the official compiler.  */
+	  if (TREE_SIDE_EFFECTS (r.t))
+	    r = stable_array (fc, r);
 	  Value x = lower_expr (fc, args[0], et);
 	  x = convert_to (fc, x, et, args[0]->loc);
 	  if (!x.ok ())
