@@ -4080,6 +4080,11 @@ Parser::parse_comptime_expr ()
   next (); /* $ */
   if (at (K_IF))
     return parse_if_expr (true);
+  /* `$typeof(x)`, `$sizeof(x)`, `$isreftype(x)`, `$__offsetof(T, f)` and
+     `$dump(x)`: the same as without `$`, as with the official compiler.  */
+  if (at (K_TYPEOF) || at (K_SIZEOF) || at (K_ISREFTYPE) || at (K_OFFSETOF)
+      || at (K_DUMP))
+    return parse_primary ();
   if (at (K_MATCH))
     {
       /* A compile-time match as a compile-time if.  */
