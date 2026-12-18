@@ -124,22 +124,23 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
   a->element_size = esize;
 }
 
-/* array.free(): frees the elements of an array, unless they belong to
-   another one, as a slice's do, and leaves it empty.  As in the official
-   builtin module, an F_NOFREE array is left as it is.  */
+/* array.free(): frees the elements of an array and leaves it empty.  As
+   in the official builtin module, an F_NOFREE array, or a slice, whose
+   elements belong to another array, is left as it is.  */
 
 void
 __v_array_free (v_array *a)
 {
-  if (a->flags & F_NOFREE)
+  /* As with the official compiler, a slice, which only borrows the
+     storage of another array, is left as it is.  */
+  if (a->flags & (F_NOFREE | F_SLICE))
     return;
-  if (a->data && !(a->flags & F_SLICE))
+  if (a->data)
     __v_free (a->data);
   a->data = 0;
   a->offset = 0;
   a->len = 0;
   a->cap = 0;
-  a->flags &= ~F_SLICE;
 }
 
 void
