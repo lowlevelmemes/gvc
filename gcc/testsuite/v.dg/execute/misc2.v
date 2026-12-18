@@ -70,9 +70,9 @@ fn main() {
 	println(@MOD)
 	println(@LINE)
 	println(@FILE.ends_with('misc2.v'))
-	println(@OS)
-	$if linux {
-		println('on linux')
+	println(@OS.len > 0)
+	$if linux || macos || bsd {
+		println('on unix')
 	}
 	os_name := $if windows { 'Windows' } $else { 'UNIX' }
 	println(os_name)

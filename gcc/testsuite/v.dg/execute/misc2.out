@@ -26,8 +26,8 @@ main
 main
 71
 true
-linux
-on linux
+true
+on unix
 UNIX
 not debug
 1024
