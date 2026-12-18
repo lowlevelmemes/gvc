@@ -1365,6 +1365,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_OPTION:
       if (f->kind == TK_NONE)
 	return option_none (to);
+      /* As with the official compiler, options of a type under another
+	 alias are the same, as they are laid out alike.  */
+      if (f->kind == TK_OPTION && f->elem && t->elem
+	  && unalias (f->elem) == unalias (t->elem))
+	{
+	  tree ft_ = TREE_TYPE (v.t);
+	  if (TYPE_MAIN_VARIANT (ft_) == TYPE_MAIN_VARIANT (gt))
+	    return Value (v.t, to);
+	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	}
       if (f->kind == TK_OPTION)
 	break;
       if (f->kind == TK_IFACE && f == unalias (bt.ierror)
@@ -1372,6 +1382,14 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return result_error (fc, v, to, loc);
       return wrap_option (fc, v, to, loc);
     case TK_RESULT:
+      if (f->kind == TK_RESULT && f->elem && t->elem
+	  && unalias (f->elem) == unalias (t->elem))
+	{
+	  tree ft_ = TREE_TYPE (v.t);
+	  if (TYPE_MAIN_VARIANT (ft_) == TYPE_MAIN_VARIANT (gt))
+	    return Value (v.t, to);
+	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	}
       if (f->kind == TK_RESULT)
 	break;
       if (f->kind == TK_NONE)
