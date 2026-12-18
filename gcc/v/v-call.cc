@@ -1875,6 +1875,15 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  || !type_has_generic (ps[i]))
 		continue;
 	      VType *pt = unalias (ps[i]);
+	      /* A function literal for a parameter of a type parameter: the
+		 type of the literal, which needs no other.  */
+	      if (pt->kind == TK_GENERIC && a->kind == E_FN_LIT
+		  && a->fn->generic_params.empty ())
+		{
+		  if (VType *at = fn_arg_type (fc, a, nullptr))
+		    unify (pt, at, inferred);
+		  continue;
+		}
 	      VType *want = unalias (substitute (pt, inferred));
 	      if (pt->kind != TK_FN || want->kind != TK_FN)
 		continue;
