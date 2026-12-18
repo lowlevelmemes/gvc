@@ -5977,6 +5977,13 @@ static Value
 lower_sizeof (FnCtx &fc, Expr *e)
 {
   VType *t = nullptr;
+  /* As with the official compiler, sizeof(c'...') is that of the C
+     string's bytes, its terminating zero included.  */
+  if (!e->type && e->a && strip_parens (e->a)->kind == E_STRING
+      && strip_parens (e->a)->str_kind == 'c')
+    return Value (build_int_cst (gcc_type (bt.u32),
+				 strip_parens (e->a)->name.size () + 1),
+		  bt.u32);
   if (e->type)
     t = fc.resolve (e->type);
   else
