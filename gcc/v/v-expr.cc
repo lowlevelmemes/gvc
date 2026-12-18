@@ -4333,6 +4333,19 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	  return call_method_value (fc, ov, base, args, loc);
 	}
     }
+  /* A reference given to a `mut` parameter of a struct makes the
+     parameter refer to what it refers to, as with the official compiler,
+     rather than changing the caller's struct.  */
+  if (lhs->kind == E_IDENT)
+    if (LocalVar *plv = fc.lookup_var (lhs->name))
+      if (plv->is_param && plv->is_mut && plv->is_ref && !plv->captured
+	  && plv->type && unalias (plv->type)->kind == TK_STRUCT
+	  && unalias (rhs.type)->kind == TK_PTR
+	  && unalias (unalias (rhs.type)->elem) == unalias (plv->type)
+	  && TREE_CODE (TREE_TYPE (plv->decl)) == POINTER_TYPE)
+	return Value (build2 (MODIFY_EXPR, TREE_TYPE (plv->decl), plv->decl,
+			      fold_convert (TREE_TYPE (plv->decl), rhs.t)),
+		      bt.void_);
   /* Assigning to what a smart cast narrows, as in `match x { A { x =
      x.next } }`, replaces the whole value, as with the official
      compiler.  */
