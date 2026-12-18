@@ -2239,6 +2239,52 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
   v = default_literal (v);
   VType *t = v.type;
   VType *u = unalias (t);
+  /* In a branch of several variants of a sum, the value prints as the
+     variant that it holds, as with the official compiler.  */
+  std::string vpath;
+  const std::vector<int> *vset
+    = u->kind == TK_SUM && v.src && expr_path (strip_parens (v.src), vpath)
+      ? fc.find_variant_set (vpath) : nullptr;
+  if (vset && vset->size () > 1)
+    {
+      const std::vector<VType *> &vs = sum_variants (u);
+      tree s = v.lvalue ? v.t : save_to_tmp (fc, v.t);
+      tree res = fc.tmp (gcc_type (bt.string));
+      Value whole (s, t);
+      whole.lvalue = v.lvalue;
+      fc.push_stmts ();
+      Value w = to_string (fc, whole, loc, quote, indent);
+      if (!w.ok ())
+	{
+	  fc.pop_stmts ();
+	  return w;
+	}
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, w.t));
+      tree sw = fc.pop_stmts ();
+      for (size_t n = vset->size (); n-- > 0;)
+	{
+	  int i = (*vset)[n];
+	  if (i < 0 || (size_t) i >= vs.size () || !vs[i])
+	    continue;
+	  Value pv (v_sum_payload (s, u, i), vs[i]);
+	  pv.lvalue = true;
+	  fc.push_stmts ();
+	  Value c = to_string (fc, pv, loc, quote, indent);
+	  if (!c.ok ())
+	    {
+	      fc.pop_stmts ();
+	      return c;
+	    }
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, c.t));
+	  tree body = fc.pop_stmts ();
+	  sw = build3 (COND_EXPR, void_type_node,
+		       build2 (EQ_EXPR, boolean_type_node, v_sum_tag (s),
+			       build_int_cst (unsigned_type_node, i)),
+		       body, sw);
+	}
+      fc.add (sw);
+      return Value (res, bt.string);
+    }
   FnInfo *custom = nullptr;
   if (bt.ierror && u == unalias (bt.ierror) && !has_custom_str (t, &custom))
     {

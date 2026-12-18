@@ -6470,6 +6470,7 @@ lower_dump (FnCtx &fc, Expr *e)
   tree val = save_to_tmp (fc, v.t);
   Value vv (val, v.type);
   vv.lvalue = DECL_P (val);
+  vv.src = v.src;
   tree text = dump_text (fc, vv, e->loc);
   if (!text)
     return error_value ();
