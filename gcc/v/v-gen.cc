@@ -910,6 +910,15 @@ gen_str_body (tree decl, VType *t)
 		       bool quote_rune = true) -> tree {
     return elem_str_at (v, deeper ? next_ind : pi, quote_rune);
   };
+  /* The payload of an option, where, as with the official compiler, an
+     interface that declares str() keeps its name: Option(Nested(x)).  */
+  auto payload_str = [&] (Value v) -> tree {
+    VType *pu = unalias (v.type);
+    if (pu->kind == TK_IFACE && pu != unalias (bt.ierror)
+	&& iface_declares_str (pu))
+      return build_call_n (str_fn_decl (v.type), 2, v.t, pi);
+    return elem_str (v, false, false);
+  };
   /* An element of an array or a map, where, as with the official
      compiler, a null reference shows as NIL_TEXT.  */
   auto container_elem_str = [&] (Value el, const std::string &nil_text)
@@ -1277,8 +1286,8 @@ gen_str_body (tree decl, VType *t)
 	    /* A reference already being printed is a cycle.  */
 	    tree vp = fold_convert (ptr_type_node, p);
 	    fc.push_stmts ();
-	    set (cat (cat (build_v_string ("&Option("),
-			   elem_str (d, false, false)), build_v_string (")")));
+	    set (cat (cat (build_v_string ("&Option("), payload_str (d)),
+		      build_v_string (")")));
 	    fc.add (build_call_n (rt ("__v_str_leave"), 1, vp));
 	    tree print = fc.pop_stmts ();
 	    fc.push_stmts ();
@@ -1302,7 +1311,7 @@ gen_str_body (tree decl, VType *t)
 	    Value d (component (px, "data"), u->elem);
 	    d.lvalue = true;
 	    set (cat (cat (build_v_string (std::string (kind) + "("),
-			   elem_str (d, false, false)), build_v_string (")")));
+			   payload_str (d)), build_v_string (")")));
 	  }
 	tree okb = fc.pop_stmts ();
 	fc.push_stmts ();

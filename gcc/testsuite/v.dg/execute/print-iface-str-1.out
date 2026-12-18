@@ -1,0 +1,21 @@
+Holder{
+    a: x
+    b: Option(Nested(x))
+    c: [x]
+    d: {'k': x}
+    e: [Option(Nested(x)), Option(none)]
+}
+[Option(Nested(x))]
+{'k': Option(Nested(x))}
+&Nested(x)
+&Plain(y)
+&Nested(x) &Plain(y)
+[&x]
+[&Plain(y)]
+H{
+    a: &x
+    b: &Plain(y)
+}
+&Option(Nested(x))
+Option(Plain(y))
+&&x

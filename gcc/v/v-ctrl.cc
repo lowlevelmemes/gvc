@@ -1662,6 +1662,24 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 			    some));
 	    return Value (res, bt.string);
 	  }
+	if (depth == 1 && e->kind == TK_IFACE && u->elem == e)
+	  {
+	    /* As the official compiler: `&` and the interface value with
+	       its name, &Nested(x), also where it declares str().  */
+	    tree p = save_to_tmp (fc, v.t);
+	    tree s = build_call_n (str_fn_decl (e), 2,
+				   build_simple_mem_ref (p),
+				   build_int_cst (integer_type_node, indent));
+	    return Value (build3 (COND_EXPR, gcc_string_type (),
+				  build2 (EQ_EXPR, boolean_type_node, p,
+					  null_pointer_node),
+				  build_v_string ("&nil"),
+				  build_call_n (rt ("__v_string_concat"), 2,
+						build_v_string ("&"), s)),
+			  bt.string);
+	  }
+	if (base->kind == TK_IFACE)
+	  aggregate = true;
 	if (aggregate || deeper)
 	  {
 	    tree fn = str_fn_decl (t);
