@@ -8188,7 +8188,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	/* Arrays: a << b appends.  */
 	if (e->op == T_SHL)
 	  {
-	    VType *lt = expr_static_type (fc, e->a);
+	    /* Also in parentheses, as `(*p) << x`.  */
+	    VType *lt = expr_static_type (fc, strip_parens (e->a));
 	    if (lt && (unalias (lt)->kind == TK_ARRAY
 		       || (unalias (lt)->kind == TK_PTR
 			   && unalias (unalias (lt)->elem)->kind == TK_ARRAY)))
@@ -8196,7 +8197,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		/* An array in a map or in an array is resolved after the
 		   value, which can change where it is, as with the official
 		   compiler, but for its indexes.  */
-		Expr *target = e->a;
+		Expr *target = strip_parens (e->a);
 		bool late = late_place_p (fc, target, e->b);
 		tree arr_stmts = NULL_TREE;
 		if (late)
