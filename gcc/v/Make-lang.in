@@ -64,6 +64,7 @@ V_OBJS = \
    v/v-comptime.o \
    v/v-ctfe.o \
    v/v-typefn.o \
+   v/v-reflect.o \
    v/v-asm.o \
    v/v-tmpl.o \
    v/v-ctrans.o \

@@ -470,6 +470,10 @@ void begin_recover (FnCtx &fc, Block *body);
 /* Whether the block B registers defer(fn) blocks, and the code BODY of a
    function that does with those that run when it returns.  */
 bool registers_fn_defers (Block *b);
+/* The attributes AS as reflection at run time has them.  */
+Attrs legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas = false);
+/* The functions that fill the tables of the module v.reflection.  */
+std::vector<tree> reflection_table_functions ();
 tree finish_fn_defers (FnCtx &fc, tree body);
 tree finish_recover (FnCtx &fc, tree body, VType *ret);
 Value lower_block_value (FnCtx &fc, Block *b, VType *expected,

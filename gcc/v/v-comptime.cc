@@ -1224,8 +1224,8 @@ attr_is_schema (FnCtx &fc, Expr *e)
    its other arguments, in order: `name_key` for a named one and `name_N`
    for the Nth positional one after the first.  */
 
-static Attrs
-legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas = false)
+Attrs
+legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas)
 {
   Attrs out;
   for (auto &a : as)

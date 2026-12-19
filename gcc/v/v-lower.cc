@@ -7652,6 +7652,9 @@ static void
 emit_module_init (Module *m)
 {
   tree fndecl = module_init_decl (m);
+  std::vector<tree> tables;
+  if (m == comp.current && (m->path == "main" || flag_v_test))
+    tables = reflection_table_functions ();
   FnCtx fc;
   fc.in_init = true;
   fc.mod = m;
@@ -7677,6 +7680,8 @@ emit_module_init (Module *m)
   for (auto *d : m->deps)
     if (d != m)
       fc.add (build_module_init_call (d));
+  for (tree t : tables)
+    fc.add (build_call_n (t, 0));
   ConstOrder order (m);
   /* A compile-time evaluation helper initializes only the constants that
      its code uses.  */
