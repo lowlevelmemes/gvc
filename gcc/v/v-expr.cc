@@ -2567,7 +2567,8 @@ local_value (FnCtx &fc, LocalVar *lv)
       Value r (build_simple_mem_ref (lv->decl), lv->type);
       r.lvalue = true;
       r.is_mut = lv->is_mut;
-      r.mut_ref = lv->is_mut_param;
+      /* So is the capture of one by a closure, which refers to it.  */
+      r.mut_ref = lv->is_mut_param || lv->captured_ref;
       r.ref_param = lv->ref_param;
       return r;
     }
@@ -3851,7 +3852,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	}
       /* As the official compiler, the name of a mutable parameter's or
-	 receiver's type is that of a reference to it, which it is.  */
+	 receiver's type is that of a reference to it, which it is, also in
+	 a closure that captures it.  */
       if (e->name == "name" && a->a && a->a->kind == E_IDENT)
 	if (LocalVar *lv = fc.lookup_var (a->a->name))
 	  {
@@ -3861,7 +3863,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 		&& t->elem)
 	      return Value (build_v_string ("?" + ptr_to (t->elem)->name),
 			    bt.string);
-	    if (lv->is_mut_param && lv->is_param)
+	    if ((lv->is_mut_param && lv->is_param) || lv->captured_ref)
 	      t = ptr_to (t);
 	    /* And that of a shared variable is `shared T`, `shared &T`
 	       when it was made with a reference.  */
@@ -8062,13 +8064,13 @@ lower_dump (FnCtx &fc, Expr *e)
   if (!text)
     return error_value ();
   Value s (text, bt.string);
-  /* As the official compiler, a mutable parameter or receiver, and a
-     shared variable, which refer to a value elsewhere, show as `&` and
-     that value.  */
+  /* As the official compiler, a mutable parameter or receiver, also in a
+     closure that captures it, and a shared variable, which refer to a
+     value elsewhere, show as `&` and that value.  */
   if (e->a->kind == E_IDENT)
     if (LocalVar *lv = fc.lookup_var (e->a->name))
       if ((lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
-	  || lv->is_shared)
+	  || lv->captured_ref || lv->is_shared)
 	s.t = build_call_n (rt ("__v_string_concat"), 2,
 			    build_v_string ("&"), s.t);
   std::string file = loc_file (e->loc);

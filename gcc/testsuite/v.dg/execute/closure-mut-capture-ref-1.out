@@ -1,0 +1,13 @@
+10
+V
+10
+V
+10
+[closure-mut-capture-ref-1.v:37] v: &V{
+    n: 10
+}
+&V
+[closure-mut-capture-ref-1.v:44] v: &V{
+    n: 10
+}
+&V
