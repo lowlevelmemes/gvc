@@ -4340,7 +4340,27 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
       return error_value ();
     }
   if (e->b && e->b->kind == E_RANGE)
-    return lower_slice (fc, base, e->b, e->flag, e->loc);
+    {
+      /* A slice as a place, whose elements are written to, as in
+	 `a[1..][0] = x`, refers to the array, as V's documentation has it,
+	 which may be written to as much as the array.  */
+      if (want_lvalue)
+	{
+	  bool saved = fc.slice_view;
+	  fc.slice_view = true;
+	  Value v = lower_slice (fc, base, e->b, e->flag, e->loc);
+	  fc.slice_view = saved;
+	  if (!v.ok ())
+	    return v;
+	  tree tmp = fc.tmp (TREE_TYPE (v.t));
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, v.t));
+	  Value r (tmp, v.type);
+	  r.lvalue = true;
+	  r.is_mut = base.is_mut;
+	  return r;
+	}
+      return lower_slice (fc, base, e->b, e->flag, e->loc);
+    }
   /* Operator overloading [] on structs and aliases.  */
   if (t->kind == TK_STRUCT || base.type->kind == TK_ALIAS)
     {
