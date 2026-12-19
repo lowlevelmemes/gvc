@@ -2089,9 +2089,10 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       if (call && !call->targs.empty ())
 	{
 	  /* As with the official V compiler, an explicit type argument is
-	     no option or result type.  */
+	     no option or result type, but for one of a function.  */
 	  for (auto *t : call->targs)
-	    if (t && (t->kind == TR_OPTION || t->kind == TR_RESULT))
+	    if (t && (t->kind == TR_OPTION || t->kind == TR_RESULT)
+		&& !(t->elem && t->elem->kind == TR_FN))
 	      {
 		error_at (t->loc, "cannot use Option type name as concrete "
 				  "type");
