@@ -685,6 +685,59 @@ layout_edges (VType *u, std::vector<LayoutEdge> &out)
     }
 }
 
+/* The C struct whose storage a value of T holds and whose layout is not
+   known, as no C header gives it: one that the program does not declare, or
+   without its fields.  Null without one.  */
+
+static VType *
+c_struct_without_layout (VType *t, int depth = 0)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || depth > 8)
+    return nullptr;
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      if (!u->is_c || !u->st)
+	return nullptr;
+      if (!u->decl)
+	return u;
+      if (static_cast<StructDecl *> (u->decl)->fields.empty ())
+	return find_attr (u->decl->attrs, "size") ? nullptr : u;
+      resolve_struct (u);
+      for (auto &f : u->st->fields)
+	if (VType *c = c_struct_without_layout (f.type, depth + 1))
+	  return c;
+      return nullptr;
+    case TK_FIXED: case TK_OPTION: case TK_RESULT: case TK_ARRAY:
+      return c_struct_without_layout (u->elem, depth + 1);
+    default:
+      return nullptr;
+    }
+}
+
+/* Whether a value of T would hold a C struct whose layout is not known,
+   which the code at LOC then cannot have: an error, once for each place.  */
+
+bool
+unknown_c_layout (VType *t, location_t loc)
+{
+  VType *c = c_struct_without_layout (t);
+  if (!c)
+    return false;
+  static std::set<std::pair<location_t, VType *> > reported;
+  if (!reported.insert (std::make_pair (loc, c)).second)
+    return true;
+  if (c->decl)
+    error_at (loc, "%qs is declared without fields, so that only references "
+		   "to it can be used, as no C header gives its size",
+	      c->name.c_str ());
+  else
+    error_at (loc, "unknown type %qs; declare it with its fields, as no C "
+		   "header gives them", c->name.c_str ());
+  return true;
+}
+
 static std::set<VType *> layout_checked;
 
 static bool

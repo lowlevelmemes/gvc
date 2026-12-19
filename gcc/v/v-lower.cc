@@ -6759,6 +6759,8 @@ resolve_global (GlobalInfo *g)
     }
   else
     g->type = bt.err;
+  if (!g->is_c_extern && unknown_c_layout (g->type, gd->loc))
+    g->type = bt.err;
   if (is_error (g->type))
     return;
   if (g->type->kind == TK_SHARED)

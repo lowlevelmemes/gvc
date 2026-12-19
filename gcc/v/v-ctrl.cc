@@ -4158,6 +4158,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       return error_value ();
     }
   VType *u = unalias (t);
+  if (unknown_c_layout (u, e->loc))
+    return error_value ();
   /* The literal for the type that a reference or an option holds, rather
      than for the type that it names.  */
   auto inner = [&] (VType *it) {
@@ -4938,6 +4940,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       return error_value ();
     }
   VType *et = u->elem;
+  if (unknown_c_layout (et, e->loc))
+    return error_value ();
   if (!init_e && (u->kind == TK_FIXED ? u->len > 0 : len_e != nullptr)
       && !check_null_elements (fc, et, u->kind == TK_FIXED, e->loc))
     return error_value ();

@@ -3392,9 +3392,13 @@ resolve_struct (VType *t)
       FieldInfo fi;
       fi.name = fd.name;
       fi.type = resolve_type (fd.type, ctx);
+      if (!t->is_c && unknown_c_layout (fi.type, fd.loc))
+	fi.type = bt.err;
       fi.def = fd.def;
       fi.is_pub = fd.is_pub;
-      fi.is_mut = fd.is_mut;
+      /* Those of C are as mutable as the value, as with the official
+	 compiler.  */
+      fi.is_mut = fd.is_mut || t->is_c;
       /* The fields of an anonymous struct or union are public and
 	 mutable, as with the official compiler, as those of the anonymous
 	 struct that a literal makes are.  */

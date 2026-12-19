@@ -2584,6 +2584,14 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       fc.last_instance = inst;
     }
   resolve_fn (f);
+  if (f->is_c)
+    {
+      if (f->ret && unknown_c_layout (f->ret, loc))
+	return error_value ();
+      for (VType *p : f->params)
+	if (p && unknown_c_layout (p, loc))
+	  return error_value ();
+    }
   before_vinit_check_call (fc, f, loc);
   check_unsafe_call (fc, f, loc);
   tree fndecl = get_fn_decl (f);

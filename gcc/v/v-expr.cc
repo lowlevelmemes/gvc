@@ -8063,6 +8063,8 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		      v.type->name.c_str ());
 	    return error_value ();
 	  }
+	if (unknown_c_layout (t->elem, e->loc))
+	  return error_value ();
 	Value r = deref (v);
 	return apply_smartcast (fc, e, r);
       }
@@ -9276,7 +9278,7 @@ lower_sizeof (FnCtx &fc, Expr *e)
 	  t = default_literal (v).type;
 	}
     }
-  if (is_error (t))
+  if (is_error (t) || unknown_c_layout (t, e->loc))
     return error_value ();
   tree gt = gcc_type (t);
   tree sz = gt == void_type_node ? size_zero_node : TYPE_SIZE_UNIT (gt);

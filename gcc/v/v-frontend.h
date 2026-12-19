@@ -248,6 +248,7 @@ bool atomic_type_ok (VType *t);
 void mark_atomic_decl (tree decl, bool heap);
 /* The layout of a struct type, completing it if needed.  */
 void complete_struct (VType *t);
+bool unknown_c_layout (VType *t, location_t loc);
 tree field_decl (VType *t, const std::string &name);
 tree gcc_string_type ();
 tree gcc_array_type ();
