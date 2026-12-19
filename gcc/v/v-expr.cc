@@ -7997,6 +7997,21 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 Value
 auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs)
 {
+  /* `*v = 2` of a `mut value T` whose T is a reference to an int assigns
+     what the reference refers to, as with the official compiler.  */
+  if (rhs && lv.ok () && lhs->kind == E_PREFIX && lhs->op == T_STAR
+      && lhs->a->kind == E_IDENT && unalias (lv.type)->kind == TK_PTR)
+    if (LocalVar *gv = fc.lookup_var (lhs->a->name))
+      {
+	VType *ur = unalias (rhs);
+	if (gv->is_generic_mut && ur->kind != TK_PTR && ur->kind != TK_NIL
+	    && ur->kind != TK_VOIDPTR)
+	  {
+	    Value d = deref (lv);
+	    d.is_mut = true;
+	    return d;
+	  }
+      }
   if (!lv.ok () || lhs->kind != E_IDENT || unalias (lv.type)->kind != TK_PTR)
     return lv;
   LocalVar *v = fc.lookup_var (lhs->name);

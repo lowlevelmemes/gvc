@@ -2242,7 +2242,13 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		      && args[i]->kind != E_SPREAD)
 		    pt = unalias (pt)->elem;
 		  VType *at = v.type;
-		  if (mut_generic && unalias (at)->kind == TK_PTR)
+		  /* A `mut value T` parameter that is passed on keeps its T,
+		     a reference too, as with the official compiler.  */
+		  Expr *ma = strip_parens (a);
+		  LocalVar *mlv = ma->kind == E_IDENT
+				  ? fc.lookup_var (ma->name) : nullptr;
+		  if (mut_generic && unalias (at)->kind == TK_PTR
+		      && !(mlv && mlv->is_generic_mut))
 		    {
 		      deref_muts.push_back (std::make_pair (pt,
 							    unalias (at)->elem));
