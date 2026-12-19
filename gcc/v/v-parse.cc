@@ -219,6 +219,7 @@ private:
   Expr *comptime_match_cond (Expr *subject, MatchBranch &br);
   void skip_braced ();
   bool keyword_call_p () const;
+  bool shared_name_p () const;
   bool typed_fixed_lit_ahead ();
   Expr *parse_typed_fixed_lit ();
   Expr *parse_select_expr ();
@@ -2191,6 +2192,38 @@ Parser::keyword_call_p () const
 	    == (size_t) LOCATION_COLUMN (k.loc) + len;
 }
 
+/* Whether the `shared` at the current token is the name of something,
+   as the official compiler takes it where what follows it cannot be what
+   is shared: `shared := 3`, `[shared, x]`, `shared * 2`.  */
+
+bool
+Parser::shared_name_p () const
+{
+  if (toks_[pos_].kind != K_SHARED || pos_ + 1 >= toks_.size ())
+    return false;
+  const Token &n = toks_[pos_ + 1];
+  if (n.nl_before)
+    return true;
+  switch (n.kind)
+    {
+    case T_EOF: case T_DECL_ASSIGN: case T_ASSIGN: case T_COMMA:
+    case T_RPAREN: case T_RBRACKET: case T_RBRACE: case T_DOT: case T_SEMI:
+    case T_PLUS: case T_MINUS: case T_STAR: case T_SLASH: case T_PERCENT:
+    case T_POW: case T_PIPE: case T_CARET: case T_SHL: case T_SHR:
+    case T_USHR: case T_AND: case T_OR: case T_EQ: case T_NE: case T_LT:
+    case T_LE: case T_GT: case T_GE: case T_PLUS_ASSIGN:
+    case T_MINUS_ASSIGN: case T_STAR_ASSIGN: case T_SLASH_ASSIGN:
+    case T_PERCENT_ASSIGN: case T_POW_ASSIGN: case T_AMP_ASSIGN:
+    case T_PIPE_ASSIGN: case T_CARET_ASSIGN: case T_SHL_ASSIGN:
+    case T_SHR_ASSIGN: case T_USHR_ASSIGN: case T_AND_ASSIGN:
+    case T_OR_ASSIGN: case T_INC: case T_DEC: case K_IN: case T_NOT_IN:
+    case K_IS: case T_NOT_IS: case K_AS: case K_OR:
+      return true;
+    default:
+      return false;
+    }
+}
+
 bool
 Parser::looks_like_for_in () const
 {
@@ -2351,6 +2384,8 @@ Parser::parse_for ()
 Stmt *
 Parser::parse_simple_stmt ()
 {
+  if (shared_name_p ())
+    toks_[pos_].kind = T_NAME;
   location_t l = loc ();
   std::vector<Expr *> lhs;
   std::vector<bool> muts;
@@ -3503,7 +3538,7 @@ Parser::parse_call_args (Expr *call)
 	  next ();
 	  m = true;
 	}
-      else if (at (K_SHARED))
+      else if (at (K_SHARED) && !shared_name_p ())
 	{
 	  next ();
 	  sh = true;
@@ -4593,6 +4628,12 @@ Parser::parse_primary ()
 	return parse_struct_init (t, l);
       }
     case K_SHARED:
+      if (shared_name_p ())
+	{
+	  toks_[pos_].kind = T_NAME;
+	  return parse_primary ();
+	}
+      /* Fall through.  */
     case K_ATOMIC:
       {
 	TypeRef *t = parse_type ();
