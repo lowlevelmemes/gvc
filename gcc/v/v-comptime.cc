@@ -2441,6 +2441,22 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
 	  s->loc = e->loc;
 	  return lower_expr (fc, s, expected);
 	}
+      /* obj.$(method.name) and obj.$(method), the method as a value.  */
+      Expr *by = e->b;
+      while (by && by->kind == E_PAREN)
+	by = by->a;
+      if (by && by->kind == E_SELECTOR && by->name == "name")
+	by = by->a;
+      if (by && by->kind == E_IDENT && fc.ct.count (by->name)
+	  && fc.ct[by->name].kind == "method")
+	{
+	  Expr *s = new Expr ();
+	  s->kind = E_SELECTOR;
+	  s->a = e->a;
+	  s->name = fc.ct[by->name].str;
+	  s->loc = e->loc;
+	  return lower_expr (fc, s, expected);
+	}
       Value obj = lower_lvalue (fc, e->a);
       if (!obj.ok ())
 	return obj;
