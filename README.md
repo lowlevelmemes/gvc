@@ -176,9 +176,9 @@ official compiler leaves some of those references dangling.
   for pointers, integers assigned to enums through reflection, and
   variables of nested `unsafe` blocks that shadow others.
 
-## Strictly conforming mode
+## Issue-compatible mode
 
-`-fv-strictly-conforming`, off by default, makes gvc accept and refuse
+`-fv-issue-compatible`, off by default, makes gvc accept and refuse
 programs as the official compiler does, as closely as it can, for code
 written for it. The stricter rules give the official compiler's warning or
 note, if any, instead of an error; the other deliberate differences take

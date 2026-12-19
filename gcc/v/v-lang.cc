@@ -422,7 +422,7 @@ v_langhook_post_options (const char **pfilename ATTRIBUTE_UNUSED)
   if (vfe::opts.freestanding && !global_options_set.x_flag_exceptions)
     flag_exceptions = 0;
   /* Globals are visible in every module with the official V compiler.  */
-  if (flag_v_strictly_conforming
+  if (flag_v_issue_compatible
       && !global_options_set.x_flag_v_unscoped_globals)
     flag_v_unscoped_globals = 1;
   /* The official V compiler always reports a variable that has the name

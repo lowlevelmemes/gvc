@@ -1388,7 +1388,7 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       obj = fold_convert (ptr_type_node, boxed.t);
     }
   tree itab = build_fold_addr_expr (itab_decl (decl_t, ui,
-					       flag_v_strictly_conforming
+					       flag_v_issue_compatible
 					       && is_ptr));
   tree gt = gcc_iface_type ();
   vec<constructor_elt, va_gc> *ce = NULL;
@@ -1849,7 +1849,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     }
   /* The official compiler passes the variable of a loop over a range for an
      integer of any type.  */
-  if (flag_v_strictly_conforming && ctx && strcmp (ctx, "argument") == 0
+  if (flag_v_issue_compatible && ctx && strcmp (ctx, "argument") == 0
       && is_integer (f) && is_integer (t) && v.src
       && strip_parens (v.src)->kind == E_IDENT)
     if (LocalVar *rv = fc.lookup_var (strip_parens (v.src)->name))
@@ -2007,7 +2007,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	     unsafe code, as the value of an unsafe expression, as the
 	     argument of a C function, or in code that keeps the rules of C.
 	     The official compiler converts it anywhere.  */
-	  if (!flag_v_strictly_conforming && !v.unsafe_value
+	  if (!flag_v_issue_compatible && !v.unsafe_value
 	      && fc.unsafe_depth == 0 && !c_interop_code (fc)
 	      && !(ctx && strcmp (ctx, "C argument") == 0))
 	    break;
@@ -2237,7 +2237,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  /* The official compiler takes a method that has no parameters,
 	     bound to a value, for a function of a voidptr, which the
 	     method does not get.  */
-	  if (flag_v_strictly_conforming && f->params.empty ()
+	  if (flag_v_issue_compatible && f->params.empty ()
 	      && t->params.size () == 1 && !t->variadic
 	      && unalias (t->params[0])->kind == TK_VOIDPTR
 	      && unalias (f->ret) == unalias (t->ret) && v.src
@@ -2298,7 +2298,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	}
       /* The official compiler takes 0 for an option of a reference, which
 	 then holds a null one.  */
-      if (flag_v_strictly_conforming && t->elem
+      if (flag_v_issue_compatible && t->elem
 	  && unalias (t->elem)->kind == TK_PTR)
 	v.null_const = false;
       /* As with the official compiler, options of a type under another
@@ -2702,7 +2702,7 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       r.is_mut = true;
       /* The object that the interface refers to.  */
       r.mut_ref = true;
-      if (flag_v_strictly_conforming && !fc.discard)
+      if (flag_v_issue_compatible && !fc.discard)
 	r.held_itab = save_to_tmp (fc, fold_convert
 					 (ptr_type_node,
 					  component (v.lvalue ? v.t
@@ -2937,11 +2937,11 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       t = unalias (fp.back ()->type)->elem;
     }
   /* As with the official compiler, single operations on a shared array
-     lock it by themselves too, in the strictly conforming mode and in
+     lock it by themselves too, in the issue-compatible mode and in
      unsafe code; V's documentation has them use a lock block.  */
   if (!t || (unalias (t)->kind != TK_MAP
 	     && !(unalias (t)->kind == TK_ARRAY
-		  && (flag_v_strictly_conforming || fc.unsafe_depth > 0))))
+		  && (flag_v_issue_compatible || fc.unsafe_depth > 0))))
     return false;
   std::string n;
   if (!shared_block (fc, x, blk, &n))
@@ -3065,7 +3065,7 @@ unlocked_shared_read (FnCtx &fc, Expr *x, std::string &name)
 }
 
 /* As with the official compiler, code that may read shared values without
-   locking them, in the strictly conforming mode and in unsafe code, still
+   locking them, in the issue-compatible mode and in unsafe code, still
    locks what it passes to functions and calls methods on: an error for X,
    which is used as WHAT says.  */
 
@@ -3074,7 +3074,7 @@ refuse_unlocked_read (FnCtx &fc, Expr *x, const char *what)
 {
   std::string name;
   if (fc.discard || fc.type_only || x->is_shared
-      || (!flag_v_strictly_conforming && fc.unsafe_depth == 0)
+      || (!flag_v_issue_compatible && fc.unsafe_depth == 0)
       || !unlocked_shared_read (fc, x, name))
     return false;
   error_at (x->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
@@ -3786,7 +3786,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		   structs promote.  */
 		n.is_mut = cur.is_mut
 			   && (f->is_mut || f->is_global || f->is_embed
-			       || (flag_v_strictly_conforming
+			       || (flag_v_issue_compatible
 				   && path.size () > 1));
 		if (cur.is_mut && !n.is_mut)
 		  {
@@ -3964,7 +3964,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		  }
 		/* The official compiler does not check whether the variants
 		   declare the field mutable.  */
-		mut &= fv.is_mut || (flag_v_strictly_conforming && obj.is_mut);
+		mut &= fv.is_mut || (flag_v_issue_compatible && obj.is_mut);
 		tree a = fold_convert (pt, addr_of (fc, fv));
 		if (!addr)
 		  addr = only ? build3 (COND_EXPR, pt,
@@ -4229,8 +4229,8 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
       /* The official compiler takes the method of an instance of a generic
 	 struct as a value even so, referring to the receiver: one that
 	 cannot change is then the same as a copy of it, which is what it
-	 refers to here, and another one is refused but in the strictly
-	 conforming mode.  */
+	 refers to here, and another one is refused but in the issue-compatible
+	 mode.  */
       bool generic_recv = ur && ur->generic_of;
       if (by_ref && fc.unsafe_depth == 0 && generic_recv
 	  && unalias (obj.type)->kind != TK_PTR
@@ -5329,7 +5329,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	      && !(blv && (blv->is_param || blv->captured)))
 	    break;
 	  VType *ae = unalias (base.type)->elem;
-	  GlobalInfo *bg = flag_v_strictly_conforming && fc.unsafe_depth > 0
+	  GlobalInfo *bg = flag_v_issue_compatible && fc.unsafe_depth > 0
 			   && !blv && bx->kind == E_IDENT && fc.mod
 			   ? find_global (fc.mod, bx->name) : nullptr;
 	  Expr *bi = bg && bg->decl ? strip_parens (bg->decl->value) : nullptr;
@@ -5861,7 +5861,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
   /* The official compiler lets a reflection loop assign integers to fields
      of enums, and the address of a reference to a @[heap] struct to a field
      that is one, which then is that reference.  */
-  if (flag_v_strictly_conforming && lhs->kind == E_COMPTIME_SELECTOR
+  if (flag_v_issue_compatible && lhs->kind == E_COMPTIME_SELECTOR
       && lhs->b && rhs.ok ())
     {
       VType *lt = expr_type_quiet (fc, lhs);
@@ -6131,7 +6131,7 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   /* User defined ==.  The official compiler has `!=` of instances of
      generic structs compare their fields all the same, and takes no
      operator of a generic alias.  */
-  bool unused_op = flag_v_strictly_conforming
+  bool unused_op = flag_v_issue_compatible
 		   && ((a.type->kind == TK_ALIAS && a.type->generic_of)
 		       || (ne && ta->kind == TK_STRUCT && ta->generic_of));
   if (FnInfo *op = unused_op ? nullptr : operator_method (a.type, "=="))
@@ -6284,7 +6284,7 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     {
       /* The official compiler takes no operator of the left operand where
 	 the right one is of an alias of a reference.  */
-      if (flag_v_strictly_conforming && a.ok () && b.ok ()
+      if (flag_v_issue_compatible && a.ok () && b.ok ()
 	  && a.type->kind == TK_ALIAS && b.type->kind == TK_ALIAS
 	  && unalias (a.type)->kind != TK_PTR
 	  && unalias (b.type)->kind == TK_PTR)
@@ -6878,7 +6878,7 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     }
   /* The result has the type that the official compiler gives it; a quotient
      is that of the values.  */
-  if (VType *mt = flag_v_strictly_conforming
+  if (VType *mt = flag_v_issue_compatible
 		  && (op == T_PLUS || op == T_MINUS || op == T_STAR
 		      || op == T_SLASH || op == T_PERCENT || op == T_AMP
 		      || op == T_PIPE || op == T_CARET)
@@ -7710,7 +7710,7 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
   /* The official compiler casts an instance of a generic struct whose only
      field is of the sum, which a match narrows a sum to, by its field.  */
   std::string npath;
-  if (flag_v_strictly_conforming && ut->kind == TK_SUM
+  if (flag_v_issue_compatible && ut->kind == TK_SUM
       && unalias (v.type)->kind == TK_STRUCT && unalias (v.type)->generic_of
       && expr_path (arg, npath) && fc.find_cast (npath)
       && sum_variant_index (ut, v.type) < 0)
@@ -7988,7 +7988,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
   /* `&typeof(obj.$(field.name)).idx {}' in a generic function: the official
      compiler makes a default value of what the field refers to, whose braces
      the parser takes for a block.  */
-  if (flag_v_strictly_conforming && e->op == T_AMP && !fc.subst.empty ()
+  if (flag_v_issue_compatible && e->op == T_AMP && !fc.subst.empty ()
       && expected && unalias (expected)->kind == TK_PTR
       && e->a && e->a->kind == E_SELECTOR && e->a->name == "idx"
       && e->a->a && e->a->a->kind == E_TYPEOF)
@@ -8286,7 +8286,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	      /* The official compiler takes a fixed array for the address
 		 of its elements there, which V's documentation does
 		 not.  */
-	      if (flag_v_strictly_conforming && fc.unsafe_depth > 0
+	      if (flag_v_issue_compatible && fc.unsafe_depth > 0
 		  && unalias (v.type)->kind == TK_FIXED)
 		v = Value (heap_box (fc, v).t, ptr_to (unalias (v.type)->elem));
 	      if (is_ptr_like (v.type) || is_integer (v.type)
@@ -8325,7 +8325,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		&& (unalias (t)->kind == TK_SUM
 		    || unalias (t)->kind == TK_IFACE))
 	      return Value (null_pointer_node, ptr_to (t));
-	    if (flag_v_strictly_conforming && is_type_expr (fc, x->a, &t) && t
+	    if (flag_v_issue_compatible && is_type_expr (fc, x->a, &t) && t
 		&& unalias (t)->kind == TK_IFACE)
 	      {
 		VType *at = expr_type_quiet (fc, x->args[0]);
@@ -8612,7 +8612,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	/* The official compiler gives a constant or a global whose
 	   initializer is the address of a part of one of its locals
 	   storage of its own, a copy of that part.  */
-	if (flag_v_strictly_conforming && fc.in_init && e == fc.init_tail
+	if (flag_v_issue_compatible && fc.in_init && e == fc.init_tail
 	    && x->kind != E_IDENT)
 	  {
 	    Expr *root = x;
@@ -8962,7 +8962,7 @@ lower_as (FnCtx &fc, Expr *e)
   /* The official compiler has `x? as T` of a ?T that is none give a zero
      value, where `x?` alone propagates none.  */
   Expr *ox = strip_parens (e->a);
-  if (flag_v_strictly_conforming && ox->kind == E_OR
+  if (flag_v_issue_compatible && ox->kind == E_OR
       && ox->or_kind == OR_PROPAGATE_OPT && e->type)
     {
       VType *tt = fc.resolve (e->type), *ot = expr_type_quiet (fc, ox->a);

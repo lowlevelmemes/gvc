@@ -1,4 +1,4 @@
-// In the strictly conforming mode the last statement of a block locks the
+// In the issue-compatible mode the last statement of a block locks the
 // shared array that it appends to or counts in by itself, as others do.
 fn main() {
 	shared a := []int{}
@@ -19,6 +19,6 @@ fn main() {
 }
 
 // { dg-do run }
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 
 // { dg-output-file "shared-strict-last-1.out" }

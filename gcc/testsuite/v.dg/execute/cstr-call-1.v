@@ -1,5 +1,5 @@
 // { dg-do run }
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // The official compiler takes a C string literal that is called for the string.
 
 fn main() {

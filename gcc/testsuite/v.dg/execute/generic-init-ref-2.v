@@ -1,4 +1,4 @@
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // As with the official compiler, T{} of a generic T that is a reference to
 // a number or a string is a null reference.
 module main

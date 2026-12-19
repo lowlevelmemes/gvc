@@ -2045,7 +2045,7 @@ warn_unknown_attrs (Module *m, FileUnit *fu, const Attrs &attrs)
 	  known = true;
       /* Those that only gvc consumes are unknown to the official V
 	 compiler.  */
-      if (flag_v_strictly_conforming
+      if (flag_v_issue_compatible
 	  && (a.name == "before_vinit" || a.name == "cold"))
 	known = false;
       if (known || attribute_schema (m, fu, a.name))
@@ -3364,12 +3364,12 @@ resolve_alias (VType *t)
     ctx.subst = &subst;
   t->elem = bt.err;
   bool saved = undeclared_params_ok;
-  undeclared_params_ok = flag_v_strictly_conforming;
+  undeclared_params_ok = flag_v_issue_compatible;
   t->elem = resolve_type (td->variants[0], ctx);
   undeclared_params_ok = saved;
   /* The official compiler takes an alias of a shared type for one of a
      reference, which nothing locks.  */
-  if (flag_v_strictly_conforming && t->elem && t->elem->kind == TK_SHARED)
+  if (flag_v_issue_compatible && t->elem && t->elem->kind == TK_SHARED)
     t->elem = ptr_to (t->elem->elem);
 }
 
@@ -4453,7 +4453,7 @@ type_implements (VType *t, VType *iface, std::string *why)
 	 interface implemented with `mut` receivers; the official compiler
 	 takes any receiver.  */
       if (m.is_mut && !f->recv_mut && !f->recv_ptr
-	  && !flag_v_strictly_conforming)
+	  && !flag_v_issue_compatible)
 	{
 	  if (why)
 	    *why = "method `" + m.name + "` must have a `mut` receiver";

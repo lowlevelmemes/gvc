@@ -1,4 +1,4 @@
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // The official compiler takes the first of two methods of a name for
 // the same structured receiver pattern.
 struct Expect[T] {

@@ -43,7 +43,7 @@ error_value ()
 
 /* Report at LOC what breaks a rule that gvc has and the official V
    compiler does not, or only warns or notes about: an error, but with
-   -fv-strictly-conforming what the official compiler reports, UPSTREAM,
+   -fv-issue-compatible what the official compiler reports, UPSTREAM,
    if anything.  Returns whether it reported an error, after which the
    caller gives up the construct.  */
 
@@ -51,7 +51,7 @@ bool
 stricter_rule (location_t loc, Upstream upstream, const char *gmsgid, ...)
 {
   diagnostics::kind kind = diagnostics::kind::error;
-  if (flag_v_strictly_conforming)
+  if (flag_v_issue_compatible)
     switch (upstream)
       {
       case Upstream::error:
@@ -329,7 +329,7 @@ check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
 	   of select, which the documentation does not except.  */
 	reported_p = stricter_rule (loc, Upstream::none,
 				    "redefinition of %qs", n);
-      else if (flag_v_strictly_conforming && prev->unsafe_level > 0
+      else if (flag_v_issue_compatible && prev->unsafe_level > 0
 	       && fc.unsafe_depth > prev->unsafe_level)
 	/* Nor that of an unsafe block in another.  */
 	reported_p = false;
@@ -3143,7 +3143,7 @@ is_heap_local (const std::string &name, VType *t)
     return true;
   /* The official compiler has closures share the fixed arrays that they
      capture with `mut`.  */
-  if (flag_v_strictly_conforming && t && unalias (t)->kind == TK_FIXED
+  if (flag_v_issue_compatible && t && unalias (t)->kind == TK_FIXED
       && heap_locals && heap_locals->count ("\x01mut " + name))
     return true;
   if (!t || !borrowed_locals)
@@ -3165,7 +3165,7 @@ static Expr *
 captured_heap_ref (FnCtx &fc, Expr *e)
 {
   Expr *x = init_tail (e);
-  if (!flag_v_strictly_conforming || !x || x->kind != E_IDENT)
+  if (!flag_v_issue_compatible || !x || x->kind != E_IDENT)
     return nullptr;
   LocalVar *lv = fc.lookup_var (x->name);
   if (!lv || !lv->captured_ref || !lv->type)
@@ -4426,7 +4426,7 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
   /* As with the official compiler, where code may read shared values
      without locking them, a shared variable itself is declared from only in
      a lock block, whatever it locks.  */
-  if (flag_v_strictly_conforming || fc.unsafe_depth > 0)
+  if (flag_v_issue_compatible || fc.unsafe_depth > 0)
     {
       bool any_locked = false;
       for (auto &sc : fc.scopes)
@@ -6241,7 +6241,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
   bool need_lvalue = s->val_mut || by_ref;
   /* The official compiler takes a slice of what is in parentheses for a
      copy, whatever it is of.  */
-  bool slice_copy = flag_v_strictly_conforming && s->val_mut && !by_ref
+  bool slice_copy = flag_v_issue_compatible && s->val_mut && !by_ref
 		    && src->kind == E_INDEX && src->b
 		    && src->b->kind == E_RANGE && src->a->kind == E_PAREN;
   if (need_lvalue && !slice_copy)
@@ -7219,7 +7219,7 @@ static int
 rt_init_mode ()
 {
   return flag_v_gc_mode | (debug_info_level > DINFO_LEVEL_NONE ? 0x100 : 0)
-	 | (flag_v_strictly_conforming ? 0x200 : 0);
+	 | (flag_v_issue_compatible ? 0x200 : 0);
 }
 
 /* _vinit_caller and _vcleanup_caller, which initialize and clean up the
@@ -7720,7 +7720,7 @@ vinit_call_p (Stmt *s)
 static void
 begin_before_vinit (FnCtx &fc, FnInfo *f)
 {
-  if (flag_v_strictly_conforming)
+  if (flag_v_issue_compatible)
     return;
   /* A freestanding program provides the glue of the run time, through
      which panics print their message and end the program, also when they

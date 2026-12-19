@@ -264,7 +264,7 @@ leaves_function (FnCtx &fc, Block *b)
   if (s->kind == S_RETURN)
     return true;
   if (s->kind == S_ASSERT)
-    return flag_v_strictly_conforming && s->expr && s->expr->kind == E_BOOL
+    return flag_v_issue_compatible && s->expr && s->expr->kind == E_BOOL
 	   && !s->expr->flag;
   if (s->kind != S_EXPR || !s->expr)
     return false;
@@ -2562,7 +2562,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	}
       /* The official compiler does not check it in a type in a generic
 	 function, `!typeof(f()! * 2)`, where nothing is evaluated.  */
-      if (flag_v_strictly_conforming && (fc.type_only || fc.discard)
+      if (flag_v_issue_compatible && (fc.type_only || fc.discard)
 	  && !fc.subst.empty ())
 	return Value (opt_data (save_to_tmp (fc, v.t)), t->elem);
       VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
@@ -3084,7 +3084,7 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
   /* The official compiler takes a reference to a struct variable within it
      for circular where the variable itself prints.  */
   FnInfo *own;
-  if (flag_v_strictly_conforming && v.lvalue && v.src && !fc.discard
+  if (flag_v_issue_compatible && v.lvalue && v.src && !fc.discard
       && u->kind == TK_STRUCT && !has_custom_str (t, &own))
     {
       tree a = save_to_tmp (fc, str_guard_key (addr_of (fc, v), t));
@@ -4221,7 +4221,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       /* T{} of a generic T that is a reference to a number, a string or
 	 the like: the official compiler makes a null reference, which safe
 	 code has none of, so gvc one to a zero value, but for
-	 -fv-strictly-conforming.  References to aggregates, and to such
+	 -fv-issue-compatible.  References to aggregates, and to such
 	 references, are allocated.  */
       VType *pe = unalias (u->elem);
       if (e->args.empty () && !e->c && !e->positional
@@ -4229,7 +4229,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  && pe->kind != TK_ARRAY && pe->kind != TK_FIXED
 	  && pe->kind != TK_MAP && pe->kind != TK_PTR && pe->kind != TK_IFACE)
 	{
-	  if (flag_v_strictly_conforming)
+	  if (flag_v_issue_compatible)
 	    return Value (build_int_cst (gcc_type (t), 0), t);
 	  return heap_box (fc, zero_val (u->elem));
 	}
@@ -5796,7 +5796,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 				       && unalias (lv->type)->kind != TK_PTR));
 	  /* V's documentation has closures copy what they capture, but the
 	     official compiler has them share fixed arrays with `mut`.  */
-	  if (flag_v_strictly_conforming && c.is_mut && !ci.by_ref
+	  if (flag_v_issue_compatible && c.is_mut && !ci.by_ref
 	      && lv->is_ref && !lv->is_shared
 	      && unalias (lv->type)->kind == TK_FIXED)
 	    ci.by_ref = ci.shares = true;

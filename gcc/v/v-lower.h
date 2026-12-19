@@ -33,7 +33,7 @@ struct Value
   /* A mut parameter, receiver or loop variable, or an interface smartcast
      to its concrete type, which refers to a value elsewhere.  */
   bool mut_ref = false;
-  /* When conforming, the method table of the interface that a smart cast or
+  /* When issue-compatible, the method table of the interface that a smart cast or
      a cast took the value from, which says whether it was made of a
      reference.  */
   tree held_itab = NULL_TREE;
@@ -77,7 +77,7 @@ Value error_value ();
 void v_mark_addressable (tree x);
 
 /* How the official V compiler reports what a rule of gvc's own refuses,
-   which -fv-strictly-conforming follows.  */
+   which -fv-issue-compatible follows.  */
 enum class Upstream { error, warning, note, none };
 
 /* Whether a local of type T may be what an interface value refers to:

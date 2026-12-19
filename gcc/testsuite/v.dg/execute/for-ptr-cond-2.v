@@ -1,6 +1,6 @@
-// In strictly conforming mode, a reference is the condition of a C for
+// In issue-compatible mode, a reference is the condition of a C for
 // loop, whether it is not null, as with the official compiler.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 module main
 
 struct Node {

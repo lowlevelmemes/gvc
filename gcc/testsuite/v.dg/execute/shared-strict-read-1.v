@@ -1,5 +1,5 @@
 // As with the official compiler, what shared values hold is read without a
-// lock in the strictly conforming mode, but for arguments and receivers.
+// lock in the issue-compatible mode, but for arguments and receivers.
 struct S {
 mut:
 	n int
@@ -50,6 +50,6 @@ fn main() {
 }
 
 // { dg-do run }
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 
 // { dg-output-file "shared-strict-read-1.out" }

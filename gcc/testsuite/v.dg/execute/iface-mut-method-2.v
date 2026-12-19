@@ -1,6 +1,6 @@
-// In strictly conforming mode, a method of the `mut:` section of an
+// In issue-compatible mode, a method of the `mut:` section of an
 // interface may have any receiver, as with the official compiler.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 module main
 
 interface Bar {

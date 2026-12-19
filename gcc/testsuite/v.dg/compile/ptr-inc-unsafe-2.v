@@ -1,6 +1,6 @@
-// With -fv-strictly-conforming, ++ of a pointer outside unsafe is only
+// With -fv-issue-compatible, ++ of a pointer outside unsafe is only
 // warned about, as the official compiler does.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 module main
 
 fn walk(a &int) {

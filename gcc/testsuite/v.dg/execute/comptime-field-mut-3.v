@@ -1,6 +1,6 @@
 // { dg-do run }
-// { dg-options "-fv-strictly-conforming" }
-// As the official V compiler, with -fv-strictly-conforming.
+// { dg-options "-fv-issue-compatible" }
+// As the official V compiler, with -fv-issue-compatible.
 struct P {
 	a []int
 }

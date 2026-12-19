@@ -1,4 +1,4 @@
-// As with the official compiler, in the strictly conforming mode shared values
+// As with the official compiler, in the issue-compatible mode shared values
 // are locked to be passed, printed, the receivers of methods and changed, but
 // for `<<` to an array in a variable and `++` and `--` of its elements.
 struct S {
@@ -38,4 +38,4 @@ fn main() {
 	println('${x} ${y} ${z}')
 }
 
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }

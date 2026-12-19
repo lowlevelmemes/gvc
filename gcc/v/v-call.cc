@@ -1074,7 +1074,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    {
 	      /* The official compiler passes zeros of the parameters'
 		 types.  */
-	      if (!flag_v_strictly_conforming)
+	      if (!flag_v_issue_compatible)
 		fc.add (build_panic ("array decompose: elements of type "
 				     + au->elem->name + " for a parameter of "
 				     "type " + dt->name, sp->loc));
@@ -1287,9 +1287,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  Expr *ax = a;
 	  while (ax->kind == E_PAREN && ax->a)
 	    ax = ax->a;
-	  if (!flag_v_strictly_conforming
+	  if (!flag_v_issue_compatible
 	      || !(ax->kind == E_PREFIX && ax->op == T_AMP))
-	    invalidate_casts (fc, a, !flag_v_strictly_conforming
+	    invalidate_casts (fc, a, !flag_v_issue_compatible
 				     && (upt->kind == TK_SUM
 					 || upt->kind == TK_IFACE
 					 || upt->kind == TK_OPTION)
@@ -1445,7 +1445,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 				      component (o.t, "state"),
 				      build_zero_cst (unsigned_char_type_node));
 		  fc.push_stmts ();
-		  Value d = flag_v_strictly_conforming ? zero_val (ou->elem)
+		  Value d = flag_v_issue_compatible ? zero_val (ou->elem)
 			    : default_value (fc, ou->elem, a->loc);
 		  d = d.ok () ? wrap_option (fc, d, o.type, a->loc) : d;
 		  if (d.ok ())
@@ -1593,7 +1593,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		}
 	      /* The official compiler passes a value to a `mut p &T` of a
 		 function value as `mut &value`.  */
-	      if (flag_v_strictly_conforming && !f->decl && !f->is_c
+	      if (flag_v_issue_compatible && !f->decl && !f->is_c
 		  && pu->kind == TK_PTR && pu->elem
 		  && unalias (pu->elem) == vu)
 		{
@@ -1613,7 +1613,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  continue;
 	}
       /* A shared value that nothing has locked, which the official V
-	 compiler lets be used otherwise with -fv-strictly-conforming, is not
+	 compiler lets be used otherwise with -fv-issue-compatible, is not
 	 passed to a V function, but as the shared block that a shared
 	 parameter takes.  */
       if (!f->is_c && unalias (pt)->kind != TK_SHARED
@@ -1736,7 +1736,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    }
 	}
       /* The official compiler passes a raw string literal as a C string.  */
-      if (flag_v_strictly_conforming && strip_parens (a)->kind == E_STRING
+      if (flag_v_issue_compatible && strip_parens (a)->kind == E_STRING
 	  && strip_parens (a)->str_kind == 'r'
 	  && unalias (v.type)->kind == TK_STRING
 	  && unalias (pt)->kind == TK_PTR && unalias (pt)->elem
@@ -3184,7 +3184,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
   }
   /* The official compiler takes a C string literal that is called for the
      string.  */
-  if (flag_v_strictly_conforming && callee->kind == E_STRING
+  if (flag_v_issue_compatible && callee->kind == E_STRING
       && callee->str_kind == 'c' && e->args.empty ())
     {
       Expr *s = new Expr (*callee);
@@ -3193,7 +3193,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
     }
   /* The official compiler has a call of a name alone in a method of a
      generic type call the method of its receiver that has the name.  */
-  if (flag_v_strictly_conforming && callee->kind == E_IDENT
+  if (flag_v_issue_compatible && callee->kind == E_IDENT
       && !fc.subst.empty () && fc.fn && fc.fn->decl && fc.fn->recv
       && !fc.fn->is_static_method)
     {
@@ -3856,7 +3856,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	      const SmartCast *ac = as->kind == E_AS && as->a
 				    && expr_path (strip_parens (as->a), apath)
 				    ? fc.find_cast (apath) : nullptr;
-	      if (flag_v_strictly_conforming && mname == "str" && args.empty ()
+	      if (flag_v_issue_compatible && mname == "str" && args.empty ()
 		  && r.ok () && unalias (r.type)->kind == TK_STRING && ac
 		  && ac->from && unalias (ac->from)->kind == TK_IFACE
 		  && ac->to && unalias (ac->to)->kind != TK_IFACE)
@@ -5356,7 +5356,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  /* The official compiler declares the parameter fn (voidptr,
 	     voidptr) int, which takes a function comparing references to
 	     any type, read as the elements.  gvc refuses that outside
-	     strictly conforming mode.  */
+	     issue-compatible mode.  */
 	  bool unused = false;
 	  if (fv.ok () && unalias (fv.type)->kind == TK_FN
 	      && !fn_types_compatible (fv.type, cft, &unused)

@@ -1,6 +1,6 @@
-// In strictly conforming mode, sort_with_compare takes what the official
+// In issue-compatible mode, sort_with_compare takes what the official
 // compiler's fn (voidptr, voidptr) int takes.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 fn main() {
 	mut a := []int{}
 	a.sort_with_compare(fn (sa &string, sb &string) int {

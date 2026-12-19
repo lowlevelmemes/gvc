@@ -325,7 +325,7 @@ auto_str_thunk (VType *c)
 				   (build_pointer_type (gcc_type (c)), p)), c);
     v.lvalue = true;
     VType *u = unalias (c);
-    Value s = flag_v_strictly_conforming
+    Value s = flag_v_issue_compatible
 	      && (u->kind == TK_STRUCT || u->kind == TK_ARRAY
 		  || u->kind == TK_MAP || u->kind == TK_SUM
 		  || u->kind == TK_FIXED)
@@ -506,8 +506,8 @@ typeinfo_decl (VType *t)
   tree ti_t = typeinfo_type ();
   std::string name = "__v_typeinfo_" + sanitize (t->cname);
   /* An interface's method that needs a `mut` receiver does not when
-     conforming, which other modules may be compiled without.  */
-  if (flag_v_strictly_conforming && unalias (t)->kind == TK_IFACE)
+     issue-compatible, which other modules may be compiled without.  */
+  if (flag_v_issue_compatible && unalias (t)->kind == TK_IFACE)
     name += "__strict";
   tree var = comdat_var (name, ti_t);
   typeinfos[t] = var;
@@ -529,7 +529,7 @@ typeinfo_decl (VType *t)
 	  for (size_t i = 0; i < u->iface->methods.size (); i++)
 	    {
 	      const IfaceMethod &im = u->iface->methods[i];
-	      int flags = (im.is_mut && !flag_v_strictly_conforming ? 1 : 0)
+	      int flags = (im.is_mut && !flag_v_issue_compatible ? 1 : 0)
 			  | (im.is_unsafe ? 2 : 0);
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 				      method_entry (im.name, null_pointer_node,
@@ -887,7 +887,7 @@ find_field_offset (VType *t, const std::string &name, tree *off)
 }
 
 /* The type information of what an interface that is made of a reference to a T
-   holds, when conforming: that of T, marked with a 2 in is_iface.  */
+   holds, when issue-compatible: that of T, marked with a 2 in is_iface.  */
 
 static tree
 ref_typeinfo_decl (VType *t)
@@ -1184,7 +1184,7 @@ has_custom_str (VType *t, FnInfo **out)
 
 static std::map<VType *, tree> str_fns;
 
-/* The strictly conforming mode's str() of what an interface that declares
+/* The issue-compatible mode's str() of what an interface that declares
    it holds, for types without one, which prints as the official compiler
    has it do, unlike values elsewhere: without the names of aliases and
    interfaces, and without `&`.  */
@@ -1223,7 +1223,7 @@ tree
 str_guard_key (tree p, VType *t)
 {
   p = fold_convert (ptr_type_node, p);
-  if (!flag_v_strictly_conforming || POINTER_SIZE != 64)
+  if (!flag_v_issue_compatible || POINTER_SIZE != 64)
     return p;
   unsigned HOST_WIDE_INT h = 0;
   for (char c : unalias (t)->cname)
@@ -1241,7 +1241,7 @@ str_guard_key (tree p, VType *t)
 static void
 gen_str_body (tree decl, VType *t, bool boxed)
 {
-  bool strict = flag_v_strictly_conforming;
+  bool strict = flag_v_issue_compatible;
   current_function_decl = decl;
   allocate_struct_function (decl, false);
   tree px = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("x"),
@@ -1978,7 +1978,7 @@ gen_str_body (tree decl, VType *t, bool boxed)
 }
 
 /* The function that converts a T to a string, with BOXED as boxed_str_fns
-   has it.  The strictly conforming mode prints some values otherwise than
+   has it.  The issue-compatible mode prints some values otherwise than
    other modules of the program may, so its functions are local.  */
 
 tree
@@ -1990,7 +1990,7 @@ str_fn_decl (VType *t, bool boxed)
     return it->second;
   tree ft = build_function_type_list (gcc_string_type (), gcc_type (t),
 				      integer_type_node, NULL_TREE);
-  bool strict = flag_v_strictly_conforming;
+  bool strict = flag_v_issue_compatible;
   tree decl = new_function ((boxed ? "__v_boxed_str_" : "__v_str_")
 			    + sanitize (t->cname), ft, !strict, !strict);
   fns[t] = decl;
@@ -2273,7 +2273,7 @@ gen_eq_body (tree decl, VType *t)
 	/* The official compiler looks an array up in the second map again
 	   once it is compared, which an operator may delete.  */
 	tree len = NULL_TREE;
-	if (flag_v_strictly_conforming && unalias (vt)->kind == TK_ARRAY)
+	if (flag_v_issue_compatible && unalias (vt)->kind == TK_ARRAY)
 	  len = save_to_tmp (fc, build_call_n (rt ("__v_map_len"), 1, pb));
 	auto equal = [&] () {
 	  require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,

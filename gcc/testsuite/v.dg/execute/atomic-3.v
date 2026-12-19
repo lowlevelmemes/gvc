@@ -1,4 +1,4 @@
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // As with the official compiler, a plain capture of a shared variable refers
 // to its value, without locking it.
 module main

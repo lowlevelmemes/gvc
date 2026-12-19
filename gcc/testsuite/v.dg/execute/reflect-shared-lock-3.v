@@ -1,4 +1,4 @@
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // The official compiler reads the shared fields that reflection loops
 // give without a lock.
 struct MyS {

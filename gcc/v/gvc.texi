@@ -167,7 +167,7 @@ default, memory is managed by the Boehm-Demers-Weiser garbage collector
 and never collected, like @option{-gc none} of the official V compiler,
 except that a growing array leaves its old storage, which copies of the
 array share, instead of freeing it: only code that frees memory itself,
-in @code{unsafe}, does, unless @option{-fv-strictly-conforming} is given.
+in @code{unsafe}, does, unless @option{-fv-issue-compatible} is given.
 This only matters for the module that contains @code{fn main}.
 
 @opindex fbounds-check
@@ -266,9 +266,9 @@ functions of the modules in a cycle run once each, in import order:
 a module whose initialization is still running when another module of
 the cycle starts using it may have constants that are not computed yet.
 
-@opindex fv-strictly-conforming
-@opindex fno-v-strictly-conforming
-@item -fv-strictly-conforming
+@opindex fv-issue-compatible
+@opindex fno-v-issue-compatible
+@item -fv-issue-compatible
 Accept and refuse programs as the official V compiler does, as closely as
 possible, for code written for it.  The rules that @command{gvc} has
 besides the official compiler's (@pxref{V Implementation}) are not checked, but
@@ -307,7 +307,7 @@ forbid the variables of the program to have the name of any global.  By
 default, a global is visible by its name alone in its own module, and
 in other modules, which import its module, by a name qualified with the
 module's, @code{mod.name}, where it is public, @code{pub __global}, as
-any other symbol of a module is.  @option{-fv-strictly-conforming}
+any other symbol of a module is.  @option{-fv-issue-compatible}
 implies @option{-fv-unscoped-globals}.
 
 @opindex fv-test
@@ -602,7 +602,7 @@ program exports as @code{__v_glue_write} or @code{__v_glue_exit}, which
 panics call, must be @code{@@[before_vinit]} too.
 
 A global that @code{@@[_linker_section]} puts in a section must have its
-value statically, but with @option{-fv-strictly-conforming}: the loader of
+value statically, but with @option{-fv-issue-compatible}: the loader of
 the program, for example, reads it from the image of the program before
 the program runs.
 
@@ -708,7 +708,7 @@ compiler.  Inline @code{asm} blocks are compiled as GNU extended
 
 Where the official V compiler lets safe code break memory safety,
 @command{gvc} refuses it, as long as V's documentation allows it.  With
-@option{-fv-strictly-conforming}, it accepts it as the official compiler
+@option{-fv-issue-compatible}, it accepts it as the official compiler
 does, with the warning or the note that the official compiler gives, if
 any:
 
@@ -792,7 +792,7 @@ struct or an element of a shared array is written to and where a shared
 value, or what is read of one, is passed to a function, printed or the
 receiver of a method, also in an @code{unsafe} block, lets the other
 single operations on a shared array lock it by themselves, as
-@command{gvc} does in the strictly conforming mode and in @code{unsafe}
+@command{gvc} does in the issue-compatible mode and in @code{unsafe}
 blocks, and refuses a statement that uses two shared maps only if it
 changes one of them.
 @item
@@ -859,7 +859,7 @@ value still is what it relies on, and panics if not.
 refers to, as with the official V compiler for structs, sums, arrays and
 maps, and for references to them; for a reference to a number or a
 string, where the official compiler makes a null reference, it allocates
-a zero value, but with @option{-fv-strictly-conforming}.
+a zero value, but with @option{-fv-issue-compatible}.
 
 @section Library
 @cindex standard library

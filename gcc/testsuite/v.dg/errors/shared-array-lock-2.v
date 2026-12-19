@@ -1,4 +1,4 @@
-// As with the official compiler, in the strictly conforming mode an
+// As with the official compiler, in the issue-compatible mode an
 // element of a shared array is assigned, or passed as an argument, only in
 // a lock block.
 fn take(x int) int {
@@ -13,4 +13,4 @@ fn main() {
 	println(w)
 }
 
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }

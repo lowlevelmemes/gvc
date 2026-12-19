@@ -2,7 +2,7 @@
 // an @[unsafe] str() of what it holds, or of the interface, which then
 // prints as an empty value of its type, as with the official compiler,
 // which calls it, without saying anything, for the value itself.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 module main
 
 interface Dd {}

@@ -1,4 +1,4 @@
-// As with the official compiler, in the strictly conforming mode single
+// As with the official compiler, in the issue-compatible mode single
 // operations on a shared array lock it by themselves, as those on a shared
 // map do.
 const iterations = 20000
@@ -34,5 +34,5 @@ fn main() {
 }
 
 // { dg-do run }
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 // { dg-output "40007(\r\n|\n|\r)40000" }

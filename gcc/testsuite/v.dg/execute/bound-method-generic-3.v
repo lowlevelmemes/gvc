@@ -1,7 +1,7 @@
-// With -fv-strictly-conforming, a method with a reference receiver of an
+// With -fv-issue-compatible, a method with a reference receiver of an
 // instance of a generic struct that can change is taken as a value as the
 // official compiler takes it, referring to the variable.
-// { dg-options "-fv-strictly-conforming" }
+// { dg-options "-fv-issue-compatible" }
 struct Box[T] {
 	value T
 }
