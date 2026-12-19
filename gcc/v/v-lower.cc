@@ -2952,6 +2952,19 @@ end_closure_heap_locals (HeapLocalsState *s)
   delete s;
 }
 
+/* The expression whose value that of the initializer E is, that of the
+   last statement of an unsafe block.  */
+
+static Expr *
+init_tail (Expr *e)
+{
+  while (e && (e->kind == E_PAREN
+	       || (e->kind == E_UNSAFE && e->block && !e->block->stmts.empty ()
+		   && e->block->stmts.back ()->kind == S_EXPR)))
+    e = e->kind == E_PAREN ? e->a : e->block->stmts.back ()->expr;
+  return e;
+}
+
 /* The locals of blocks in the initializer VALUE of a constant or a global
    of MOD, in FILE, that live on the heap, as those of a function that
    returns VALUE do, while the initializer is lowered.  */
@@ -2983,19 +2996,6 @@ struct InitHeapLocals
   HeapLocalsState *state = nullptr;
 };
 
-/* The expression whose value that of the initializer E is, that of the
-   last statement of an unsafe block.  */
-
-static Expr *
-init_tail (Expr *e)
-{
-  while (e && (e->kind == E_PAREN
-	       || (e->kind == E_UNSAFE && e->block && !e->block->stmts.empty ()
-		   && e->block->stmts.back ()->kind == S_EXPR)))
-    e = e->kind == E_PAREN ? e->a : e->block->stmts.back ()->expr;
-  return e;
-}
-
 static bool
 is_heap_local (const std::string &name, VType *t)
 {
@@ -3018,6 +3018,23 @@ is_heap_local (const std::string &name, VType *t)
     if (borrow_applies (b, t))
       return true;
   return false;
+}
+
+/* The variable that the new variable initialized with E refers to what it
+   refers to, as with the official compiler, where V's documentation has a
+   copy: a capture of a `mut` parameter or receiver of a @[heap] struct.  */
+
+static Expr *
+captured_heap_ref (FnCtx &fc, Expr *e)
+{
+  Expr *x = init_tail (e);
+  if (!flag_v_strictly_conforming || !x || x->kind != E_IDENT)
+    return nullptr;
+  LocalVar *lv = fc.lookup_var (x->name);
+  if (!lv || !lv->captured_ref || !lv->type)
+    return nullptr;
+  VType *u = unalias (lv->type);
+  return u->kind == TK_STRUCT && u->st && u->st->is_heap ? x : nullptr;
 }
 
 /* Declare a local variable NAME of type T, initialized with INIT (which
@@ -4316,7 +4333,10 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  if (all)
 	    fc.uncast_path = s->rhs[i]->name;
 	}
+      Expr *saved_tail = fc.ref_tail;
+      fc.ref_tail = captured_heap_ref (fc, s->rhs[i]);
       Value v = lower_expr (fc, s->rhs[i]);
+      fc.ref_tail = saved_tail;
       fc.uncast_path = saved_uncast;
       v = default_literal (v);
       if (v.ok () && v.type->kind == TK_VOID)

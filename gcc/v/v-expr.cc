@@ -3197,6 +3197,12 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
   const std::string &n = e->name;
   if (LocalVar *lv = fc.lookup_var (n))
     {
+      if (e == fc.ref_tail)
+	{
+	  Value r (lv->decl, ptr_to (lv->type));
+	  r.is_mut = true;
+	  return r;
+	}
       /* A shared variable where a shared value is expected, as returned
 	 from a function returning one, is its shared block, as with the
 	 official compiler.  */

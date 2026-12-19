@@ -378,6 +378,9 @@ public:
   bool in_init = false;
   /* The expression that gives the value of the initializer.  */
   Expr *init_tail = nullptr;
+  /* The variable that a declaration gets as a reference to what it refers
+     to (see captured_heap_ref).  */
+  Expr *ref_tail = nullptr;
   /* What follows the call being lowered: giving the options that were
      its `mut` arguments their new values.  */
   std::vector<tree> after_call;
