@@ -4749,7 +4749,29 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 		 without `...` where the array is no such interface value
 		 itself, as with the official compiler.  */
 	      VType *vu = unalias (v.type);
-	      bool many = spread || vu->kind == TK_ARRAY;
+	      /* As with the official compiler, the elements of a fixed array
+		 of the elements too.  */
+	      bool fixed_many = vu->kind == TK_FIXED && vu->elem
+				&& unalias (vu->elem) == unalias (et)
+				&& unalias (et) != vu;
+	      bool many = spread || vu->kind == TK_ARRAY || fixed_many;
+	      if (fixed_many)
+		{
+		  tree addr;
+		  if (v.lvalue)
+		    addr = addr_of (fc, v);
+		  else
+		    {
+		      tree t = save_to_tmp (fc, v.t);
+		      v_mark_addressable (t);
+		      addr = build_fold_addr_expr (t);
+		    }
+		  return Value (build_call_n (rt ("__v_array_insert_many"), 5, a,
+					      idx, fold_convert (ptr_type_node,
+								 addr),
+					      isize_cst (vu->len),
+					      elem_size_tree (et)), bt.void_);
+		}
 	      if (many && elems_to_iface (v.type, et)
 		  && (spread || !holds_whole (v.type, et)))
 		{
