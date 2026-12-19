@@ -1550,6 +1550,36 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  Value hdr (build_constructor (at_g, ce), t->elem);
 	  return Value (fold_convert (gt, heap_box (fc, hdr).t), to);
 	}
+      /* As with the official compiler, a value or a reference passed to
+	 a reference to a reference of its type is passed through
+	 references to it, each on the heap but the first of a value.  */
+      if (ctx && strcmp (ctx, "argument") == 0 && f->kind != TK_NIL
+	  && f->kind != TK_VOIDPTR && unalias (t->elem)->kind == TK_PTR)
+	{
+	  int fd = 0, td = 0;
+	  VType *fb = f, *tb = t;
+	  while (fb->kind == TK_PTR)
+	    {
+	      fb = unalias (fb->elem);
+	      fd++;
+	    }
+	  while (tb->kind == TK_PTR)
+	    {
+	      tb = unalias (tb->elem);
+	      td++;
+	    }
+	  if (fb == tb && fd < td && td >= 2 && fb->kind != TK_VOID)
+	    {
+	      Value cur = v;
+	      for (int k = fd; k < td; k++)
+		{
+		  tree p = k == fd && fd == 0 && v.lvalue
+			   ? addr_of (fc, cur) : heap_box (fc, cur).t;
+		  cur = Value (p, ptr_to (cur.type));
+		}
+	      return Value (fold_convert (gt, cur.t), to);
+	    }
+	}
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed), a struct, and as
 	 with the official compiler, any other value too.  */
