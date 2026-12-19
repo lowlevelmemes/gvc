@@ -2037,6 +2037,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_OPTION:
       if (f->kind == TK_NONE)
 	return option_none (to);
+      /* The official compiler takes 0 for an option of a reference, which
+	 then holds a null one.  */
+      if (flag_v_strictly_conforming && t->elem
+	  && unalias (t->elem)->kind == TK_PTR)
+	v.null_const = false;
       /* As with the official compiler, options of a type under another
 	 alias, also that of the elements of arrays, are the same, as they
 	 are laid out alike.  */
@@ -6732,11 +6737,13 @@ compatible_pointees (VType *a, VType *b)
    does.  The official compiler refuses only numbers and strings becoming
    references, and warns about numbers becoming functions and about voidptr
    variables becoming references to other types than structs and
-   interfaces.  Returns false after reporting an error.  */
+   interfaces, only where the conversion is written `&T(x)`, as AMP tells,
+   and not as that of a charptr.  Returns false after reporting an
+   error.  */
 
 static bool
 conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
-	       location_t loc)
+	       location_t loc, bool amp = false)
 {
   if (fc.unsafe_depth > 0 || c_interop_code (fc) || v.unsafe_value)
     return true;
@@ -6751,11 +6758,10 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
     {
     case TK_PTR:
       if (from_int)
-	{
-	  error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
-		    tn.c_str ());
-	  return false;
-	}
+	return !stricter_rule (loc, amp || to->kind == TK_ALIAS
+			       ? Upstream::error : Upstream::none,
+			       "cannot cast a number to %qs outside "
+			       "%<unsafe%>", tn.c_str ());
       if (uf->kind == TK_STRING)
 	{
 	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
@@ -6768,7 +6774,8 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 	  bool named = op && (op->kind == E_IDENT || is_conversion (fc, op));
 	  return !stricter_rule (loc,
 				 pt->kind != TK_STRUCT && pt->kind != TK_IFACE
-				 && named ? Upstream::warning : Upstream::none,
+				 && named && amp
+				 ? Upstream::warning : Upstream::none,
 				 "casting %qs to %qs is only allowed in "
 				 "%<unsafe%> code", fn.c_str (), tn.c_str ());
 	}
@@ -6859,7 +6866,7 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
 		  tn.c_str ());
       return false;
     }
-  return conversion_ok (fc, ptr_to (t), v, arg, loc);
+  return conversion_ok (fc, ptr_to (t), v, arg, loc, true);
 }
 
 static Value cast_value (FnCtx &fc, VType *to, Value v, Expr *arg,
