@@ -3820,8 +3820,13 @@ lower_string_interp (FnCtx &fc, Expr *e)
 		x = strip_parens (x);
 		if (x->kind == E_INFIX)
 		  return c_const (x->a) || c_const (x->b);
+		/* It knows the types of these.  */
+		static const std::set<std::string> known
+		  = { "errno", "EINTR", "EINVAL", "STDOUT_FILENO",
+		      "STDERR_FILENO", "SOMAXCONN" };
 		return x->kind == E_SELECTOR && x->a->kind == E_IDENT
-		       && x->a->name == "C" && !fc.lookup_var ("C");
+		       && x->a->name == "C" && !fc.lookup_var ("C")
+		       && !known.count (x->name);
 	      };
 	      if (c_const (e->args[i]))
 		{
