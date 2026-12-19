@@ -4066,10 +4066,12 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	 that of the value of a branch.  */
       if (e->type->kind == TR_ANON_UNION && !e->type->anon && expected)
 	t = expected;
-      else if (e->type->kind == TR_ANON_STRUCT && !e->type->anon)
+      else if ((e->type->kind == TR_ANON_STRUCT
+		|| e->type->kind == TR_ANON_UNION) && !e->type->anon)
 	{
 	  /* Anonymous struct literal: the expected type gives the
 	     layout.  */
+	  bool is_union = e->type->kind == TR_ANON_UNION;
 	  if (!expected)
 	    {
 	      /* Infer an anonymous struct type from the field values.  */
@@ -4079,8 +4081,14 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 				    "struct literal");
 		  return error_value ();
 		}
+	      if (is_union && e->args.size () > 1)
+		{
+		  error_at (e->loc, "a union literal initializes at most one "
+				    "member");
+		  return error_value ();
+		}
 	      std::vector<Value> vals;
-	      std::string key;
+	      std::string key = is_union ? "union;" : "";
 	      for (size_t i = 0; i < e->args.size (); i++)
 		{
 		  Value v = default_literal (lower_expr (fc, e->args[i]));
@@ -4096,10 +4104,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		{
 		  at = new VType ();
 		  at->kind = TK_STRUCT;
-		  at->name = "struct";
+		  at->name = is_union ? "union" : "struct";
 		  at->cname = "_VAnonLit" + std::to_string (++anon_n);
 		  at->mod = fc.mod;
 		  at->st = new StructInfo ();
+		  at->st->is_union = is_union;
 		  at->st->resolved = true;
 		  for (size_t i = 0; i < vals.size (); i++)
 		    {
