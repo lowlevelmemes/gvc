@@ -4674,6 +4674,16 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		       : i < pmut.size () && pmut[i];
       location_t ploc = fd && i < fd->sig.params.size ()
 			? fd->sig.params[i].loc : UNKNOWN_LOCATION;
+      /* A shared parameter is the shared block of the argument, which
+	 lock blocks lock as that of a shared variable.  */
+      if (unalias (ptypes[i])->kind == TK_SHARED && unalias (ptypes[i])->elem)
+	{
+	  LocalVar *lv = fc.declare (n, unalias (ptypes[i])->elem, p, true,
+				     ploc);
+	  lv->is_shared = true;
+	  lv->is_param = true;
+	  continue;
+	}
       /* `|mut x|` makes a lambda's own copy mutable.  */
       bool local_mut = i < plocal_mut.size () && plocal_mut[i];
       LocalVar *lv = fc.declare (n, ptypes[i], p, is_mut || local_mut, ploc);
@@ -5115,6 +5125,9 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
       VType *t = fc.resolve (p.type);
       if (p.is_variadic)
 	t = array_of (t);
+      /* A shared parameter takes the shared block of the argument.  */
+      if (p.is_shared && t && !is_error (t))
+	t = shared_of (t);
       ptypes.push_back (t);
       pmut.push_back (p.is_mut);
       pnames.push_back (p.name);

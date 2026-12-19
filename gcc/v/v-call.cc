@@ -1256,8 +1256,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	}
       /* A shared value that nothing has locked, which the official V
 	 compiler lets be used otherwise with -fv-strictly-conforming, is not
-	 passed to a V function.  */
-      if (flag_v_strictly_conforming && !f->is_c && !fc.discard)
+	 passed to a V function, but as the shared block that a shared
+	 parameter takes.  */
+      if (flag_v_strictly_conforming && !f->is_c && !fc.discard
+	  && unalias (pt)->kind != TK_SHARED)
 	{
 	  Expr *x = a;
 	  while (x->kind == E_PAREN && x->a)
@@ -2112,9 +2114,24 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
 
 static Value
 call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
-	       location_t loc)
+	       location_t loc, bool literal = false)
 {
   VType *ft = unalias (fv.type);
+  /* As with the official compiler, only a function literal called where
+     it is written takes shared arguments.  */
+  if (!literal && ft->kind == TK_FN)
+    for (size_t i = 0; i < args.size (); i++)
+      if (args[i] && args[i]->is_shared)
+	{
+	  VType *pt = i < ft->params.size () ? unalias (ft->params[i])
+						: nullptr;
+	  if (pt && pt->kind == TK_SHARED && pt->elem)
+	    pt = pt->elem;
+	  error_at (args[i]->loc, "cannot use explicit shared argument as "
+		    "argument %u to a function value; expected %qs",
+		    (unsigned) i + 1, pt ? pt->name.c_str () : "?");
+	  return error_value ();
+	}
   /* As with the official compiler, a reference to a function is not
      called as it is.  */
   if (ft->kind == TK_PTR && ft->elem && unalias (ft->elem)->kind == TK_FN)
@@ -2916,7 +2933,8 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
   Value fv = lower_expr (fc, callee);
   if (!fv.ok ())
     return fv;
-  return call_fn_value (fc, fv, e->args, loc);
+  return call_fn_value (fc, fv, e->args, loc,
+			strip_parens (callee)->kind == E_FN_LIT);
 }
 
 /* ---------------------------------------------------------------------
