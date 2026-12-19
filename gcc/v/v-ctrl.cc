@@ -391,6 +391,10 @@ struct IfResult
   /* Whether a branch's value is `none`, which makes an option of the
      value of the others where nothing else gives the type.  */
   bool none_arm = false;
+  /* Whether TYPE is of several values of which those in the places where
+     a branch gives `none` were made options, of which the others may give
+     the payloads.  */
+  bool slots_wrap = false;
   /* The branches whose value never completes, as a nested if or match
      whose branches all exit.  */
   std::set<Block *> noreturn_bodies;
@@ -413,6 +417,100 @@ none_branch_option (FnCtx &fc, const std::vector<Block *> &bodies,
       return nullptr;
     return strip_parens (b->stmts.back ()->expr);
   };
+  /* Of branches that give several values, `none` among them: each place
+     where a branch gives `none` is an option of what the others give
+     there, as with the official compiler.  So is a place where one gives
+     a float literal and another an integer literal an f64.  */
+  auto number_lit = [] (Expr *a, ExprKind k) {
+    a = strip_parens (a);
+    if (a->kind == E_PREFIX && a->op == T_MINUS && a->a)
+      a = strip_parens (a->a);
+    return a->kind == k;
+  };
+  size_t n = 0;
+  bool slot_none = false, same_len = true;
+  std::vector<int> lits;
+  for (Block *b : bodies)
+    if (Expr *x = value_of (b))
+      if (x->kind == E_TUPLE)
+	{
+	  if (n && n != x->args.size ())
+	    same_len = false;
+	  n = x->args.size ();
+	  if (lits.size () < n)
+	    lits.resize (n, 0);
+	  for (size_t i = 0; i < x->args.size (); i++)
+	    {
+	      Expr *a = x->args[i];
+	      if (strip_parens (a)->kind == E_NONE)
+		slot_none = true;
+	      lits[i] |= number_lit (a, E_FLOAT) ? 1
+			 : number_lit (a, E_INT) ? 2 : 0;
+	    }
+	}
+  bool slot_float = false;
+  for (int l : lits)
+    if (l == 3)
+      slot_float = true;
+  if ((slot_none || slot_float) && same_len && n)
+    {
+      std::vector<VType *> slots (n, nullptr), call_slots;
+      std::vector<bool> opt (n, false);
+      for (Block *b : bodies)
+	{
+	  Expr *x = value_of (b);
+	  if (!x)
+	    continue;
+	  /* A call that returns several values gives their types, where
+	     `none` is only for the options among them.  */
+	  if (x->kind != E_TUPLE)
+	    {
+	      VType *t = expr_type_quiet (fc, x);
+	      VType *u = t ? unalias (t) : nullptr;
+	      if (!u || u->kind != TK_TUPLE || u->elems.size () != n)
+		return nullptr;
+	      if (call_slots.empty ())
+		call_slots = u->elems;
+	      continue;
+	    }
+	  for (size_t i = 0; i < n; i++)
+	    {
+	      Expr *a = strip_parens (x->args[i]);
+	      if (a->kind == E_NONE)
+		opt[i] = true;
+	      else if (!slots[i] && a->kind != E_FN_LIT)
+		{
+		  VType *t = expr_type_quiet (fc, a);
+		  if (t && !is_error (t))
+		    slots[i] = t;
+		}
+	    }
+	}
+      if (!call_slots.empty ())
+	{
+	  for (size_t i = 0; i < n; i++)
+	    if (opt[i] && unalias (call_slots[i])->kind != TK_OPTION)
+	      return nullptr;
+	  return tuple_of (call_slots);
+	}
+      res.slots_wrap = true;
+      for (size_t i = 0; i < n; i++)
+	{
+	  if (!slots[i])
+	    return nullptr;
+	  VType *u = unalias (slots[i]);
+	  if (u->kind == TK_VOID || u->kind == TK_NONE)
+	    return nullptr;
+	  if (u->kind == TK_FLOAT_LIT
+	      || (u->kind == TK_INT_LIT && lits[i] == 3))
+	    slots[i] = bt.f64;
+	  else if (u->kind == TK_INT_LIT)
+	    slots[i] = bt.int_;
+	  if (opt[i] && u->kind != TK_OPTION && u->kind != TK_RESULT)
+	    slots[i] = option_of (slots[i]);
+	}
+      return tuple_of (slots);
+    }
   for (Block *b : bodies)
     if (Expr *x = value_of (b))
       if (x->kind == E_NONE)
@@ -520,6 +618,40 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       && body->stmts.back ()->expr
       && body->stmts.back ()->expr->kind == E_ENUM_VAL)
     want = res.enum_hint;
+  /* As with the official compiler, where nothing else gives the type of
+     several values, the options and the results among those of another
+     branch are not made of their payloads: only `none`, an error, or
+     another option or result goes there.  */
+  if (res.type && !expected && !res.slots_wrap
+      && unalias (res.type)->kind == TK_TUPLE && body
+      && !body->stmts.empty () && body->stmts.back ()->kind == S_EXPR
+      && body->stmts.back ()->expr
+      && strip_parens (body->stmts.back ()->expr)->kind == E_TUPLE)
+    {
+      VType *tt = unalias (res.type);
+      Expr *x = strip_parens (body->stmts.back ()->expr);
+      for (size_t i = 0; i < x->args.size () && i < tt->elems.size (); i++)
+	{
+	  VType *st = unalias (tt->elems[i]);
+	  Expr *a = strip_parens (x->args[i]);
+	  if ((st->kind != TK_OPTION && st->kind != TK_RESULT)
+	      || a->kind == E_NONE)
+	    continue;
+	  VType *at = expr_type_quiet (fc, a);
+	  if (!at || is_error (at))
+	    continue;
+	  VType *au = unalias (at);
+	  if (au->kind == TK_OPTION || au->kind == TK_RESULT
+	      || au->kind == TK_NONE
+	      || (st->kind == TK_RESULT
+		  && (au == unalias (bt.ierror)
+		      || type_implements (at, unalias (bt.ierror)))))
+	    continue;
+	  error_at (a->loc, "cannot use %qs as %qs in branch value",
+		    at->name.c_str (), tt->elems[i]->name.c_str ());
+	  return;
+	}
+    }
   Value v = lower_block_value (fc, body, want, false);
   if (v.noreturn)
     {
