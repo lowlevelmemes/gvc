@@ -2840,7 +2840,7 @@ collect_pass2 (Module *m)
    alias uses without declaring them: `type Maps = [4]map[T]string`.  */
 static bool undeclared_params_ok;
 
-static VType *
+VType *
 primitive_type (const std::string &n)
 {
   static std::map<std::string, VType *> prims;

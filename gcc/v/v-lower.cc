@@ -2388,6 +2388,202 @@ fn_value_types (EscapeScan &sc, Expr *call, std::vector<VType *> &out)
   return false;
 }
 
+/* Whether a value of type T may be, or hold, a reference, for the places
+   that a value given to them is stored in by its address.  */
+
+static bool
+holds_reference (VType *t, int depth = 0)
+{
+  if (!t || depth > 6)
+    return true;
+  VType *u = unalias (t);
+  switch (u->kind)
+    {
+    case TK_PTR: case TK_VOIDPTR:
+      return true;
+    case TK_ARRAY: case TK_FIXED: case TK_OPTION: case TK_RESULT:
+    case TK_CHAN: case TK_SHARED:
+      return u->elem && holds_reference (u->elem, depth + 1);
+    case TK_MAP:
+      return u->elem2 && holds_reference (u->elem2, depth + 1);
+    case TK_SUM:
+      for (VType *v : sum_variants (u))
+	if (v && holds_reference (v, depth + 1))
+	  return true;
+      return false;
+    case TK_IFACE:
+      /* Those with mutable fields refer to what they are made from.  */
+      resolve_iface (u);
+      for (auto &f : u->iface->fields)
+	if (f.is_mut)
+	  return true;
+      return false;
+    default:
+      return false;
+    }
+}
+
+/* Whether a field with the name NAME, of any struct, may hold one.  */
+
+static bool
+reference_field_p (const std::string &name)
+{
+  static std::map<std::string, bool> known;
+  static size_t indexed_types = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->types.size ();
+  if (n != indexed_types)
+    {
+      known.clear ();
+      std::vector<VType *> structs;
+      for (Module *m : comp.module_order)
+	for (auto &kv : m->types)
+	  if (kv.second && kv.second->kind == TK_STRUCT && kv.second->st)
+	    structs.push_back (kv.second);
+      for (VType *t : structs)
+	{
+	  resolve_struct (t);
+	  for (auto &fi : t->st->fields)
+	    known[fi.name] |= holds_reference (fi.type);
+	}
+      indexed_types = n;
+    }
+  auto it = known.find (name);
+  return it == known.end () || it->second;
+}
+
+/* The initializer of the local NAME in the block B, if one declaration
+   gives it one.  */
+
+static Expr *
+local_initializer (Block *b, const std::string &name)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      {
+	if (s->kind == S_DECL && s->lhs.size () == s->rhs.size ())
+	  for (size_t i = 0; i < s->lhs.size (); i++)
+	    if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == name)
+	      return s->rhs[i];
+	if (Expr *e = local_initializer (s->body, name))
+	  return e;
+      }
+  return nullptr;
+}
+
+/* Whether the place E may hold a reference, as far as its names tell.  */
+
+static bool
+reference_place_p (EscapeScan &sc, Expr *e)
+{
+  while (e && (e->kind == E_PAREN || e->kind == E_INDEX))
+    e = e->a;
+  if (!e)
+    return true;
+  if (e->kind == E_SELECTOR)
+    return reference_field_p (e->name);
+  if (e->kind != E_IDENT)
+    return true;
+  if (sc.fn && sc.fn->decl && sc.params.count (e->name))
+    {
+      const std::vector<Param> &ps = sc.fn->decl->sig.params;
+      for (size_t j = 0; j < ps.size () && j < sc.fn->params.size (); j++)
+	if (ps[j].name == e->name)
+	  return ps[j].is_variadic || holds_reference (sc.fn->params[j]);
+      return holds_reference (sc.fn->recv);
+    }
+  if (sc.locals.count (e->name))
+    {
+      Expr *init = sc.fn && sc.fn->decl
+		   ? local_initializer (sc.fn->decl->body, e->name) : nullptr;
+      /* A variable of a struct, a number or a string takes a copy.  */
+      return !init
+	     || (init->kind != E_STRUCT_INIT && init->kind != E_INT
+		 && init->kind != E_FLOAT && init->kind != E_STRING
+		 && init->kind != E_INTERP && init->kind != E_BOOL
+		 && !(init->kind == E_IDENT && sc.by_value.count (init->name)));
+    }
+  for (Module *m : comp.module_order)
+    {
+      auto g = m->globals.find (e->name);
+      if (g != m->globals.end () && g->second->type)
+	return holds_reference (g->second->type);
+    }
+  return true;
+}
+
+/* Whether E gives the value that one of the names of SC.by_value denotes,
+   as `l` does for `fn (mut l T) f ()`, to what may take its address: that
+   of a `mut` parameter is the caller's, so that what keeps it keeps a
+   reference to a variable of the caller.  */
+
+static bool
+gives_value (EscapeScan &sc, Expr *e)
+{
+  if (!e || sc.by_value.empty ())
+    return false;
+  auto tail = [&] (Block *b) {
+    return b && !b->stmts.empty () && b->stmts.back ()->kind == S_EXPR
+	   && gives_value (sc, b->stmts.back ()->expr);
+  };
+  switch (e->kind)
+    {
+    case E_IDENT:
+      return sc.by_value.count (e->name) > 0;
+    case E_PAREN: case E_AS: case E_LIKELY:
+      return gives_value (sc, e->a);
+    case E_UNSAFE:
+      return gives_value (sc, e->a) || tail (e->block);
+    case E_OR:
+      return gives_value (sc, e->a) || tail (e->block);
+    case E_IF:
+      for (auto &br : e->ifs)
+	if (tail (br.body))
+	  return true;
+      return false;
+    case E_MATCH:
+      for (auto &br : e->matches)
+	if (tail (br.body))
+	  return true;
+      return false;
+    case E_ARRAY_LIT: case E_MAP_LIT: case E_STRUCT_INIT: case E_TUPLE:
+      for (Expr *x : e->args)
+	if (gives_value (sc, x))
+	  return true;
+      return false;
+    case E_CALL:
+      /* A conversion, as `?&T(l)` is.  */
+      return e->a && e->a->kind == E_TYPE && e->args.size () == 1
+	     && gives_value (sc, e->args[0]);
+    default:
+      return false;
+    }
+}
+
+/* Whether the conversion CALL takes the address of such a value: to a
+   reference, a voidptr or, as V's documentation has it, an integer.  */
+
+static bool
+address_conversion_p (EscapeScan &sc, Expr *call)
+{
+  if (call->args.size () != 1 || !call->a || !gives_value (sc, call->args[0]))
+    return false;
+  if (call->a->kind == E_TYPE && call->a->type)
+    {
+      const TypeRef *t = call->a->type;
+      while (t && (t->kind == TR_OPTION || t->kind == TR_RESULT))
+	t = t->elem;
+      return t && t->kind == TR_PTR;
+    }
+  if (call->a->kind != E_IDENT || sc.locals.count (call->a->name)
+      || sc.params.count (call->a->name))
+    return false;
+  VType *t = primitive_type (call->a->name);
+  return t && (t->kind == TK_VOIDPTR || t->kind == TK_PTR
+	       || (t->kind == TK_INT && t->bits >= 32));
+}
+
 /* Whether E may be, or hold, the reference that SC follows.  */
 
 static bool
@@ -2434,6 +2630,23 @@ derives (EscapeScan &sc, Expr *e)
 	  if (sc.tainted.count (c.name))
 	    return true;
       return false;
+    case E_STRUCT_INIT:
+      for (size_t i = 0; i < e->args.size (); i++)
+	if (gives_value (sc, e->args[i])
+	    && (i >= e->names.size () || e->names[i].empty ()
+		|| reference_field_p (e->names[i])))
+	  return true;
+      break;
+    case E_ARRAY_INIT:
+      if (e->type && e->type->elem && e->type->elem->kind == TR_PTR)
+	for (Expr *x : e->args)
+	  if (gives_value (sc, x))
+	    return true;
+      break;
+    case E_CALL:
+      if (address_conversion_p (sc, e))
+	return true;
+      break;
     default:
       break;
     }
@@ -2496,7 +2709,9 @@ scan_expr (EscapeScan &sc, Expr *e)
 	    Expr *a = e->args[i];
 	    Expr *r = place_root (a);
 	    bool place = r && r->kind == E_IDENT && sc.tainted.count (r->name);
-	    bool value = derives (sc, a);
+	    bool value = derives (sc, a)
+			 /* `[l]` for an array of references.  */
+			 || (!place && gives_value (sc, a));
 	    if ((place || value) && callee_keeps (sc, e, (int) i, !value))
 	      sc.escapes = true;
 	  }
@@ -2511,8 +2726,18 @@ scan_expr (EscapeScan &sc, Expr *e)
 	sc.escapes = true;
       return;
     case E_INFIX:
-      if (e->op == T_SHL && derives (sc, e->b))
-	flows_into (sc, e->a);
+      if (e->op == T_SHL || e->op == T_ARROW)
+	{
+	  if (derives (sc, e->b)
+	      || (gives_value (sc, e->b) && reference_place_p (sc, e->a)))
+	    {
+	      /* Another thread may take it out of a channel.  */
+	      if (e->op == T_ARROW)
+		sc.escapes = true;
+	      else
+		flows_into (sc, e->a);
+	    }
+	}
       break;
     default:
       break;
@@ -2541,6 +2766,23 @@ scan_expr (EscapeScan &sc, Expr *e)
     }
 }
 
+/* Whether the value IDX of those that the function of SC returns may be, or
+   hold, a reference.  */
+
+static bool
+returns_reference (EscapeScan &sc, size_t idx)
+{
+  VType *t = sc.fn ? sc.fn->ret : nullptr;
+  if (!t)
+    return true;
+  VType *u = unalias (t);
+  if ((u->kind == TK_OPTION || u->kind == TK_RESULT) && u->elem)
+    u = unalias (u->elem);
+  if (u->kind == TK_TUPLE)
+    return idx >= u->elems.size () || holds_reference (u->elems[idx]);
+  return holds_reference (u);
+}
+
 static void
 scan_stmt (EscapeScan &sc, Stmt *s)
 {
@@ -2549,8 +2791,9 @@ scan_stmt (EscapeScan &sc, Stmt *s)
   switch (s->kind)
     {
     case S_RETURN:
-      for (Expr *x : s->rhs)
-	if (derives (sc, x))
+      for (size_t i = 0; i < s->rhs.size (); i++)
+	if (derives (sc, s->rhs[i])
+	    || (gives_value (sc, s->rhs[i]) && returns_reference (sc, i)))
 	  sc.escapes = true;
       break;
     case S_DECL:
@@ -2559,7 +2802,10 @@ scan_stmt (EscapeScan &sc, Stmt *s)
 	{
 	  Expr *r = s->rhs.size () == s->lhs.size () ? s->rhs[i]
 		    : s->rhs.empty () ? nullptr : s->rhs[0];
-	  if (derives (sc, r))
+	  if (derives (sc, r)
+	      /* A declared variable gets a copy of the value.  */
+	      || (s->kind == S_ASSIGN && gives_value (sc, r)
+		  && reference_place_p (sc, s->lhs[i])))
 	    flows_into (sc, s->lhs[i]);
 	}
       break;
@@ -5769,6 +6015,30 @@ lower_stmt (FnCtx &fc, Stmt *s)
 			    "%<unsafe%> blocks as it might refer to an object "
 			    "stored on stack; declare it mutable",
 			    sx->a->name.c_str ());
+	      }
+	  }
+	/* As with the official compiler, a function that is not generic
+	   returns no reference to the struct that a `mut p T` parameter
+	   names by the name alone outside unsafe code, unless the struct is
+	   a @[heap] one; nor does it, or an assignment, take a value that a
+	   branch gives for a reference.  */
+	if (s->rhs.size () == 1 && rt_ && unalias (rt_)->kind == TK_PTR
+	    && fc.subst.empty () && !fc.unsafe_depth)
+	  {
+	    Expr *sx = strip_parens (s->rhs[0]);
+	    LocalVar *lv = sx && sx->kind == E_IDENT
+			   ? fc.lookup_var (sx->name) : nullptr;
+	    VType *lu = lv && lv->is_mut_param && lv->is_param && lv->type
+			? unalias (lv->type) : nullptr;
+	    if (lu && lu->kind == TK_STRUCT && lu->st
+		&& unalias (unalias (rt_)->elem) == lu)
+	      {
+		resolve_struct (lu);
+		if (!lu->st->is_heap)
+		  error_at (sx->loc, "%qs cannot be referenced outside "
+			    "%<unsafe%> blocks as it might be stored on stack; "
+			    "consider declaring %qs as %<@[heap]%>",
+			    sx->name.c_str (), type_name (lv->type).c_str ());
 	      }
 	  }
 	/* As with the official compiler, a method with a `mut` receiver of

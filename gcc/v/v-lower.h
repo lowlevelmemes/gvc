@@ -625,6 +625,8 @@ Value build_compare (FnCtx &fc, TokKind op, Value a, Value b,
 		     location_t loc);
 tree build_bool (bool b);
 bool type_contains_pointers (VType *t);
+/* The builtin type with the name N, such as int or voidptr, or null.  */
+VType *primitive_type (const std::string &n);
 tree elem_size_tree (VType *t);
 Value zero_val (VType *t);
 Value lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
