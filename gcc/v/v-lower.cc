@@ -7564,6 +7564,16 @@ compile_files (unsigned n, const char **names)
       return;
     }
   ctfe_run (m);
+  /* The values of every enum of the module, also of those that nothing
+     uses, for what is wrong with them.  */
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      if (d->kind == D_ENUM)
+	{
+	  auto it = m->types.find (d->name);
+	  if (it != m->types.end ())
+	    resolve_enum (it->second);
+	}
 
   /* Lower every function with a body in this module.  */
   for (auto *f : m->all_fns)
