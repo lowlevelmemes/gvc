@@ -3439,6 +3439,13 @@ reflected_type (FnCtx &fc, Expr *e)
       if (it != fc.ct.end () && it->second.kind == "field")
 	return it->second.type;
     }
+  /* typeof(field) of the variable itself too.  */
+  if (e && strip_parens (e)->kind == E_IDENT)
+    {
+      auto it = fc.ct.find (strip_parens (e)->name);
+      if (it != fc.ct.end () && it->second.kind == "field")
+	return it->second.type;
+    }
   if (!e || e->kind != E_SELECTOR || !e->a || e->a->kind != E_IDENT)
     return nullptr;
   auto it = fc.ct.find (e->a->name);
@@ -7848,6 +7855,27 @@ lower_as (FnCtx &fc, Expr *e)
   return convert_to (fc, v, t, e->loc, "`as` cast");
 }
 
+/* The type of the field that the variable of `$for field in T.fields`
+   stands for where it is the operand of typeof, sizeof or isreftype, as
+   with the official compiler, or null.  */
+
+static VType *
+reflected_field_operand (FnCtx &fc, Expr *e)
+{
+  std::string n;
+  if (e->a && strip_parens (e->a)->kind == E_IDENT)
+    n = strip_parens (e->a)->name;
+  else if (!e->a && e->type && e->type->kind == TR_NAME
+	   && e->type->mod.empty () && e->type->args.empty ())
+    n = e->type->name;
+  else
+    return nullptr;
+  auto it = fc.ct.find (n);
+  if (it == fc.ct.end () || it->second.kind != "field")
+    return nullptr;
+  return it->second.type;
+}
+
 static Value
 lower_typeof (FnCtx &fc, Expr *e)
 {
@@ -7965,6 +7993,13 @@ static Value
 lower_sizeof (FnCtx &fc, Expr *e)
 {
   VType *t = nullptr;
+  /* sizeof(field) of a reflection loop's field: that of its type.  */
+  if (VType *ft = reflected_field_operand (fc, e))
+    {
+      tree gt = gcc_type (ft);
+      tree sz = gt == void_type_node ? size_zero_node : TYPE_SIZE_UNIT (gt);
+      return Value (fold_convert (gcc_type (bt.u32), sz), bt.u32);
+    }
   /* As with the official compiler, sizeof(c'...') is that of the C
      string's bytes, its terminating zero included.  */
   if (!e->type && e->a && strip_parens (e->a)->kind == E_STRING
@@ -8931,7 +8966,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_ISREFTYPE:
       {
-	VType *t = e->type ? fc.resolve (e->type) : nullptr;
+	VType *t = reflected_field_operand (fc, e);
+	if (!t && e->type)
+	  t = fc.resolve (e->type);
 	if (!t)
 	  {
 	    fc.push_stmts ();

@@ -1,0 +1,5 @@
+a string 24 true
+f u64 8 false
+g []int 48 true
+h &int 8 true
+i u8 1 false
