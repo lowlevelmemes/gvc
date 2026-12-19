@@ -4133,6 +4133,22 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
       *handled = false;
       return error_value ();
     }
+  /* A fixed array of threads waits for them as an array of them does,
+     as with the official compiler.  */
+  if (t->kind == TK_FIXED && t->elem && unalias (t->elem)->kind == TK_THREAD
+      && name == "wait" && args.empty ())
+    {
+      tree addr = r.lvalue ? addr_of (fc, r)
+		  : build_fold_addr_expr (save_to_tmp (fc, r.t));
+      if (!r.lvalue)
+	v_mark_addressable (TREE_OPERAND (addr, 0));
+      r = Value (build_call_n (rt ("__v_array_from"), 4, isize_cst (t->len),
+			       elem_size_tree (t->elem),
+			       fold_convert (ptr_type_node, addr),
+			       build_int_cst (integer_type_node, 0)),
+		 array_of (t->elem));
+      t = unalias (r.type);
+    }
   if (t->kind == TK_ARRAY && unalias (t->elem)->kind == TK_THREAD
       && name == "wait" && args.empty ())
     {
