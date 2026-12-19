@@ -1381,6 +1381,76 @@ alike_under_aliases (VType *a, VType *b)
 	 && alike_under_aliases (a->elem, b->elem);
 }
 
+/* Whether a payload of type FROM converts to one of type TO, as a value
+   would in the context CTX, found quietly.  Not to a reference, which
+   would be one to a copy of the payload.  */
+
+static bool
+payload_converts (FnCtx &fc, VType *from, VType *to, const char *ctx)
+{
+  VType *uf = unalias (from), *ut = unalias (to);
+  if (uf->kind == TK_VOID || ut->kind == TK_VOID || is_error (from)
+      || is_error (to))
+    return false;
+  if ((ut->kind == TK_PTR || ut->kind == TK_VOIDPTR)
+      && uf->kind != TK_PTR && uf->kind != TK_VOIDPTR)
+    return false;
+  diagnostics::buffer quiet (*global_dc);
+  diagnostics::buffer *saved_buf = global_dc->get_diagnostic_buffer ();
+  global_dc->set_diagnostic_buffer (&quiet);
+  fc.push_stmts ();
+  bool saved_discard = fc.discard;
+  fc.discard = true;
+  Value r = convert_to (fc, Value (build_zero_cst (gcc_type (from)), from),
+			to, UNKNOWN_LOCATION, ctx);
+  fc.discard = saved_discard;
+  fc.pop_stmts ();
+  global_dc->clear_diagnostic_buffer (quiet);
+  global_dc->set_diagnostic_buffer (saved_buf);
+  return r.ok () && !is_error (r.type);
+}
+
+/* The option or the result V as TO, an option or a result of another
+   payload type, to which its payload converts: as with the official
+   compiler, the payload converted where V has one, and none or V's error
+   otherwise.  */
+
+static Value
+convert_payload (FnCtx &fc, Value v, VType *to, location_t loc,
+		 const char *ctx)
+{
+  VType *f = unalias (v.type), *t = unalias (to);
+  tree gt = gcc_type (to);
+  tree o = save_to_tmp (fc, v.t);
+  tree res = fc.tmp (gt);
+  fc.push_stmts ();
+  Value pv = convert_to (fc, Value (opt_data (o), f->elem), t->elem, loc,
+			 ctx);
+  Value w = pv.ok () ? wrap_option (fc, pv, to, loc) : pv;
+  if (w.ok ())
+    fc.add (build2 (MODIFY_EXPR, gt, res, w.t));
+  tree some = fc.pop_stmts ();
+  if (!w.ok ())
+    return error_value ();
+  tree other;
+  if (t->kind == TK_OPTION)
+    other = build2 (MODIFY_EXPR, gt, res, option_none (to).t);
+  else
+    {
+      vec<constructor_elt, va_gc> *ce = NULL;
+      tree sf = find_field (gt, "state");
+      CONSTRUCTOR_APPEND_ELT (ce, sf, fold_convert (TREE_TYPE (sf),
+						    opt_state (o)));
+      CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "err"), res_err (o));
+      other = build2 (MODIFY_EXPR, gt, res, build_constructor (gt, ce));
+    }
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			  build_int_cst (TREE_TYPE (opt_state (o)), 0)),
+		  some, other));
+  return Value (res, to);
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -1791,6 +1861,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 			  build2 (MODIFY_EXPR, gt, res, option_none (to).t)));
 	  return Value (res, to);
 	}
+      /* And so is an option of any payload type that converts to that of
+	 TO, as with the official compiler: `?[2]int` as `?[]int`.  */
+      if (f->kind == TK_OPTION && f->elem && t->elem
+	  && payload_converts (fc, f->elem, t->elem, ctx))
+	return convert_payload (fc, v, to, loc, ctx);
       if (f->kind == TK_OPTION)
 	break;
       /* A value passed to an option of a reference to it is passed by
@@ -1825,6 +1900,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return Value (v.t, to);
 	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	}
+      /* A result of a payload type that converts to that of TO, as with
+	 the official compiler, as options do.  */
+      if (f->kind == TK_RESULT && f->elem && t->elem
+	  && payload_converts (fc, f->elem, t->elem, ctx))
+	return convert_payload (fc, v, to, loc, ctx);
       if (f->kind == TK_RESULT)
 	break;
       if (f->kind == TK_NONE)
