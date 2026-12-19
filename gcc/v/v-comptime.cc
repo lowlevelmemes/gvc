@@ -1059,20 +1059,26 @@ attr_is_schema (FnCtx &fc, Expr *e)
 
 void
 narrow_attr_schemas (FnCtx &fc, Expr *e,
-		     std::vector<std::pair<std::string, VType *> > &saved)
+		     std::vector<std::pair<std::string, VType *> > &saved,
+		     bool truth)
 {
   if (!e)
     return;
   if (e->kind == E_PAREN)
-    return narrow_attr_schemas (fc, e->a, saved);
-  if (e->kind == E_INFIX && e->op == T_AND)
+    return narrow_attr_schemas (fc, e->a, saved, truth);
+  if (e->kind == E_PREFIX && e->op == T_NOT)
+    return narrow_attr_schemas (fc, e->a, saved, !truth);
+  /* Both sides of `a && b` hold where it does, and neither side of
+     `a || b` where it does not.  */
+  if (e->kind == E_INFIX
+      && ((e->op == T_AND && truth) || (e->op == T_OR && !truth)))
     {
-      narrow_attr_schemas (fc, e->a, saved);
-      narrow_attr_schemas (fc, e->b, saved);
+      narrow_attr_schemas (fc, e->a, saved, truth);
+      narrow_attr_schemas (fc, e->b, saved, truth);
       return;
     }
   if (VType *sch = attr_is_schema (fc, e))
-    if (!e->flag)
+    if (e->flag != truth)
       {
 	auto &b = fc.ct[e->a->name];
 	saved.push_back (std::make_pair (e->a->name, b.schema));
@@ -1268,17 +1274,14 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 void
 lower_comptime_if (FnCtx &fc, Stmt *s)
 {
-  if (eval_comptime_cond (fc, s->expr))
-    {
-      /* `$if attr is Schema` gives ATTR the fields of the schema in the
-	 branch.  */
-      std::vector<std::pair<std::string, VType *> > saved;
-      narrow_attr_schemas (fc, s->expr, saved);
-      fc.add (lower_block (fc, s->body));
-      for (size_t k = saved.size (); k-- > 0;)
-	if (fc.ct.count (saved[k].first))
-	  fc.ct[saved[k].first].schema = saved[k].second;
-    }
+  /* `$if attr is Schema` gives ATTR the fields of the schema in the
+     branch, and `$if attr !is Schema` in the `$else`.  */
+  std::vector<std::pair<std::string, VType *> > saved;
+  bool c = eval_comptime_cond (fc, s->expr);
+  if (c || s->else_stmt)
+    narrow_attr_schemas (fc, s->expr, saved, c);
+  if (c)
+    fc.add (lower_block (fc, s->body));
   else if (s->else_stmt)
     {
       if (s->else_stmt->kind == S_COMPTIME_IF)
@@ -1286,6 +1289,9 @@ lower_comptime_if (FnCtx &fc, Stmt *s)
       else
 	fc.add (lower_block (fc, s->else_stmt->body));
     }
+  for (size_t k = saved.size (); k-- > 0;)
+    if (fc.ct.count (saved[k].first))
+      fc.ct[saved[k].first].schema = saved[k].second;
 }
 
 /* ---------------------------------------------------------------------

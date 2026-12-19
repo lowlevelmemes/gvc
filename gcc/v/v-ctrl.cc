@@ -1052,6 +1052,9 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	}
   if (e->is_comptime)
     {
+      /* The narrowings of attributes to schemas of the conditions of the
+	 branches before, which do not hold.  */
+      std::vector<std::pair<std::string, VType *> > before;
       for (auto &br : e->ifs)
 	{
 	  if (!br.cond || eval_comptime_cond (fc, br.cond))
@@ -1059,6 +1062,7 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	      /* `$if attr is Schema` gives ATTR the fields of the schema
 		 in the branch.  */
 	      std::vector<std::pair<std::string, VType *> > saved;
+	      saved.swap (before);
 	      if (br.cond)
 		narrow_attr_schemas (fc, br.cond, saved);
 	      Value r;
@@ -1074,7 +1078,11 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		  fc.ct[saved[k].first].schema = saved[k].second;
 	      return r;
 	    }
+	  narrow_attr_schemas (fc, br.cond, before, false);
 	}
+      for (size_t k = before.size (); k-- > 0;)
+	if (fc.ct.count (before[k].first))
+	  fc.ct[before[k].first].schema = before[k].second;
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
   IfResult res;

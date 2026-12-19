@@ -664,7 +664,8 @@ bool comptime_string (FnCtx &fc, Expr *e, std::string &out);
    condition E, which holds, gives, in the bindings that they change, as
    they were.  */
 void narrow_attr_schemas (FnCtx &fc, Expr *e,
-			  std::vector<std::pair<std::string, VType *> > &saved);
+			  std::vector<std::pair<std::string, VType *> > &saved,
+			  bool truth = true);
 
 /* Utilities.  */
 tree v_int_type ();
