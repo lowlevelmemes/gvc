@@ -752,6 +752,9 @@ field or element (@code{= unsafe @{ nil @}} makes a null one).
 @item
 An @code{asm} block, as inline assembly does what it will with memory.
 @item
+Making an array of its fields, @code{array@{data: p, len: n@}}, which may
+be any memory, and taking such an array for one of some type.
+@item
 Incrementing or decrementing a pointer with @code{++} or @code{--}, which
 is pointer arithmetic, as @code{+} and @code{-} of pointers are, outside
 @code{unsafe}.  The official compiler only warns about it.
@@ -828,6 +831,12 @@ passes its value, so a local that is one stays where it is.  A local also
 lives on the heap when the address of it, or of a part that it holds,
 leaves the function as an integer, but not for an address into the buffer
 of an array, a string or a map that it refers to.
+
+A thread whose handle is discarded, as by the statement @code{spawn
+f()}, or by a comparison of handles, releases what its function returns
+when that ends, as V's documentation has it: with the method
+@code{drop()} of its type, or else those of its parts, and by joining the
+threads whose handles it holds.  What references refer to is left alone.
 
 Single operations on a @code{shared} map lock it by themselves, as V's
 documentation describes: a statement that changes the map, for the whole

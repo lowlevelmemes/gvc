@@ -76,8 +76,9 @@ them:
   interfaces, function and interface fields left out of struct literals,
   map values of references or interfaces read without `or {}`, and
   globals that would start out null;
-- `asm` blocks, union reads, calls of `@[unsafe]` functions and `++` and
-  `--` of pointers outside `unsafe`;
+- `asm` blocks, union reads, calls of `@[unsafe]` functions, arrays made
+  of their fields, `array{data: p, len: n}`, and `++` and `--` of pointers
+  outside `unsafe`;
 - the methods with a reference receiver of instances of generic structs
   that can change, taken as values outside `unsafe`, which the official
   compiler refuses for other structs;
@@ -138,6 +139,9 @@ official compiler leaves some of those references dangling.
 - `time.load_location` reads the time zones of `ZONEINFO`, of the
   system's database and of the registered loaders, but has no
   `zoneinfo.zip` of a V installation to fall back on.
+- Arithmetic promotes an integer only to a type that holds all its
+  values, as V's documentation has it, so `u64 * i64` needs a cast, where
+  the official compiler takes the type of the wider or the left operand.
 - A union prints without its members, which the official compiler reads
   all of, whichever holds the value.
 - A `?&T` that is `none` prints as `&Option(none)`, as it does in a
