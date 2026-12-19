@@ -7880,6 +7880,10 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 			   ? cast_elems_alike (uf->elem, ut->elem, &reads_refs)
 			     && cast_elems_alike (uf->elem2, ut->elem2,
 						  &reads_refs)
+			   : uf->kind == TK_ARRAY && ut->kind == TK_ARRAY
+			     && uf->elem
+			     && unalias (uf->elem)->kind == TK_VOID
+			   ? (reads_refs = true)
 			   : cast_elems_alike (uf, ut, &reads_refs));
 	  if (!alike)
 	    {

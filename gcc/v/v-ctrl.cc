@@ -4096,9 +4096,56 @@ anon_struct_of (const std::vector<std::pair<std::string, VType *> > &fields,
   return t;
 }
 
+/* array{data: p, len: n}: an untyped array made of its fields, which a cast
+   to []T gives the type of its elements.  */
+
+static Value
+lower_untyped_array (FnCtx &fc, Expr *e)
+{
+  if (fc.unsafe_depth == 0 && !fc.discard
+      && stricter_rule (e->loc, Upstream::none, "an array can only be made of "
+			"its fields in %<unsafe%> blocks"))
+    return error_value ();
+  std::map<std::string, tree> vals;
+  for (size_t i = 0; i < e->args.size (); i++)
+    {
+      std::string n = i < e->names.size () ? e->names[i] : "";
+      VType *ft = n == "data" ? bt.voidptr
+		  : n == "flags" && bt.array_flags ? bt.array_flags
+		  : n == "offset" || n == "len" || n == "cap"
+		    || n == "element_size" || n == "flags" ? bt.int_ : nullptr;
+      if (!ft)
+	{
+	  error_at (e->args[i]->loc, "unknown field %qs of %<array%>",
+		    n.c_str ());
+	  return error_value ();
+	}
+      Value v = lower_expr (fc, e->args[i], ft);
+      v = convert_to (fc, v, ft, e->args[i]->loc, "field");
+      if (!v.ok ())
+	return error_value ();
+      vals[n] = v.t;
+    }
+  tree gt = gcc_array_type ();
+  vec<constructor_elt, va_gc> *ce = NULL;
+  for (tree f = TYPE_FIELDS (gt); f; f = DECL_CHAIN (f))
+    {
+      auto it = vals.find (IDENTIFIER_POINTER (DECL_NAME (f)));
+      CONSTRUCTOR_APPEND_ELT (ce, f, it == vals.end ()
+				     ? build_zero_cst (TREE_TYPE (f))
+				     : fold_convert (TREE_TYPE (f),
+						     it->second));
+    }
+  return Value (build_constructor (gt, ce), array_of (bt.void_));
+}
+
 Value
 lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 {
+  if (e->type && e->type->kind == TR_NAME && e->type->mod.empty ()
+      && e->type->name == "array" && e->type->args.empty ()
+      && !bt.array_struct && !fc.subst.count ("array"))
+    return lower_untyped_array (fc, e);
   VType *t = nullptr;
   if (e->type)
     {
