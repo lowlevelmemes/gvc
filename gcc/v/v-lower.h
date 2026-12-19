@@ -598,6 +598,10 @@ Value implicit_slice_clone (FnCtx &fc, Expr *r, Value v, bool dest_mut);
 Expr *array_header_cast_arg (Expr *e);
 extern std::set<Expr *> bound_mut_ref_sites;
 
+/* Whether the block B ends by leaving it: return, break, continue, goto,
+   panic or exit.  */
+bool block_exits (Block *b);
+
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
 tree typeinfo_base (tree ti);

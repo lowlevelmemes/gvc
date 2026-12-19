@@ -6072,6 +6072,64 @@ warn_invalid_enum_cast (FnCtx &fc, VType *e, Expr *arg, location_t loc)
 		type_name (e).c_str ());
 }
 
+/* Whether E, a part of the operand of `&`, gives a value that is no
+   place, which has no address, as the official compiler has it: a call,
+   a literal, an operation, a match, an or-block, an `as` of no place, or
+   what an if gives; with DIRECT, as the operand itself, not a conversion,
+   which `&` takes to the heap.  */
+
+static bool
+value_operand_p (FnCtx &fc, Expr *e, bool direct = false)
+{
+  e = strip_parens (e);
+  VType *t = nullptr;
+  switch (e->kind)
+    {
+    case E_CALL:
+      return !direct || !(e->a && is_type_expr (fc, e->a, &t) && t);
+    case E_INT: case E_FLOAT: case E_BOOL: case E_STRING: case E_INTERP:
+    case E_CHAR: case E_INFIX: case E_POSTFIX: case E_MATCH: case E_IF:
+    case E_STRUCT_INIT: case E_ARRAY_LIT: case E_MAP_LIT:
+    case E_ARRAY_INIT:
+      return true;
+    case E_PREFIX:
+      return e->op != T_STAR && e->op != T_AMP;
+    case E_OR:
+      return e->or_kind == OR_BLOCK;
+    case E_AS:
+      {
+	/* What a reference to a sum refers to is a place.  */
+	VType *at = e->a ? expr_type_quiet (fc, e->a) : nullptr;
+	if (at && !is_error (at) && unalias (at)->kind == TK_PTR)
+	  return false;
+	return e->a && value_operand_p (fc, e->a);
+      }
+    default:
+      return false;
+    }
+}
+
+/* Whether X, the operand of `&`, is no place whose address may be taken,
+   as the official compiler has it, which refuses it: a value that
+   value_operand_p says is none, or a field or an element of one, or of
+   what `as` makes of a sum, that is not reached through a reference.  */
+
+static bool
+unaddressable_p (FnCtx &fc, Expr *x)
+{
+  x = strip_parens (x);
+  while ((x->kind == E_SELECTOR || x->kind == E_INDEX) && x->a)
+    {
+      VType *bt_ = expr_type_quiet (fc, x->a);
+      if (bt_ && !is_error (bt_) && unalias (bt_)->kind == TK_PTR)
+	return false;
+      x = strip_parens (x->a);
+      if (x->kind != E_SELECTOR && x->kind != E_INDEX)
+	return x->kind == E_AS || value_operand_p (fc, x);
+    }
+  return false;
+}
+
 /* V, the value of ARG of a cast to a reference to T, as the cast takes
    it: as with the official compiler, `&u8(&a)` of a dynamic array A, to a
    reference to anything but an array, refers to its elements.  A
@@ -7119,12 +7177,60 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		return heap_box (fc, v);
 	      }
 	  }
-	/* &Struct{...}: heap allocation.  */
-	if (x->kind == E_STRUCT_INIT || x->kind == E_ARRAY_LIT
-	    || x->kind == E_MAP_LIT || x->kind == E_ARRAY_INIT
-	    || x->kind == E_CALL || x->kind == E_STRING
-	    || x->kind == E_INTERP || x->kind == E_INT || x->kind == E_FLOAT
-	    || x->kind == E_IF || x->kind == E_MATCH || x->kind == E_OR)
+	/* &Struct{...}: heap allocation, as of the other values that the
+	   official compiler takes the address of: arrays, maps, what an if
+	   gives, what `?` and `!` give, and an or-block that exits, which
+	   is what the option holds, conversions to sums and interfaces,
+	   and, as V's documentation has it, what `as` makes of a sum that is
+	   no place, as `&(f() as T)`, whose storage the reference keeps.  */
+	bool heap_value = x->kind == E_STRUCT_INIT || x->kind == E_ARRAY_LIT
+			  || x->kind == E_MAP_LIT || x->kind == E_ARRAY_INIT
+			  || x->kind == E_IF
+			  || (x->kind == E_OR
+			      && (x->or_kind != OR_BLOCK || block_exits (x->block)))
+			  || (x->kind == E_CALL && !value_operand_p (fc, x, true))
+			  || (x->kind == E_AS && value_operand_p (fc, x));
+	/* &((Conv(x) as [N]T)[i]), as with the official compiler: the
+	   element of a copy on the heap of what `as` makes of the sum.  */
+	if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE)
+	  {
+	    Expr *pa = strip_parens (x->a);
+	    Expr *op = pa->kind == E_AS && pa->a ? strip_parens (pa->a) : nullptr;
+	    VType *ct = nullptr;
+	    if (op && op->kind == E_CALL && op->a && is_type_expr (fc, op->a, &ct)
+		&& ct)
+	      {
+		Value pv = lower_expr (fc, pa);
+		if (!pv.ok ())
+		  return pv;
+		VType *fu = unalias (pv.type);
+		if (fu->kind == TK_FIXED)
+		  {
+		    tree p = save_to_tmp (fc, heap_box (fc, pv).t);
+		    Value iv = convert_to (fc, lower_expr (fc, x->b, bt.int_),
+					   bt.int_, x->b->loc);
+		    if (!iv.ok ())
+		      return iv;
+		    tree i = save_to_tmp (fc, fold_convert (v_int_type (), iv.t));
+		    if (flag_bounds_check)
+		      fc.add (bounds_check (i, isize_cst (fu->len), x->loc));
+		    tree el = build4 (ARRAY_REF, gcc_type (fu->elem),
+				      build_simple_mem_ref (p), i, NULL_TREE,
+				      NULL_TREE);
+		    return Value (build_fold_addr_expr (el), ptr_to (fu->elem));
+		  }
+	      }
+	  }
+	/* As with the official compiler, no address of other values, nor of
+	   their fields or elements, which have no place of their own.  */
+	if (!heap_value
+	    && (value_operand_p (fc, x, true) || unaddressable_p (fc, x)))
+	  {
+	    error_at (e->loc, "cannot take the address of %qs",
+		      expr_to_string (x).c_str ());
+	    return error_value ();
+	  }
+	if (heap_value)
 	  {
 	    VType *exp = expected && unalias (expected)->kind == TK_PTR
 			 ? unalias (expected)->elem : nullptr;

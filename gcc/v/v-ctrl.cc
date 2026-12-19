@@ -358,7 +358,7 @@ add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when)
   add_cond_casts (fc, cond, when, true);
 }
 
-static bool
+bool
 block_exits (Block *b)
 {
   if (!b || b->stmts.empty ())
