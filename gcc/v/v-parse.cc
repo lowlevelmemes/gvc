@@ -1733,13 +1733,17 @@ Parser::parse_type_name ()
       t->kind = TR_THREAD;
       /* `thread (int, int)`, the `(` apart from `thread`: of a function
 	 that returns several values.  */
-      bool tuple = at (T_LPAREN) && !cur ().nl_before && pos_ > 0
-		   && LOCATION_LINE (cur ().loc)
-		      == LOCATION_LINE (toks_[pos_ - 1].loc)
-		   && LOCATION_COLUMN (cur ().loc)
-		      > LOCATION_COLUMN (toks_[pos_ - 1].loc) + 6;
+      bool spaced = !cur ().nl_before && pos_ > 0
+		    && LOCATION_LINE (cur ().loc)
+		       == LOCATION_LINE (toks_[pos_ - 1].loc)
+		    && LOCATION_COLUMN (cur ().loc)
+		       > LOCATION_COLUMN (toks_[pos_ - 1].loc) + 6;
+      bool tuple = at (T_LPAREN) && spaced;
+      /* `thread [3]u32` and `thread []int`, the `[` apart from `thread`
+	 too: of a function that returns an array.  */
+      bool array = at (T_LBRACKET) && spaced;
       if (!cur ().nl_before && type_start ()
-	  && (!at (T_LPAREN) || tuple) && !at (T_LBRACKET))
+	  && (!at (T_LPAREN) || tuple) && (!at (T_LBRACKET) || array))
 	t->elem = parse_type ();
       else if (!cur ().nl_before && (at (T_QUESTION) || at (T_NOT)))
 	t->elem = parse_type ();
