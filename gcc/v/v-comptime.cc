@@ -296,6 +296,7 @@ string_cst_text (const Value &v, std::string &out)
 }
 
 static std::string attr_text (const Attr &a);
+static std::vector<std::string> attr_strings (FnCtx &fc, const Attrs &as);
 
 static std::string
 trim_set (const std::string &s, const std::string &set, bool left, bool right)
@@ -513,9 +514,9 @@ comptime_string (FnCtx &fc, Expr *e, std::string &out)
       const FnCtx::ComptimeBinding &b = it->second;
       if (b.kind != "method" || !b.method || !b.method->decl)
 	return false;
-      const Attrs *attrs = &b.method->decl->attrs;
-      out = attrs && (size_t) i < attrs->size ()
-	    ? attr_text ((*attrs)[i]) : std::string ();
+      std::vector<std::string> attrs
+	= attr_strings (fc, b.method->decl->attrs);
+      out = (size_t) i < attrs.size () ? attrs[i] : std::string ();
       return true;
     }
   if (e->kind == E_INDEX && !e->flag && e->b && e->b->kind == E_RANGE)
@@ -714,7 +715,7 @@ comptime_int (FnCtx &fc, Expr *e, long long &out)
 	      FnInfo *m = it->second.method;
 	      if (e->a->name == "attrs")
 		{
-		  out = (long long) m->decl->attrs.size ();
+		  out = (long long) attr_strings (fc, m->decl->attrs).size ();
 		  return true;
 		}
 	      if (e->a->name == "args" || e->a->name == "params")
@@ -1067,7 +1068,8 @@ attr_is_schema (FnCtx &fc, Expr *e)
 /* The attributes AS as a loop over attributes has them, as with the
    official compiler: a call-style attribute that is no use of a schema is
    one of its first positional argument, if any, and one more of each of
-   its named arguments, `name_key`.  */
+   its other arguments, in order: `name_key` for a named one and `name_N`
+   for the Nth positional one after the first.  */
 
 static Attrs
 legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas = false)
@@ -1086,28 +1088,52 @@ legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas = false)
       Attr base = a;
       base.has_arg = false;
       base.arg_is_string = false;
+      base.quote = 0;
+      base.raw = false;
       base.arg.clear ();
       for (auto &x : a.args)
 	if (x.key.empty ())
 	  {
 	    base.has_arg = true;
 	    base.arg_is_string = x.kind == 's';
+	    base.quote = x.quote;
+	    base.raw = x.raw;
 	    base.arg = x.kind == 'e' ? "." + x.text : x.text;
 	    break;
 	  }
       out.push_back (base);
+      if (schema)
+	continue;
+      int positional = 0;
       for (auto &x : a.args)
-	if (!x.key.empty () && !schema)
-	  {
-	    Attr n;
-	    n.name = a.name + "_" + x.key;
-	    n.has_arg = true;
-	    n.arg_is_string = x.kind == 's';
-	    n.arg = x.kind == 'e' ? "." + x.text : x.text;
-	    n.loc = x.loc;
-	    out.push_back (n);
-	  }
+	{
+	  if (x.key.empty () && positional++ == 0)
+	    continue;
+	  Attr n;
+	  n.name = a.name + "_"
+		   + (x.key.empty () ? std::to_string (positional - 1) : x.key);
+	  n.has_arg = true;
+	  n.arg_is_string = x.kind == 's';
+	  n.quote = x.quote;
+	  n.raw = x.raw;
+	  n.arg = x.kind == 'e' ? "." + x.text : x.text;
+	  n.loc = x.loc;
+	  out.push_back (n);
+	}
     }
+  return out;
+}
+
+/* The attributes AS as the strings of `attrs` show them, with all
+   arguments of call-style attributes, uses of schemas too, as the
+   official compiler has them.  */
+
+static std::vector<std::string>
+attr_strings (FnCtx &fc, const Attrs &as)
+{
+  std::vector<std::string> out;
+  for (auto &a : legacy_attrs (fc, as, true))
+    out.push_back (attr_text (a));
   return out;
 }
 
@@ -1180,8 +1206,9 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 		  && comptime_string (fc, e->a, needle))
 		{
 		  bool found = false;
-		  for (auto &at : it->second.method->decl->attrs)
-		    found |= attr_text (at) == needle;
+		  for (auto &at : attr_strings (fc,
+						it->second.method->decl->attrs))
+		    found |= at == needle;
 		  return found == (e->op == K_IN);
 		}
 	    }
@@ -1305,8 +1332,9 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	      && it->second.method && it->second.method->decl
 	      && comptime_string (fc, e->args[0], a))
 	    {
-	      for (auto &at : it->second.method->decl->attrs)
-		if (attr_text (at) == a)
+	      for (auto &at : attr_strings (fc,
+					    it->second.method->decl->attrs))
+		if (at == a)
 		  return 1;
 	      return 0;
 	    }
@@ -1745,15 +1773,18 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 }
 
 /* An attribute as reflection shows it: `name`, `name: arg` or
-   `name: 'arg'`.  */
+   `name: 'arg'`, with strings in the quotes they are written in, and raw
+   ones as `r'...'`, the name of `@[r'name']` too.  */
 
 static std::string
 attr_text (const Attr &a)
 {
+  std::string q (1, a.quote ? a.quote : '\'');
+  std::string r = a.raw ? "r" : "";
   if (!a.has_arg)
-    return a.name;
+    return a.name_is_string && a.raw ? r + q + a.name + q : a.name;
   if (a.arg_is_string)
-    return a.name + ": '" + a.arg + "'";
+    return a.name + ": " + r + q + a.arg + q;
   return a.name + ": " + a.arg;
 }
 
@@ -1962,8 +1993,8 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	{
 	  std::vector<tree> elems;
 	  if (b.field && b.field->attrs)
-	    for (auto &a : *b.field->attrs)
-	      elems.push_back (build_v_string (attr_text (a)));
+	    for (auto &a : attr_strings (fc, *b.field->attrs))
+	      elems.push_back (build_v_string (a));
 	  return make_array_from (fc, array_of (bt.string), elems);
 	}
       if (n == "is_pub")
@@ -2026,8 +2057,8 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
       if (n == "attrs")
 	{
 	  std::vector<tree> elems;
-	  for (auto &a : *u->en->attrs[b.index])
-	    elems.push_back (build_v_string (attr_text (a)));
+	  for (auto &a : attr_strings (fc, *u->en->attrs[b.index]))
+	    elems.push_back (build_v_string (a));
 	  return make_array_from (fc, array_of (bt.string), elems);
 	}
       if (n == "attributes")
@@ -2038,8 +2069,8 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
       if (n == "attrs")
 	{
 	  std::vector<tree> elems;
-	  for (auto &a : b.method->decl->attrs)
-	    elems.push_back (build_v_string (attr_text (a)));
+	  for (auto &a : attr_strings (fc, b.method->decl->attrs))
+	    elems.push_back (build_v_string (a));
 	  return make_array_from (fc, array_of (bt.string), elems);
 	}
       if (n == "attributes")

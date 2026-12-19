@@ -38,6 +38,9 @@ struct AttrArg
      anything else, as its text.  */
   char kind = 'r';
   std::string text;
+  /* The quote of a string, and whether it is raw (`r'...'`).  */
+  char quote = 0;
+  bool raw = false;
   location_t loc = UNKNOWN_LOCATION;
 };
 
@@ -54,6 +57,10 @@ struct Attr
   bool has_arg = false;
   bool arg_is_string = false;
   bool name_is_string = false;	/* @['name'] */
+  /* The quote of the string of the name or of the argument, and whether
+     it is raw (`r'...'`).  */
+  char quote = 0;
+  bool raw = false;
   /* The named arguments of a call-style attribute: name(key: value).  */
   std::map<std::string, std::string> named;
   Expr *cond = nullptr;		/* For @[if cond].  */

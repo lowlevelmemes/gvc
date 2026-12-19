@@ -1,0 +1,54 @@
+['plain', 'r'raw1'', 'r"raw2"', 'k: r'x\ny'', 'k2: 'q'', 'k3: "dq"', 'it's']
+plain|false|
+raw1|false|
+raw2|false|
+k|true|x\ny
+k2|true|q
+k3|true|dq
+it's|false|
+rt plain|false|
+rt raw1|false|
+rt raw2|false|
+rt k|true|x\ny
+rt k2|true|q
+rt k3|true|dq
+rt it's|false|
+['json', 'json_name: "u_n"', 'foo: "x"', 'bar: r'y\n'', 'baz: 'z'', 'baz_1: 3', 'baz_k: 4', 'baz_2: .e', 'q: .en', 'q_1: 'w'']
+json|false|
+json_name|true|u_n
+foo|true|x
+bar|true|y\n
+baz|true|z
+baz_1|true|3
+baz_k|true|4
+baz_2|true|.e
+q|true|.en
+q_1|true|w
+rt json|false|
+rt json_name|true|u_n
+rt foo|true|x
+rt bar|true|y\n
+rt baz|true|z
+rt baz_1|true|3
+rt baz_k|true|4
+rt baz_2|true|.e
+rt q|true|.en
+rt q_1|true|w
+['Route: '/a'', 'Route_n: 2', 'other: 'x'', 'other_1: 'y'']
+Route|true|/a
+other|true|x
+other_1|true|y
+rt Route|true|/a
+rt Route_n|true|2
+rt other|true|x
+rt other_1|true|y
+['baz: 'z'', 'baz_1: 3', 'baz_k: 4', 'r'raw'', 'q', 'xx: "d"']
+in
+len6
+baz_1: 3
+['baz: 'z'', 'baz_1: 3', 'baz_k: 4', 'r'raw'', 'xx: "d"']
+baz|true|z
+baz_1|true|3
+baz_k|true|4
+raw|false|
+xx|true|d

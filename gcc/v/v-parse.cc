@@ -336,6 +336,8 @@ Parser::parse_attrs (Attrs &attrs)
 	  /* @['name'] - a string attribute.  */
 	  a.name = cur ().val;
 	  a.name_is_string = true;
+	  a.quote = cur ().quote;
+	  a.raw = cur ().str_kind == 'r';
 	  next ();
 	}
       else
@@ -354,6 +356,8 @@ Parser::parse_attrs (Attrs &attrs)
 		{
 		  a.arg = cur ().val;
 		  a.arg_is_string = true;
+		  a.quote = cur ().quote;
+		  a.raw = cur ().str_kind == 'r';
 		  next ();
 		}
 	      else
@@ -395,6 +399,8 @@ Parser::parse_attrs (Attrs &attrs)
 		    {
 		      x.kind = 's';
 		      x.text = cur ().val;
+		      x.quote = cur ().quote;
+		      x.raw = cur ().str_kind == 'r';
 		      next ();
 		    }
 		  else if (at (T_DOT) && peek_kind () == T_NAME)
@@ -438,6 +444,8 @@ Parser::parse_attrs (Attrs &attrs)
 		  if (x.kind == 's' && s.empty ())
 		    {
 		      a.arg_is_string = true;
+		      a.quote = x.quote;
+		      a.raw = x.raw;
 		      s = x.text;
 		    }
 		  if (!x.key.empty ())
