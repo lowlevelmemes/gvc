@@ -7786,6 +7786,22 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 static Value
 lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 {
+  /* `&typeof(obj.$(field.name)).idx {}' in a generic function: the official
+     compiler makes a default value of what the field refers to, whose braces
+     the parser takes for a block.  */
+  if (flag_v_strictly_conforming && e->op == T_AMP && !fc.subst.empty ()
+      && expected && unalias (expected)->kind == TK_PTR
+      && e->a && e->a->kind == E_SELECTOR && e->a->name == "idx"
+      && e->a->a && e->a->a->kind == E_TYPEOF)
+    {
+      VType *rt = typeof_type (fc, e->a->a->a, e->loc);
+      if (rt && unalias (rt) == unalias (expected)
+	  && unalias (unalias (rt)->elem)->kind == TK_STRUCT)
+	{
+	  Value d = default_value (fc, unalias (rt)->elem, e->loc);
+	  return d.ok () ? heap_box (fc, d) : d;
+	}
+    }
   switch (e->op)
     {
     case T_MINUS:

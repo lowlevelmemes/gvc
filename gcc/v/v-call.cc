@@ -1731,6 +1731,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      continue;
 	    }
 	}
+      /* The official compiler passes a raw string literal as a C string.  */
+      if (flag_v_strictly_conforming && strip_parens (a)->kind == E_STRING
+	  && strip_parens (a)->str_kind == 'r'
+	  && unalias (v.type)->kind == TK_STRING
+	  && unalias (pt)->kind == TK_PTR && unalias (pt)->elem
+	  && unalias (unalias (pt)->elem)->kind == TK_INT
+	  && unalias (unalias (pt)->elem)->bits == 8)
+	v = Value (fold_convert (gcc_type (pt),
+				 component (save_to_tmp (fc, v.t), "str")),
+		   pt);
       bool saved_kept = fc.arg_kept;
       fc.arg_kept = v_fn_may_keep_param (f, (int) i);
       Value c = convert_to (fc, v, pt, a->loc,
