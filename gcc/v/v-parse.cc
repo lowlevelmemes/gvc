@@ -2167,6 +2167,13 @@ Parser::type_then_brace (size_t i) const
 	}
       return type_then_brace (j);
     }
+  /* A channel of elements of a type, `[2][2]chan int{}`.  */
+  if (toks_[i].val == "chan" && i + 1 < toks_.size ()
+      && !toks_[i + 1].nl_before
+      && (toks_[i + 1].kind == T_NAME || toks_[i + 1].kind == T_AMP
+	  || toks_[i + 1].kind == T_LBRACKET
+	  || toks_[i + 1].kind == T_QUESTION))
+    return type_then_brace (i + 1);
   i++;
   if (i + 1 < toks_.size () && toks_[i].kind == T_DOT
       && toks_[i + 1].kind == T_NAME)
@@ -4421,6 +4428,15 @@ Parser::parse_primary ()
 		       || is_upper_name (toks_[i].val)
 		       || (toks_[i].val == "map"
 			   && toks_[i + 1].kind == T_LBRACKET)
+		       /* `[3]chan int{}`.  */
+		       || (toks_[i].val == "chan" && i + 1 < toks_.size ()
+			   && !toks_[i + 1].nl_before
+			   && (toks_[i + 1].kind == T_NAME
+			       || toks_[i + 1].kind == T_AMP
+			       || toks_[i + 1].kind == T_AND
+			       || toks_[i + 1].kind == T_LBRACKET
+			       || toks_[i + 1].kind == T_QUESTION
+			       || toks_[i + 1].kind == K_FN))
 		       || toks_[i + 1].kind == T_DOT))
 		  || toks_[i].kind == T_AMP || toks_[i].kind == T_LBRACKET
 		  || toks_[i].kind == T_QUESTION

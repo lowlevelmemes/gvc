@@ -1,0 +1,5 @@
+[3]chan int
+[2][2]chan string
+[2]chan &int
+[2]chan int
+7
