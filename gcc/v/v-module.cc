@@ -3424,6 +3424,18 @@ resolve_struct (VType *t)
       FieldInfo fi;
       fi.name = fd.name;
       fi.type = resolve_type (fd.type, ctx);
+      if (t->is_c || t->in_c_struct)
+	{
+	  TypeRef *r = fd.type;
+	  VType *x = fi.type;
+	  for (; r && x; r = r->elem, x = x->elem)
+	    if (r->kind == TR_ANON_STRUCT || r->kind == TR_ANON_UNION)
+	      {
+		if (x->kind == TK_STRUCT)
+		  x->in_c_struct = true;
+		break;
+	      }
+	}
       if ((!t->is_c && unknown_c_layout (fi.type, fd.loc))
 	  || refuse_bare_iface (fi.type, fd.loc))
 	fi.type = bt.err;

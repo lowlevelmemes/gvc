@@ -4782,8 +4782,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  } saved_gd = { fc.generic_defaults, fc.generic_defaults };
 	  if (u->generic_of)
 	    fc.generic_defaults = true;
-	  if (!f.def && !u->is_c && !fc.discard && !fc.implicit_zero
-	      && !c_interop_code (fc))
+	  if (!f.def && !u->is_c && !u->in_c_struct && !fc.discard
+	      && !fc.implicit_zero && !c_interop_code (fc))
 	    {
 	      if (ft->kind == TK_PTR)
 		stricter_rule (e->loc, fc.generic_defaults || fc.type_zero

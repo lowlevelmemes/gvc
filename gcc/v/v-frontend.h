@@ -179,6 +179,8 @@ struct VType
   Decl *decl = nullptr;
   Module *mod = nullptr;
   bool is_c = false;
+  /* An anonymous struct or union in the declaration of a C struct.  */
+  bool in_c_struct = false;
   bool is_generic_template = false;
   VType *generic_of = nullptr;	/* Template of a generic instance.  */
   std::vector<std::string> generic_params;
