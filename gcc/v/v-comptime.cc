@@ -187,9 +187,13 @@ comptime_type_of (FnCtx &fc, Expr *x)
     return unalias (t);
   /* `typeof[T]().idx is $int', as of `.typ', as with the official
      compiler.  */
-  if (x->kind == E_SELECTOR && x->name == "idx" && x->a
-      && x->a->kind == E_TYPEOF && x->a->type)
-    return fc.resolve (x->a->type);
+  if (x->kind == E_SELECTOR && x->a && x->a->kind == E_TYPEOF && x->a->type
+      && (x->name == "idx" || x->name == "typ"
+	  || x->name == "unaliased_typ"))
+    {
+      t = fc.resolve (x->a->type);
+      return x->name == "unaliased_typ" ? unalias (t) : t;
+    }
   if (x->kind == E_SELECTOR && (x->name == "typ" || x->name == "type")
       && x->a && x->a->kind == E_IDENT && !fc.lookup_var (x->a->name))
     {
