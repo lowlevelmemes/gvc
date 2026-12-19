@@ -1792,18 +1792,13 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  VType *te = unalias (t->elem);
 	  if (ctx && strcmp (ctx, "argument") == 0 && te->kind == TK_PTR)
 	    break;
-	  /* It is assigned to a reference to a struct only as the value of
-	     an unsafe expression, and otherwise becomes a reference, which
-	     then points to anything, only in unsafe code, as the value of an
-	     unsafe expression, as the argument of a C function, or in code
-	     that keeps the rules of C.  The official compiler converts it
-	     anywhere.  */
-	  if (!flag_v_strictly_conforming
-	      && ((ctx && strcmp (ctx, "assignment") == 0
-		   && te->kind == TK_STRUCT && !v.unsafe_value)
-		  || (!v.unsafe_value && fc.unsafe_depth == 0
-		      && !c_interop_code (fc)
-		      && !(ctx && strcmp (ctx, "C argument") == 0))))
+	  /* It becomes a reference, which then points to anything, only in
+	     unsafe code, as the value of an unsafe expression, as the
+	     argument of a C function, or in code that keeps the rules of C.
+	     The official compiler converts it anywhere.  */
+	  if (!flag_v_strictly_conforming && !v.unsafe_value
+	      && fc.unsafe_depth == 0 && !c_interop_code (fc)
+	      && !(ctx && strcmp (ctx, "C argument") == 0))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
 	}

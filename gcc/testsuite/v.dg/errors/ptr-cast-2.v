@@ -1,9 +1,7 @@
 // Outside unsafe code, as V's documentation has "conversion to pointer from
 // an incompatible type" need unsafe, a number does not become a reference,
 // nor a voidptr or a reference to another type; as with the official V
-// compiler, a number becomes a voidptr, which nothing is read through, and
-// a voidptr is assigned to a reference to a struct as the value of an
-// unsafe expression.
+// compiler, a number becomes a voidptr, which nothing is read through.
 struct S {
 	x int
 }
@@ -24,8 +22,9 @@ fn f(vp voidptr) {
 	mut r := &S(unsafe { nil })
 	r = unsafe { vp }
 	unsafe {
-		r = vp // { dg-error "cannot use 'voidptr' as '&S' in assignment" }
+		r = vp
 	}
+	r = vp // { dg-error "cannot use 'voidptr' as '&S' in assignment" }
 	mut q := &u8(unsafe { nil })
 	q = vp // { dg-error "cannot use 'voidptr' as '&u8' in assignment" }
 	println('${voidptr(a)} ${voidptr(b)} ${voidptr(c)} ${voidptr(d)} ${voidptr(e)} ${voidptr(g)} ${voidptr(h)} ${voidptr(i)} ${voidptr(j)} ${k} ${l} ${voidptr(r)} ${voidptr(q)}')
