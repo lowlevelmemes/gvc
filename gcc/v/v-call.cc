@@ -3117,6 +3117,28 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *callee = e->a;
   location_t loc = e->loc;
+  /* A function that returns a type only runs while compiling.  */
+  {
+    Module *tm = nullptr;
+    if (callee->kind == E_IDENT && !fc.lookup_var (callee->name))
+      tm = fc.mod;
+    else if (callee->kind == E_SELECTOR && callee->a
+	     && callee->a->kind == E_IDENT && fc.file
+	     && !fc.lookup_var (callee->a->name))
+      {
+	FileScope &fs = file_scope (fc.file);
+	auto it = fs.aliases.find (callee->a->name);
+	if (it != fs.aliases.end ())
+	  tm = it->second;
+      }
+    if (tm && tm->type_fns.count (callee->name))
+      {
+	error_at (loc, "%qs returns a type, and can only be called while "
+		  "compiling, as the type %<$comptime(%s(...))%>",
+		  callee->name.c_str (), expr_to_string (callee).c_str ());
+	return error_value ();
+      }
+  }
   /* `(&f)()` of a function calls it, as in C, as with the official
      compiler.  */
   {

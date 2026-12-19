@@ -128,6 +128,9 @@ private:
   bool range_ok_ = false;
   /* The depth of array literals whose elements are being parsed.  */
   int array_lit_ = 0;
+  /* Parsing the body of a function that returns a type, where
+     `struct { x int }' is one.  */
+  bool type_fn_ = false;
   /* Parsing the initializer of a constant, outside of its blocks.  */
   bool const_value_ = false;
   bool stmt_shl_ = false;
@@ -949,7 +952,9 @@ Parser::parse_fn (Attrs attrs, bool is_pub)
       bool unsafe_fn = find_attr (attrs, "unsafe") != nullptr;
       if (unsafe_fn)
 	in_unsafe_++;
+      type_fn_ = fd->sig.ret && fd->sig.ret->kind == TR_TYPE;
       fd->body = parse_block ();
+      type_fn_ = false;
       if (unsafe_fn)
 	in_unsafe_--;
     }
@@ -1110,6 +1115,13 @@ Parser::parse_return_type ()
       if (!at (T_LBRACE) && !cur ().nl_before && !at (T_EOF)
 	  && !at (T_RPAREN) && !at (T_COMMA) && type_start ())
 	t->elem = parse_type ();
+      return t;
+    }
+  /* `fn f() type', a function that returns a type.  */
+  if (at (K_TYPE))
+    {
+      TypeRef *t = new_typeref (TR_TYPE, loc ());
+      next ();
       return t;
     }
   if (!type_start ())
@@ -1795,6 +1807,10 @@ Parser::type_start () const
     case T_NOT: case K_FN: case K_SHARED: case K_ATOMIC: case T_LPAREN:
     case K_STRUCT: case K_UNION: case T_ELLIPSIS: case K_NONE:
       return true;
+    case T_DOLLAR:
+      /* `$comptime(f())`, the type that F returns.  */
+      return peek_kind () == T_NAME && peek ().val == "comptime"
+	     && peek_kind (2) == T_LPAREN;
     case K_TYPEOF:
       {
 	/* `typeof(x)`, but not `typeof(x).payload_type` and the like.  */
@@ -2041,6 +2057,20 @@ Parser::parse_type ()
       return parse_type_name ();
     case T_DOLLAR:
       {
+	/* `$comptime(f())`, the type that F returns.  */
+	if (type_start ())
+	  {
+	    next ();
+	    next ();
+	    next ();
+	    TypeRef *t = new_typeref (TR_COMPTIME, l);
+	    int saved = no_struct_init_;
+	    no_struct_init_ = 0;
+	    t->size = parse_expr ();
+	    no_struct_init_ = saved;
+	    expect (T_RPAREN);
+	    return t;
+	  }
 	/* Compile-time type groups: $int, $array, ...  */
 	next ();
 	TypeRef *t = new_typeref (TR_NAME, l);
@@ -4777,10 +4807,18 @@ Parser::parse_primary ()
 	/* Anonymous struct/union literal: struct { a: 1 }; or of a given
 	   anonymous type: struct { a int }{}.  */
 	if (peek_kind () == T_LBRACE && pos_ + 3 < toks_.size ()
-	    && toks_[pos_ + 2].kind == T_NAME
-	    && toks_[pos_ + 3].kind != T_COLON)
+	    && ((toks_[pos_ + 2].kind == T_NAME
+		 && toks_[pos_ + 3].kind != T_COLON)
+		|| (type_fn_ && (toks_[pos_ + 2].kind == K_PUB
+				 || toks_[pos_ + 2].kind == K_MUT))))
 	  {
 	    TypeRef *t = parse_type ();
+	    if (type_fn_ && (!at (T_LBRACE) || cur ().nl_before))
+	      {
+		Expr *e = new_expr (E_TYPE, l);
+		e->type = t;
+		return e;
+	      }
 	    if (!at (T_LBRACE))
 	      {
 		error (l, "expected '{'");

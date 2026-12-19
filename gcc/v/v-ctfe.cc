@@ -458,7 +458,7 @@ ctfe_collect (Module *m)
 	  case D_FN:
 	    {
 	      FnDecl *fd = static_cast<FnDecl *> (d);
-	      if (fd->is_c)
+	      if (fd->is_c || (fd->sig.ret && fd->sig.ret->kind == TR_TYPE))
 		break;
 	      auto it = infos.find (fd);
 	      collect_fn (m, it == infos.end () ? nullptr : it->second, fd);

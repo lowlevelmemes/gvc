@@ -121,7 +121,9 @@ enum TypeRefKind
   TR_ANON_STRUCT,	/* struct { ... } */
   TR_ANON_UNION,	/* union { ... } */
   TR_VARIADIC,		/* ...elem (parameters only) */
-  TR_TYPEOF		/* typeof(size): the type of the expression SIZE */
+  TR_TYPEOF,		/* typeof(size): the type of the expression SIZE */
+  TR_COMPTIME,		/* $comptime(size): the type that SIZE returns */
+  TR_TYPE		/* type: the result of a function that returns one */
 };
 
 struct FnSig;

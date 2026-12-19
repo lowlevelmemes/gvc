@@ -622,6 +622,13 @@ the helper runs on the machine that compiles, compile-time evaluation
 needs a native compiler: a cross compiler reports an error for each
 request.
 
+A function that returns a type, @code{@@[comptime] fn f() type}, runs
+before any code can be compiled, when @code{$comptime(f())} stands for a
+type.  @command{gvc} interprets such functions, and what they call, which
+also works in a cross compiler: with integers, bools, strings, arrays of
+them, types, and the structs that @code{$struct()} makes, for at most
+1000000 steps.
+
 @node V Implementation
 @chapter Language Implementation
 @cindex implementation

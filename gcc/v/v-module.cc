@@ -2640,7 +2640,28 @@ collect_pass2 (Module *m)
     {
       for (auto *d : fu->decls)
 	if (d->kind == D_FN)
-	  register_fn (m, static_cast<FnDecl *> (d));
+	  {
+	    /* A function that returns a type only runs while compiling (see
+	       v-typefn.cc).  */
+	    FnDecl *fd = static_cast<FnDecl *> (d);
+	    if (fd->sig.ret && fd->sig.ret->kind == TR_TYPE)
+	      {
+		if (!find_attr (fd->attrs, "comptime"))
+		  error_at (fd->sig.ret->loc, "only %<@[comptime]%> functions "
+			    "can return %<type%>");
+		else if (fd->is_method || fd->is_c
+			 || !fd->static_type.empty ())
+		  error_at (fd->sig.ret->loc, "a method cannot return "
+			    "%<type%>");
+		else if (m->type_fns.count (fd->name)
+			 || m->fns.count (fd->name))
+		  error_at (fd->loc, "redefinition of function %qs",
+			    fd->name.c_str ());
+		m->type_fns[fd->name] = fd;
+		continue;
+	      }
+	    register_fn (m, fd);
+	  }
       /* Interface methods with bodies are registered like methods.  */
     }
 }
@@ -2808,6 +2829,8 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
   return quiet ? nullptr : bt.err;
 }
 
+bool anon_type_params_ok;
+
 /* Add to OUT the names that T and its parts name without a module.  */
 
 static void
@@ -2866,6 +2889,12 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	  return e;
 	return ptr_to (e);
       }
+    case TR_COMPTIME:
+      return comptime_fn_type (t, ctx);
+    case TR_TYPE:
+      error_at (t->loc, "%<type%> is only the result of functions that run "
+		"while compiling");
+      return bt.err;
     case TR_TYPEOF:
       {
 	if (!ctx.fc)
@@ -2983,6 +3012,18 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	    for (auto &s : *ctx.subst)
 	      if (s.second && names.count (s.first))
 		targs += "_" + s.second->cname;
+	    /* As with the official compiler, that of a field of a generic
+	       struct does not know the type parameters of the struct.  */
+	    if (!targs.empty () && !anon_type_params_ok)
+	      {
+		static std::set<StructDecl *> reported;
+		if (reported.insert (t->anon).second)
+		  error_at (t->loc, "an anonymous %qs cannot use type "
+				    "parameters; declare a generic one with a "
+				    "name", t->kind == TR_ANON_UNION ? "union"
+					    : "struct");
+		return bt.err;
+	      }
 	  }
 	static std::map<std::pair<StructDecl *, std::string>, VType *>
 	  anon_cache;

@@ -57,6 +57,8 @@ typeref_to_string (TypeRef *t)
     case TR_ATOMIC: return "atomic " + typeref_to_string (t->elem);
     case TR_VARIADIC: return "..." + typeref_to_string (t->elem);
     case TR_TYPEOF: return "typeof(" + expr_to_string (t->size) + ")";
+    case TR_COMPTIME: return "$comptime(" + expr_to_string (t->size) + ")";
+    case TR_TYPE: return "type";
     case TR_TUPLE:
       {
 	std::string s = "(";

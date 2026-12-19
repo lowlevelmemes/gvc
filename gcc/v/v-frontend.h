@@ -363,6 +363,8 @@ struct Module
   std::vector<FileUnit *> files;
   std::map<std::string, VType *> types;
   std::map<std::string, FnInfo *> fns;
+  /* The compile-time functions that return types.  */
+  std::map<std::string, FnDecl *> type_fns;
   std::map<std::string, ConstInfo *> consts;
   std::map<std::string, GlobalInfo *> globals;
   /* The C functions that the module declares itself.  */
@@ -442,6 +444,10 @@ struct TypeCtx
 /* The type that `typeof(E)`, written as a type at LOC, names in FC.  */
 VType *typeof_type (FnCtx &fc, Expr *e, location_t loc);
 VType *type_argument (FnCtx &fc, TypeRef *t);
+VType *comptime_fn_type (TypeRef *t, const TypeCtx &ctx);
+/* Whether anonymous structs may use type parameters, as those that a
+   compile-time function returns do.  */
+extern bool anon_type_params_ok;
 /* The anonymous struct, or union with IS_UNION, of FIELDS, public and mutable
    ones: the same type for the same fields.  */
 VType *anon_struct_of (const std::vector<std::pair<std::string, VType *> >
