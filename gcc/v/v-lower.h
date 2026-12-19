@@ -274,6 +274,9 @@ public:
   /* The argument being converted may be kept by the callee: a value
      that it gets a reference to goes on the heap.  */
   bool arg_kept = false;
+  /* The instance of a generic function that the last call of one made,
+     which `spawn` calls.  */
+  FnInfo *last_instance = nullptr;
   /* Panic recovery: the function has recover() calls in its defers.
      UNWINDING_VAR is set when a panic unwinds through the code that a
      defer protects, RECOVERED_VAR when a deferred recover() stopped it.  */

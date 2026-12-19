@@ -2004,6 +2004,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
       if (!inst)
 	return error_value ();
       f = inst;
+      fc.last_instance = inst;
     }
   resolve_fn (f);
   before_vinit_check_call (fc, f, loc);
@@ -4955,14 +4956,22 @@ lower_spawn (FnCtx &fc, Expr *e)
     }
   if (f && f->is_generic && !f->generic_of)
     {
-      /* Infer through a normal call lowering in a discarded context.  */
+      /* The instance that the call infers or names, through a normal call
+	 lowering in a discarded context.  */
+      fc.last_instance = nullptr;
       fc.push_stmts ();
       Value probe = call_fn (fc, f, have_recv ? &recv : nullptr, c->args,
 			     c->loc, nullptr, c);
       fc.pop_stmts ();
-      (void) probe;
-      error_at (c->loc, "spawning generic functions is not supported");
-      return error_value ();
+      if (!probe.ok ())
+	return error_value ();
+      if (!fc.last_instance)
+	{
+	  error_at (c->loc, "cannot infer the type arguments of %qs",
+		    f->name.c_str ());
+	  return error_value ();
+	}
+      f = fc.last_instance;
     }
   /* Collect the argument trees in this context.  */
   vec<tree, va_gc> *av = NULL;
