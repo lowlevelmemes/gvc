@@ -4033,9 +4033,10 @@ Parser::parse_if_expr (bool is_comptime)
 	  while (true)
 	    {
 	      bool m = accept (K_MUT);
-	      if (!at (T_NAME))
+	      bool is_shared = !m && shared_name_p ();
+	      if (!at (T_NAME) && !is_shared)
 		break;
-	      vars.push_back (cur ().val);
+	      vars.push_back (is_shared ? "shared" : cur ().val);
 	      muts.push_back (m);
 	      locs.push_back (loc ());
 	      next ();
