@@ -4951,6 +4951,10 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
       {
 	if (e->a->kind == E_IDENT && !fc.lookup_var (e->a->name))
 	  return lower_selector (fc, e, nullptr);
+	/* typeof(x).idx and the like: a property of the type, as a value,
+	   which a method may take, as `typeof[int]().idx.str()`.  */
+	if (strip_parens (e->a)->kind == E_TYPEOF)
+	  return lower_expr (fc, e);
 	/* mod.Type.value  */
 	if (e->a->kind == E_SELECTOR && e->a->a && e->a->a->kind == E_IDENT
 	    && !fc.lookup_var (e->a->a->name))
