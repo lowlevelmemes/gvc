@@ -958,7 +958,17 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 {
   if (as_stmt)
     {
+      /* What a branch that leaves the function assigns to a variable is
+	 not what it holds afterwards.  */
+      std::vector<LocalVar *> unshared;
+      if (leaves_function (fc, body))
+	for (auto &sc : fc.scopes)
+	  for (auto &v : sc.vars)
+	    if (v.second && v.second->is_mut && !v.second->aliases_immutable)
+	      unshared.push_back (v.second);
       lower_stmts (fc, body ? body->stmts : std::vector<Stmt *> (), 0);
+      for (LocalVar *lv : unshared)
+	lv->aliases_immutable = false;
       return;
     }
   VType *want = res.type ? res.type : expected;

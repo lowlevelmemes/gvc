@@ -5542,7 +5542,10 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	      check_collection_copy (fc, s, i,
 				     expr_static_type (fc, s->rhs[i]),
 				     lv->type);
-	    if (lv->is_mut && aliases_immutable_p (fc, s->rhs[i], lv->type))
+	    /* The official compiler does not follow what a `mut` parameter
+	       is assigned.  */
+	    if (lv->is_mut && !(flag_v_issue_compatible && lv->is_mut_param)
+		&& aliases_immutable_p (fc, s->rhs[i], lv->type))
 	      lv->aliases_immutable = true;
 	  }
   /* What replaces fields, or clones of maps that do.  */
