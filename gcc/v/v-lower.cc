@@ -4312,12 +4312,13 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
    another, or into a mutable one that is declared from a field: the copy
    would share the arrays or maps of the original.  RHS, of the type RT,
    is the value of LHS, of the type LT, in the declaration or assignment
-   S.  */
+   S.  Generic functions may copy them, as with that compiler.  */
 
 static void
 check_collection_copy (FnCtx &fc, Stmt *s, size_t i, VType *rt, VType *lt)
 {
-  if (fc.unsafe_depth > 0 || fc.discard || !rt || is_error (rt)
+  if (fc.unsafe_depth > 0 || fc.discard || !fc.subst.empty ()
+      || !rt || is_error (rt)
       || i >= s->lhs.size () || i >= s->rhs.size ()
       || s->lhs.size () != s->rhs.size ())
     return;
