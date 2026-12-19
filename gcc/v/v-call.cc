@@ -1408,10 +1408,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  continue;
 	}
       /* As with the official compiler, a V function's voidptr takes a
-	 variable, or a part of one, that is no reference by its address,
-	 as it does an array literal, and, in a generic function, a struct
-	 literal; for a struct, that is deprecated.  The push method of a
-	 Channel takes a literal too.  */
+	 variable, or a part of one, reflected fields included, that is no
+	 reference by its address, as it does an array literal, and, in a
+	 generic function, a struct literal; for a struct, that is
+	 deprecated.  The push method of a Channel takes a literal too.  */
       if (!f->is_c && unalias (pt)->kind == TK_VOIDPTR)
 	{
 	  Expr *x = strip_parens (a);
@@ -1433,7 +1433,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		     && !is_error (v.type);
 	  bool place = v.lvalue && (x->kind == E_IDENT
 				    || x->kind == E_SELECTOR
-				    || x->kind == E_INDEX);
+				    || x->kind == E_INDEX
+				    || x->kind == E_COMPTIME_SELECTOR);
 	  bool temp = (x->kind == E_ARRAY_LIT && vu->kind == TK_ARRAY)
 		      || (x->kind == E_STRUCT_INIT && !fc.subst.empty ())
 		      || push_lit;
