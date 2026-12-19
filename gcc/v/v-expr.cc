@@ -735,6 +735,23 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
       if (idx >= 0)
 	v = convert_to (fc, v, bt.f64, loc);
     }
+  /* `unsafe { nil }` of a sum with one variant that is a pointer: that
+     variant, null, as with the official compiler.  */
+  if (idx < 0 && unalias (v.type)->kind == TK_NIL)
+    {
+      const std::vector<VType *> &vs = sum_variants (us);
+      int ptr = -1, n = 0;
+      for (size_t i = 0; i < vs.size (); i++)
+	if (vs[i] && (unalias (vs[i])->kind == TK_PTR
+		      || unalias (vs[i])->kind == TK_VOIDPTR))
+	  {
+	    ptr = (int) i;
+	    n++;
+	  }
+      if (n == 1)
+	return make_sum (sum, ptr, fold_convert (gcc_type (vs[ptr]),
+						 null_pointer_node));
+    }
   /* As with the official compiler, a reference to a variant gives the
      sum the value that it refers to.  */
   if (idx < 0 && unalias (v.type)->kind == TK_PTR
