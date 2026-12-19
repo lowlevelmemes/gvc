@@ -6575,6 +6575,28 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		return heap_box (fc, c);
 	      }
 	  }
+	/* &int{x} of a scalar type: a heap copy of X, as with the official
+	   compiler.  */
+	if (x->kind == E_STRUCT_INIT && x->type && x->type->kind == TR_NAME
+	    && x->type->mod.empty () && x->type->args.empty ())
+	  {
+	    VType *st = fc.resolve (x->type);
+	    VType *su = st && !is_error (st) ? unalias (st) : nullptr;
+	    if (su && (is_numeric (su) || su->kind == TK_BOOL))
+	      {
+		if (x->args.size () != 1 || !x->positional)
+		  {
+		    error_at (x->loc, "%<&%s{...}%> takes one value",
+			      st->name.c_str ());
+		    return error_value ();
+		  }
+		Value v = lower_expr (fc, x->args[0], st);
+		v = convert_to (fc, v, st, x->args[0]->loc, "value");
+		if (!v.ok ())
+		  return v;
+		return heap_box (fc, v);
+	      }
+	  }
 	/* &Struct{...}: heap allocation.  */
 	if (x->kind == E_STRUCT_INIT || x->kind == E_ARRAY_LIT
 	    || x->kind == E_MAP_LIT || x->kind == E_ARRAY_INIT

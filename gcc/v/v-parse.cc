@@ -4569,9 +4569,16 @@ Parser::parse_primary ()
 	    }
 	  expect (T_RBRACKET);
 	}
-      /* Struct init: Name{...} for type-like names.  */
+      /* Struct init: Name{...} for type-like names, and, as with the
+	 official compiler, &int{x} of a scalar type, a heap copy of x.  */
+      bool scalar_box = pos_ >= 2 && toks_[pos_ - 2].kind == T_AMP
+			&& is_builtin_type_name (n) && n != "string"
+			&& n != "array" && n != "map" && n != "thread"
+			&& n != "voidptr" && n != "byteptr" && n != "charptr"
+			&& n != "IError" && n != "Error";
       if (at (T_LBRACE) && !cur ().nl_before
-	  && (is_upper_name (n) || n == "string" || n == "array")
+	  && (is_upper_name (n) || n == "string" || n == "array"
+	      || scalar_box)
 	  && looks_like_struct_init ())
 	{
 	  TypeRef *t = new_typeref (TR_NAME, l);
