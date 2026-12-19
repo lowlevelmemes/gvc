@@ -3448,9 +3448,13 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		n.lvalue = true;
 		/* As V's documentation has it, a field may be modified if its
 		   struct may be and it is declared mutable; through an
-		   embedded struct, whatever section declares it.  */
+		   embedded struct, whatever section declares it.  The
+		   official compiler does not check the fields that embedded
+		   structs promote.  */
 		n.is_mut = cur.is_mut
-			   && (f->is_mut || f->is_global || f->is_embed);
+			   && (f->is_mut || f->is_global || f->is_embed
+			       || (flag_v_strictly_conforming
+				   && path.size () > 1));
 		if (cur.is_mut && !n.is_mut)
 		  {
 		    n.imm_field = f;
@@ -3625,7 +3629,9 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		    lv = false;
 		    break;
 		  }
-		mut &= fv.is_mut;
+		/* The official compiler does not check whether the variants
+		   declare the field mutable.  */
+		mut &= fv.is_mut || (flag_v_strictly_conforming && obj.is_mut);
 		tree a = fold_convert (pt, addr_of (fc, fv));
 		if (!addr)
 		  addr = only ? build3 (COND_EXPR, pt,

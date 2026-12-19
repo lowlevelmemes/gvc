@@ -4001,8 +4001,18 @@ check_mut_field_refs (FnCtx &fc, Expr *rhs)
 static void
 check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
 {
+  /* The official compiler checks only `&x` of a variable, and not in
+     parentheses.  */
+  Upstream up = rhs && rhs->kind == E_PREFIX && rhs->a
+		&& (strip_parens (rhs->a)->kind == E_SELECTOR
+		    || (strip_parens (rhs->a)->kind == E_INDEX
+			&& !array_header_cast_arg (rhs)))
+		? Upstream::none : Upstream::error;
   while (rhs && rhs->kind == E_PAREN)
-    rhs = rhs->a;
+    {
+      rhs = rhs->a;
+      up = Upstream::none;
+    }
   if (!rhs || rhs->kind != E_PREFIX || rhs->op != T_AMP || !rhs->a
       || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
     return;
@@ -4017,8 +4027,8 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && !lv->is_mut && !lv->is_shared
       && unalias (lv->type)->kind != TK_PTR)
-    error_at (rhs->loc, "%qs is immutable, cannot have a mutable reference "
-	      "to it", root->name.c_str ());
+    stricter_rule (rhs->loc, up, "%qs is immutable, cannot have a mutable "
+		   "reference to it", root->name.c_str ());
 }
 
 /* As the official V compiler has it, refuse outside unsafe to copy into
@@ -5853,7 +5863,12 @@ lower_for_in (FnCtx &fc, Stmt *s)
     }
   Value coll;
   bool need_lvalue = s->val_mut || by_ref;
-  if (need_lvalue)
+  /* The official compiler takes a slice of what is in parentheses for a
+     copy, whatever it is of.  */
+  bool slice_copy = flag_v_strictly_conforming && s->val_mut && !by_ref
+		    && src->kind == E_INDEX && src->b
+		    && src->b->kind == E_RANGE && src->a->kind == E_PAREN;
+  if (need_lvalue && !slice_copy)
     coll = lower_lvalue (fc, src);
   else
     coll = lower_expr (fc, src);
@@ -5915,9 +5930,16 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  || ct->kind == TK_STRING || !find_method (coll.type, "next",
 						    nullptr)))
     {
-      if (coll.lvalue && !coll.is_mut)
-	error_at (src->loc, "%qs is immutable, it cannot be changed",
-		  expr_to_string (src).c_str ());
+      /* The official compiler checks neither constants nor the immutable
+	 fields of mutable structs.  */
+      Expr *sx = strip_parens (src);
+      bool is_const = sx->kind == E_IDENT && !fc.lookup_var (sx->name)
+		      && fc.mod && !find_global (fc.mod, sx->name);
+      if (coll.lvalue && !coll.is_mut && !slice_copy)
+	stricter_rule (src->loc, is_const || coll.imm_field ? Upstream::none
+		       : Upstream::error,
+		       "%qs is immutable, it cannot be changed",
+		       expr_to_string (src).c_str ());
       check_alias_elements (fc, src);
     }
   tree top, brk, cont;

@@ -1,0 +1,13 @@
+1
+7
+4 Option(5)
+[2, 3]
+[2, 3, 4]
+[Sized(First{
+    size: 3
+}), Sized(Second{
+    size: 9
+    n: 0
+})]
+8
+[1, 2, 3]
