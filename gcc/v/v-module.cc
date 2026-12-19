@@ -649,6 +649,60 @@ init_search_dirs (const std::string &root_dir)
 			     || is_dir (comp.search_dirs[i] + "/builtin"));
 }
 
+static std::string find_module_dir (const std::string &path,
+				    const std::string &rel,
+				    const std::string &importer,
+				    bool *from_vlib, std::string *canonical);
+static std::string quick_module_name (const std::string &path);
+
+/* The names of the types that the @[generated] files of the module NAME in
+   the directory DIR declare without a capital letter first, or those of
+   all modules there if NAME is empty.  */
+
+static std::set<std::string>
+generated_type_names (const std::string &dir, const std::string &name)
+{
+  static std::map<std::string, std::set<std::string> > known;
+  auto k = known.insert (std::make_pair (dir + ":" + name,
+					 std::set<std::string> ()));
+  std::set<std::string> &out = k.first->second;
+  DIR *d = k.second ? opendir (dir.c_str ()) : nullptr;
+  if (!d)
+    return out;
+  std::vector<std::string> names;
+  while (struct dirent *de = readdir (d))
+    if (ends_with (de->d_name, ".v"))
+      names.push_back (de->d_name);
+  closedir (d);
+  for (auto &n : names)
+    {
+      std::string buf;
+      if (!file_selected (n, names) || !read_file (dir + "/" + n, buf)
+	  || buf.find ("@[generated]") == std::string::npos
+	  || (!name.empty () && quick_module_name (dir + "/" + n) != name))
+	continue;
+      for (size_t i = 0; i < buf.size (); i = buf.find ('\n', i) + 1)
+	{
+	  size_t p = i;
+	  if (buf.compare (p, 4, "pub ") == 0)
+	    p += 4;
+	  for (const char *kw : { "struct ", "union ", "enum ", "interface ",
+				  "type " })
+	    if (buf.compare (p, strlen (kw), kw) == 0)
+	      {
+		size_t s = p + strlen (kw), e = s;
+		while (e < buf.size () && (ISALNUM (buf[e]) || buf[e] == '_'))
+		  e++;
+		if (e > s && !ISUPPER (buf[s]) && !ISDIGIT (buf[s]))
+		  out.insert (buf.substr (s, e - s));
+	      }
+	  if (buf.find ('\n', i) == std::string::npos)
+	    break;
+	}
+    }
+  return out;
+}
+
 static FileUnit *
 parse_one_file (const std::string &path)
 {
@@ -661,7 +715,29 @@ parse_one_file (const std::string &path)
   std::vector<Token> toks;
   const char *fname = ggc_strdup (path.c_str ());
   lex_file (fname, buf.data (), buf.size (), toks);
-  FileUnit *fu = parse_file (fname, toks, eval_static_condition);
+  /* The types of @[generated] files, whose names do not tell them.  */
+  std::string dir = dir_of (path);
+  std::set<std::string> imported;
+  for (size_t i = 0; i + 1 < toks.size (); i++)
+    if (toks[i].kind == K_IMPORT && toks[i + 1].kind == T_NAME)
+      {
+	std::string mod = toks[++i].val, rel, canonical;
+	while (i + 2 < toks.size () && toks[i + 1].kind == T_DOT
+	       && toks[i + 2].kind == T_NAME)
+	  mod += "." + toks[i += 2].val;
+	for (char c : mod)
+	  rel += c == '.' ? '/' : c;
+	bool from_vlib = false;
+	std::string md = find_module_dir (mod, rel, dir, &from_vlib,
+					  &canonical);
+	if (!md.empty () && !from_vlib)
+	  for (auto &n : generated_type_names (md, ""))
+	    imported.insert (n);
+      }
+  FileUnit *fu = parse_file (fname, toks,
+			     generated_type_names (dir,
+						   quick_module_name (path)),
+			     imported, eval_static_condition);
   /* A .vsh script imports os, and uses its public functions and
      constants without the module's name, as V's documentation has it.  */
   if (fu && ends_with (path, ".vsh"))
@@ -778,11 +854,6 @@ file_scope (FileUnit *fu)
 {
   return comp.scopes[fu];
 }
-
-static std::string find_module_dir (const std::string &path,
-				    const std::string &rel,
-				    const std::string &importer,
-				    bool *from_vlib, std::string *canonical);
 
 /* The module that the V file PATH declares, read quickly from its first
    lines: "main" without a module clause.  */

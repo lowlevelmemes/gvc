@@ -3764,9 +3764,14 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	      }
 	    e = s;
 	    /* mod.Type{...} struct init, and C.name{...}, whose C struct
-	       may have a lower case name, like C.tm.  */
+	       may have a lower case name, like C.tm.  As with the official
+	       compiler, a file that is not @[generated] itself writes none
+	       of a type with such a name that takes no type arguments.  */
 	    if (at (T_LBRACE) && !cur ().nl_before && s->a->kind == E_IDENT
 		&& (is_upper_name (s->name) || s->a->name == "C")
+		&& (ISUPPER (s->name[0]) || s->a->name == "C"
+		    || !s->targs.empty ()
+		    || (fu_ && find_attr (fu_->module_attrs, "generated")))
 		&& looks_like_struct_init ())
 	      {
 		TypeRef *t = new_typeref (TR_NAME, s->a->loc);
@@ -4919,11 +4924,17 @@ Parser::parse_expr_only ()
 
 FileUnit *
 parse_file (const char *path, std::vector<Token> &toks,
-	    static_cond_fn eval_cond)
+	    const std::set<std::string> &siblings,
+	    const std::set<std::string> &imported, static_cond_fn eval_cond)
 {
   /* Collect the declared type names that start with a lower case letter
-     or `_` (only valid in @[generated] modules).  */
-  std::set<std::string> lower;
+     or `_` (only valid in @[generated] modules), with those of the module's
+     other files, and those that the file names with their module.  */
+  std::set<std::string> lower = siblings;
+  for (size_t i = 0; !imported.empty () && i + 2 < toks.size (); i++)
+    if (toks[i].kind == T_NAME && toks[i + 1].kind == T_DOT
+	&& toks[i + 2].kind == T_NAME && imported.count (toks[i + 2].val))
+      lower.insert (toks[i + 2].val);
   for (size_t i = 0; i + 1 < toks.size (); i++)
     {
       TokKind k = toks[i].kind;

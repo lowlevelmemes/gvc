@@ -476,8 +476,12 @@ struct FileUnit
 /* Interface used by the parser to decide top-level $if blocks.  */
 typedef bool (*static_cond_fn) (Expr *cond);
 
-/* Parse the tokens of a file.  */
+/* Parse the tokens of a file.  SIBLINGS and IMPORTED are the type names that
+   do not start with a capital letter of the other files of the module, and
+   of the modules that the file imports.  */
 FileUnit *parse_file (const char *path, std::vector<Token> &toks,
+		      const std::set<std::string> &siblings,
+		      const std::set<std::string> &imported,
 		      static_cond_fn eval_cond);
 
 /* Parse a standalone expression from TEXT (used for format specs).  */
