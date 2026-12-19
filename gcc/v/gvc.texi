@@ -170,6 +170,13 @@ array share, instead of freeing it: only code that frees memory itself,
 in @code{unsafe}, does, unless @option{-fv-issue-compatible} is given.
 This only matters for the module that contains @code{fn main}.
 
+The collector stops threads with signals: @code{SIGPWR} and
+@code{SIGXCPU} on GNU/Linux, @code{SIGEMT} and @code{SIGINFO} on OpenBSD,
+and two real-time signals on the other systems that have them.  C code
+that a V program calls must neither block them nor change their handlers;
+the functions of the @code{os} module can be used for all signals that
+@code{os.Signal} names.
+
 @opindex fbounds-check
 @opindex fno-bounds-check
 @item -fno-bounds-check

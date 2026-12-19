@@ -1,2 +1,3 @@
 USR1: handled usr1, survived: false, killed: true
+XCPU: handled xcpu, survived: false, killed: true
 HUP: handled hup, survived, exit 0

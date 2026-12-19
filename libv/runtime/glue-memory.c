@@ -25,6 +25,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
 #include "config.h"
 #include "v.h"
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -45,6 +46,18 @@ __v_gc_init (int gc_mode)
 #ifdef LIBV_WITH_GC
   if (gc_mode == 0)
     {
+      /* The collector stops threads with two signals, which are by default
+	 ones that V programs can handle by their names in os.Signal, such
+	 as SIGUSR1 and SIGUSR2 on FreeBSD.  Take others.  Linux has none
+	 to spare: its real-time signals fail when too many signals of the
+	 user are pending, so __v_os_signal shares the default ones.  */
+#if defined(__OpenBSD__)
+      GC_set_suspend_signal (SIGEMT);
+      GC_set_thr_restart_signal (SIGINFO);
+#elif defined(SIGRTMIN) && !defined(__linux__)
+      GC_set_suspend_signal (SIGRTMIN + 6);
+      GC_set_thr_restart_signal (SIGRTMIN + 5);
+#endif
       GC_INIT ();
       GC_allow_register_threads ();
       /* As with the official compiler, the collector's warnings are
@@ -61,6 +74,20 @@ int
 __v_glue_gc_enabled (void)
 {
   return use_gc;
+}
+
+/* Returns 1 if the collector stops threads with the signal SIG, 2 if it lets
+   them go on with it, and else 0.  */
+int
+__v_gc_uses_signal (int sig)
+{
+#ifdef LIBV_WITH_GC
+  if (use_gc)
+    return sig == GC_get_suspend_signal () ? 1
+	   : sig == GC_get_thr_restart_signal () ? 2 : 0;
+#endif
+  (void) sig;
+  return 0;
 }
 
 /* The builtin module's gc_* functions.  */

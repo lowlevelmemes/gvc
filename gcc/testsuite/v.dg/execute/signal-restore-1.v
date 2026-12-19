@@ -20,13 +20,14 @@ fn main() {
 	if os.args.len > 1 {
 		match os.args[1] {
 			'HUP' { child(.hup, 'HUP') }
-			else { child(.usr1, 'USR1') }
+			'USR1' { child(.usr1, 'USR1') }
+			else { child(.xcpu, 'XCPU') }
 		}
 		return
 	}
 	exe := os.quoted_path(os.executable())
 	// Shells may say what ended the program.
-	for name in ['USR1'] {
+	for name in ['USR1', 'XCPU'] {
 		r := os.execute('${exe} ${name}')
 		lines := r.output.split_into_lines()
 		println('${name}: ${lines[0]}, survived: ${'survived' in lines}, killed: ${r.exit_code != 0}')

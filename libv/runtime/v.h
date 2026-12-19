@@ -164,6 +164,7 @@ v_int __v_exe_path (char *buf);
 const char *__v_strerror (int errnum);
 v_int __v_input_char (void);
 int __v_gc_is_enabled (void);
+int __v_gc_uses_signal (int sig);
 void __v_gc_collect (void);
 void __v_gc_set_enabled (int on);
 void __v_gc_heap_usage (uint64_t out[5]);

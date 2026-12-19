@@ -1242,6 +1242,103 @@ signal_trampoline (int sig)
     h ((v_int) sig);
 }
 
+#if defined(__linux__)
+/* The handlers of the collector for the signals that it stops threads
+   with, when the program handles one of them too.  */
+static struct sigaction collector_actions[65];
+
+/* Whether the collector has stopped the thread, and the signal for the
+   program that came meanwhile.  */
+static __thread volatile sig_atomic_t stopped, deferred;
+
+/* Does what the program wants on SIG, which it shares with the collector:
+   calls its handler, or stands in for SIG_IGN or SIG_DFL.  */
+static void
+handle_shared_signal (int sig)
+{
+  void *h = signal_handlers[sig];
+  if (h == (void *) SIG_IGN)
+    return;
+  if (h == (void *) SIG_DFL)
+    {
+      signal (sig, SIG_DFL);
+      raise (sig);
+      return;
+    }
+  signal_trampoline (sig);
+}
+
+/* Handles a signal that the collector uses.  The collector gets those that
+   threads of the program send, which are its own: one from outside would
+   stop the thread for good.  The program gets the others, once its thread
+   runs, and its handler does not block the signal, as the collector may
+   have to stop the thread meanwhile.  */
+static void
+shared_signal_trampoline (int sig, siginfo_t *info, void *context)
+{
+  bool own = info->si_code == SI_TKILL && info->si_pid == getpid ();
+  if (own)
+    {
+      const struct sigaction *a = &collector_actions[sig];
+      bool stop = __v_gc_uses_signal (sig) == 1;
+      if (stop)
+	stopped++;
+      if (a->sa_flags & SA_SIGINFO)
+	a->sa_sigaction (sig, info, context);
+      else
+	a->sa_handler (sig);
+      if (stop)
+	stopped--;
+    }
+  if (stopped)
+    {
+      if (!own)
+	deferred = sig;
+      return;
+    }
+  int late = deferred;
+  deferred = 0;
+  if (own && !late)
+    return;
+  pthread_sigmask (SIG_SETMASK, &((ucontext_t *) context)->uc_sigmask, 0);
+  if (late)
+    handle_shared_signal (late);
+  if (!own)
+    handle_shared_signal (sig);
+}
+
+static void
+install_shared_handlers (void)
+{
+  for (int sig = 1; sig < 65; sig++)
+    if (__v_gc_uses_signal (sig)
+	&& sigaction (sig, 0, &collector_actions[sig]) == 0)
+      {
+	struct sigaction a = collector_actions[sig];
+	a.sa_flags |= SA_SIGINFO;
+	a.sa_sigaction = shared_signal_trampoline;
+	sigaction (sig, &a, 0);
+      }
+}
+#endif
+
+/* Whether the collector uses SIG, which then goes to both it and the
+   program.  Only on Linux does it use signals that programs can name.  */
+static bool
+share_signal (int sig)
+{
+#if defined(__linux__)
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  if (__v_gc_uses_signal (sig))
+    {
+      pthread_once (&once, install_shared_handlers);
+      return true;
+    }
+#endif
+  (void) sig;
+  return false;
+}
+
 /* Makes the V function H, or the system's SIG_DFL or SIG_IGN, the handler of
    SIG.  Returns the previous V handler, or the previous C handler if there
    was none (such as SIG_DFL), and sets *ERR on errors.  */
@@ -1256,8 +1353,10 @@ __v_os_signal (int sig, void *h, v_int *err)
     }
   void *prev_v = signal_handlers[sig];
   bool plain = h == (void *) SIG_DFL || h == (void *) SIG_IGN;
-  if (!plain)
+  if (!plain || __v_gc_uses_signal (sig))
     signal_handlers[sig] = h;
+  if (share_signal (sig))
+    return prev_v;
   void (*prev) (int)
     = signal (sig, plain ? (void (*) (int)) h : signal_trampoline);
   if (prev == SIG_ERR)
@@ -1269,14 +1368,16 @@ __v_os_signal (int sig, void *h, v_int *err)
   return prev == signal_trampoline ? prev_v : (void *) prev;
 }
 
-/* Blocks the N signals SIGS in the calling thread.  */
+/* Blocks the N signals SIGS in the calling thread, but for those that the
+   collector uses, which go to the program's handlers, if it has any.  */
 void
 __v_os_block_signals (const v_int *sigs, v_int n)
 {
   sigset_t set;
   sigemptyset (&set);
   for (v_int i = 0; i < n; i++)
-    sigaddset (&set, (int) sigs[i]);
+    if (!share_signal ((int) sigs[i]))
+      sigaddset (&set, (int) sigs[i]);
   pthread_sigmask (SIG_BLOCK, &set, 0);
 }
 
