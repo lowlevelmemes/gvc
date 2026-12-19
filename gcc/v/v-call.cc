@@ -4011,6 +4011,54 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  });
 	  return Value (res, bt.int_);
 	}
+      /* As with the official compiler, a.get(i) is the element i, or none
+	 where there is none, as an option of the element, or the element
+	 itself where it is an option; it is a private method of builtin,
+	 which only tests may call.  */
+      if (name == "get" && args.size () == 1 && !is_fixed)
+	{
+	  if (!flag_v_test)
+	    {
+	      error_at (loc, "method %<%s.get%> is private",
+			recv.type->name.c_str ());
+	      return error_value ();
+	    }
+	  Value a = stable_array (fc, r);
+	  Value i = lower_expr (fc, args[0], bt.int_);
+	  i = convert_to (fc, i, bt.int_, args[0]->loc, "argument");
+	  if (!i.ok ())
+	    return error_value ();
+	  tree idx = save_to_tmp (fc, fold_convert (v_int_type (), i.t));
+	  VType *ot = unalias (et)->kind == TK_OPTION ? et : option_of (et);
+	  tree res = fc.tmp (gcc_type (ot));
+	  fc.push_stmts ();
+	  Value el = index_array (fc, a, Value (idx, bt.int_), loc, false);
+	  Value some = convert_to (fc, el, ot, loc);
+	  if (!some.ok ())
+	    {
+	      fc.pop_stmts ();
+	      return error_value ();
+	    }
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, some.t));
+	  tree then_t = fc.pop_stmts ();
+	  fc.push_stmts ();
+	  Value none = convert_to (fc, Value (null_pointer_node, bt.none), ot,
+				   loc);
+	  if (!none.ok ())
+	    {
+	      fc.pop_stmts ();
+	      return error_value ();
+	    }
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, none.t));
+	  tree else_t = fc.pop_stmts ();
+	  tree in = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			    build2 (GE_EXPR, boolean_type_node, idx,
+				    isize_cst (0)),
+			    build2 (LT_EXPR, boolean_type_node, idx,
+				    arr_field (a.t, "len")));
+	  fc.add (build3 (COND_EXPR, void_type_node, in, then_t, else_t));
+	  return Value (res, ot);
+	}
       if ((name == "first" || name == "last") && args.empty ())
 	{
 	  Value a = stable_array (fc, r);
