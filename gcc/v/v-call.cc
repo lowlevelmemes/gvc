@@ -3073,6 +3073,19 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    {
 	      std::vector<Value> args;
 	      const IfaceMethod &im = u->iface->methods[idx];
+	      /* A generic interface without its type arguments, of which the
+		 official compiler calls the methods of each type that it
+		 holds with its own types.  */
+	      bool generic_sig = im.ret && type_has_generic (im.ret);
+	      for (VType *pt0 : im.params)
+		generic_sig |= pt0 && type_has_generic (pt0);
+	      if (generic_sig)
+		{
+		  sorry_at (loc, "calling method %qs of generic interface %qs "
+			    "used without type arguments", mname.c_str (),
+			    u->name.c_str ());
+		  return error_value ();
+		}
 	      /* As V's documentation has it, a method that @[unsafe] marks is
 		 called only in unsafe code, also through an interface, which
 		 the official compiler warns about.  */
