@@ -2816,14 +2816,18 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	path.clear ();
       /* As V's documentation has it, a free() method that frees its
 	 receiver itself, called on a named value on the stack, frees a
-	 shallow copy of it on the heap.  */
+	 shallow copy of it on the heap.  So does one called on a value that
+	 is on the heap only because a reference to it may outlive it.  */
       Expr *rx = call && call->a && call->a->kind == E_SELECTOR
 		 ? strip_parens (call->a->a) : nullptr;
       LocalVar *rlv = rx && rx->kind == E_IDENT ? fc.lookup_var (rx->name)
 		      : nullptr;
       if (f->recv_mut && f->decl && f->decl->name == "free" && rlv
-	  && !rlv->is_ref && !rlv->is_param && !rlv->is_mut_param
+	  && !rlv->is_param && !rlv->is_mut_param
 	  && unalias (recv->type)->kind == TK_STRUCT
+	  && (!rlv->is_ref
+	      || (!rlv->captured && unalias (recv->type)->st
+		  && !unalias (recv->type)->st->is_heap))
 	  && method_frees_receiver (f->decl))
 	{
 	  Value rv = *recv;
