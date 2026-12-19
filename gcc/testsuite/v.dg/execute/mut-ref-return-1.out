@@ -1,0 +1,38 @@
+Ty(Num{
+    n: 3
+})
+Ty(Num{
+    n: 3
+})
+Num{
+    n: 5
+}
+Num{
+    n: 6
+}
+true
+Num{
+    n: 7
+}
+Num{
+    n: 8
+} 1
+21 50
+Num{
+    n: 22
+}
+Ty(Num{
+    n: 9
+})
+N2(Num{
+    n: 10
+})
+Num{
+    n: 11
+}
+Num{
+    n: 12
+}
+Num{
+    n: 30
+}

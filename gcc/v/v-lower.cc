@@ -4072,6 +4072,42 @@ returned_place (FnCtx &fc, Expr *x, VType *ret)
   return Value (build_fold_addr_expr (v.t), ptr_to (v.type));
 }
 
+/* As with the official compiler, the name of a variable declared `mut` that
+   holds a reference gives a copy of what it refers to where the function
+   returns that type, and so do all references among SEVERAL values, those
+   for a result of the type and those in generic functions.  Report any other
+   reference, also where an option of the type is returned.  X is the returned
+   expression, V its value and RET what the function returns there.  */
+
+static Value
+returned_reference (FnCtx &fc, Expr *x, Value v, VType *ret, bool several)
+{
+  VType *vu = v.ok () && v.type ? unalias (v.type) : nullptr;
+  VType *p = ret ? unalias (ret) : nullptr;
+  bool result = p && p->kind == TK_RESULT;
+  if (p && (p->kind == TK_OPTION || result) && p->elem)
+    p = unalias (p->elem);
+  if (!vu || !p || vu->kind != TK_PTR || !vu->elem || p->kind == TK_PTR
+      || p->kind == TK_VOIDPTR || p->kind == TK_IFACE)
+    return v;
+  if (unalias (vu->elem) != p
+      && !(p->kind == TK_SUM && sum_variant_index (p, vu->elem) >= 0
+	   && sum_variant_index (p, v.type) < 0))
+    return v;
+  std::string path;
+  LocalVar *lv = x->kind == E_IDENT ? fc.lookup_var (x->name) : nullptr;
+  if (several || result || !fc.subst.empty () || (lv && lv->is_mut)
+      || (expr_path (strip_parens (x), path) && fc.find_cast (path)))
+    {
+      v = deref (v);
+      v.lvalue = false;
+      return v;
+    }
+  error_at (x->loc, "cannot use %qs as %qs in return value",
+	    v.type->name.c_str (), ret->name.c_str ());
+  return error_value ();
+}
+
 /* End the casts that assignments in the statements before ended, in
    scopes inside the current one.  */
 
@@ -6245,6 +6281,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 		Value x = returned_place (fc, s->rhs[i], tt->elems[i]);
 		if (!x.type)
 		  x = lower_expr (fc, s->rhs[i], tt->elems[i]);
+		x = returned_reference (fc, s->rhs[i], x, tt->elems[i], true);
 		x = convert_to (fc, x, tt->elems[i], s->rhs[i]->loc,
 				"return value");
 		if (!x.ok ())
@@ -6290,16 +6327,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	  v = result_error (fc, v, rt_, s->loc);
 	else
 	  {
-	    /* As with the official compiler, a generic function returns a
-	       copy of what a reference refers to where its type has it
-	       return a value.  */
-	    VType *vu = unalias (v.type), *ru = unalias (rt_);
-	    if (!fc.subst.empty () && vu->kind == TK_PTR && vu->elem
-		&& ru->kind != TK_PTR && unalias (vu->elem) == ru)
-	      {
-		v = deref (v);
-		v.lvalue = false;
-	      }
+	    v = returned_reference (fc, s->rhs[0], v, rt_, false);
 	    v = convert_to (fc, v, rt_, s->loc, "return value");
 	  }
 	if (!v.ok ())

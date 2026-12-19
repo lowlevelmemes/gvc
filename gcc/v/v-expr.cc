@@ -2077,10 +2077,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       return Value (e, to);
     }
   /* A reference passes where a value is expected, but for a return
-     value, as with the official V compiler.  */
+     value, and one among the values of branches or of an array or a map
+     literal, as with the official V compiler, which does not look at the
+     latter in generic functions.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
       && t->kind != TK_VOIDPTR && t->kind != TK_IFACE
-      && !(ctx && strcmp (ctx, "return value") == 0))
+      && !(ctx && strcmp (ctx, "return value") == 0)
+      && !(ctx && fc.subst.empty ()
+	   && (strcmp (ctx, "branch value") == 0
+	       || strcmp (ctx, "array element") == 0
+	       || strcmp (ctx, "map value") == 0)))
     {
       Value r (build_simple_mem_ref (v.t), to);
       r.lvalue = true;
