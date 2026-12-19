@@ -234,6 +234,9 @@ public:
   /* Making the smart casts of the statements after an `if` or an assert
      (see SmartCast::fallthrough).  */
   bool fallthrough_casts = false;
+  /* Lowering a function literal given as an argument, which may leave out
+     the last parameters of the function type expected.  */
+  bool fn_lit_arg = false;
   /* The options that are none where code is lowered: those of the
      enclosing `if x == none` branches and `if x != none` else branches,
      which a value assigned to them narrows, as with the official

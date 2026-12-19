@@ -5058,6 +5058,29 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
       check_shadowing (fc, p.name, p.loc, ShadowKind::lambda, t);
     }
   VType *ret = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
+  /* As with the official compiler, a function literal given as an
+     argument where a function of more parameters is expected may leave
+     out the last ones, which it then takes and ignores.  */
+  VType *ex = expected && fc.fn_lit_arg ? unalias (expected) : nullptr;
+  fc.fn_lit_arg = false;
+  if (ex && ex->kind == TK_FN && !ex->variadic && !ex->c_variadic
+      && ex->params.size () > ptypes.size ()
+      && (fd->sig.params.empty () || !fd->sig.params.back ().is_variadic)
+      && ex->ret && unalias (ex->ret) == unalias (ret))
+    {
+      bool prefix = true;
+      for (size_t i = 0; i < ptypes.size (); i++)
+	if (unalias (ptypes[i]) != unalias (ex->params[i])
+	    || pmut[i] != (i < ex->param_mut.size () && ex->param_mut[i]))
+	  prefix = false;
+      if (prefix)
+	for (size_t i = ptypes.size (); i < ex->params.size (); i++)
+	  {
+	    ptypes.push_back (ex->params[i]);
+	    pmut.push_back (i < ex->param_mut.size () && ex->param_mut[i]);
+	    pnames.push_back ("_");
+	  }
+    }
   return make_closure (fc, fd, ptypes, pmut, ret, pnames, fd->captures,
 		       nullptr, e->loc);
 }

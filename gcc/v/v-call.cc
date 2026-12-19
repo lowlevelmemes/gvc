@@ -1322,7 +1322,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       if (asc && asc->from && unalias (asc->from) == unalias (pt)
 	  && (unalias (pt)->kind == TK_SUM || unalias (pt)->kind == TK_IFACE))
 	fc.uncast_path = apath;
+      fc.fn_lit_arg = sa->kind == E_FN_LIT;
       Value v = lower_expr (fc, a, want);
+      fc.fn_lit_arg = false;
       fc.uncast_path = saved_uncast_arg;
       fc.slice_view = saved_view;
       if (f->is_c)
