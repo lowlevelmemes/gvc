@@ -4345,14 +4345,25 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   if (t->kind == TK_STRUCT || base.type->kind == TK_ALIAS)
     {
       FnInfo *ov = find_method (base.type, "[]", nullptr);
-      if (ov && !want_lvalue)
+      if (ov)
 	{
 	  resolve_fn (ov);
 	  Value idx = lower_expr (fc, e->b, ov->params.empty () ? nullptr
 						: ov->params[0]);
 	  std::vector<Value> args;
 	  args.push_back (idx);
-	  return call_method_value (fc, ov, base, args, e->loc);
+	  Value r = call_method_value (fc, ov, base, args, e->loc);
+	  /* Where a place is wanted, as for the receiver of a method, the
+	     value that [] gives, which cannot be changed.  */
+	  if (want_lvalue && r.ok () && unalias (r.type)->kind != TK_VOID)
+	    {
+	      tree tmp = fc.tmp_for (r.type);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, r.t));
+	      r = Value (tmp, r.type);
+	      r.lvalue = true;
+	      r.is_mut = false;
+	    }
+	  return r;
 	}
     }
   switch (t->kind)
