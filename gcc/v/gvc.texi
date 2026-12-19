@@ -208,9 +208,13 @@ code that tests @code{$if prod}.
 @opindex I
 @item -I@var{dir}
 Search @var{dir} for imported modules.  An import of @code{a.b} is
-looked for as the directory @file{a/b} in the directory of the first
-source file, then in the @option{-I} directories, then in the V library
-directories.
+looked for as the directory @file{a/b} in the project of the program,
+which is the nearest directory at or above that of the first source file
+that has a @file{v.mod}, or else that directory itself; then beside the
+importing file and beside the module that the file is part of; then in
+the @option{-I} directories and in the V library directories; and last in
+the directories above the importing file.  What the V library imports is
+not looked for in the program.
 
 @opindex nostdinc
 @item -nostdinc
@@ -433,6 +437,10 @@ must be compiled with that path:
 @smallexample
 gvc -c -Dvmodule_path=app.net app/net/*.v -o app-net.o
 @end smallexample
+
+That is the path of the module also where a module beside it,
+@code{app.web} say, imports it as @code{net}: a module is the one of its
+directory, whatever path imports it.
 
 Each module's object file defines the functions of the module, with
 names of the form @code{@var{module}__@var{name}}, and a function that
@@ -662,7 +670,15 @@ that GCC knows as builtins (@code{C.sqrt}, the atomic functions of V's
 @file{atomic.h}@dots{}) are compiled inline.  A C global needs no
 declaration where its type is clear from the context, as in
 @code{voidptr(C.stdin)}, unless its name has no lower case letters, as
-those of macros do.  V functions are callable
+those of macros do; @code{const C.@var{name} @var{type}} declares a
+constant.  The C library's functions that the module @code{builtin} of
+the official compiler declares, such as @code{C.fopen} and
+@code{C.pthread_mutex_lock}, and @code{C.errno} need no declaration
+either.  The size and the layout of a C struct are those of its
+declaration in V, so one that the program has values of, rather than only
+references to, needs all its fields declared, in their order: values of
+one that is not declared, or declared without fields, are refused.  V
+functions are callable
 from C by their symbol names, @code{@var{module}__@var{name}}, or by
 the name given with @code{@@[export]}.
 

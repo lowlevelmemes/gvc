@@ -40,7 +40,9 @@ and the `COPYING*` files for its licences.
   under a cross compiler.
 - Symbols are named as the official compiler names them, so that C and
   assembly refer to them alike, but those of the module `main` keep their
-  `main__` prefix, as other modules keep theirs.
+  `main__` prefix, as other modules keep theirs, and those of a module
+  `a.b` start with `a__b__`, which the official compiler shortens to
+  `b__` unless another module is named `b` too.
 - `__global` needs no `-enable-globals`. Constants and globals with
   constant initialisers are static data, which code that runs before the
   modules are initialised can use.
