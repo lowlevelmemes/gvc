@@ -1454,7 +1454,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 			  && (x->kind == E_INT || x->kind == E_FLOAT
 			      || x->kind == E_BOOL || x->kind == E_CHAR
 			      || x->kind == E_STRING || x->kind == E_INTERP);
-	  if (push_lit)
+	  /* A constant of a literal is a value like any other there.  */
+	  bool const_lit = (x->kind == E_IDENT || x->kind == E_SELECTOR)
+			   && (v.type->kind == TK_INT_LIT
+			       || v.type->kind == TK_FLOAT_LIT);
+	  if (push_lit || const_lit)
 	    v = default_literal (v);
 	  VType *vu = unalias (v.type);
 	  bool val = vu->kind != TK_PTR && vu->kind != TK_VOIDPTR
@@ -1468,7 +1472,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 				    || x->kind == E_COMPTIME_SELECTOR);
 	  bool temp = (x->kind == E_ARRAY_LIT && vu->kind == TK_ARRAY)
 		      || (x->kind == E_STRUCT_INIT && !fc.subst.empty ())
-		      || push_lit;
+		      || push_lit || const_lit;
 	  if (val && (place || temp))
 	    {
 	      /* Not of a mut parameter, which is a reference already.  */
@@ -2659,13 +2663,17 @@ lower_builtin_fn (FnCtx &fc, Expr *e, const std::string &name, bool *handled)
     }
   if (name == "isnil")
     {
-      if (e->args.size () != 1)
+      /* Its argument is that of any function that takes a voidptr.  */
+      FnInfo tmp;
+      tmp.name = name;
+      tmp.params.push_back (bt.voidptr);
+      tmp.param_mut.push_back (false);
+      tmp.ret = bt.bool_;
+      tmp.resolved = true;
+      vec<tree, va_gc> *av = NULL;
+      if (!lower_args (fc, &tmp, e->args, e->loc, av))
 	return error_value ();
-      Value v = lower_expr (fc, e->args[0]);
-      if (!v.ok ())
-	return v;
-      return Value (build2 (EQ_EXPR, boolean_type_node,
-			    fold_convert (ptr_type_node, v.t),
+      return Value (build2 (EQ_EXPR, boolean_type_node, (*av)[0],
 			    null_pointer_node), bt.bool_);
     }
   if (name == "copy")
