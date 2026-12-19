@@ -1,0 +1,3 @@
+['a true int', 'b true []Ab', 'c true string', 'd true map[string]int']
+true
+cache 0

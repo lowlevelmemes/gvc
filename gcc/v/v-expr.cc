@@ -8986,6 +8986,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_COMPTIME_SELECTOR:
       r = lower_comptime_selector (fc, e, expected);
+      /* A shared field, which a lock block must have locked.  */
+      if (r.ok () && e->a && e->b)
+	r = shared_field_value (fc, e, r);
       if (r.ok () && e->a && (e->b || fc.ct.count (e->name)))
 	r = apply_smartcast (fc, e, r);
       break;

@@ -2493,6 +2493,20 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 	      }
 	}
     }
+  /* A shared field that a reflection loop gives, `val.$(field.name)`.  */
+  if (x->kind == E_COMPTIME_SELECTOR && x->a && x->b)
+    {
+      Value f = lower_comptime_selector (fc, x, nullptr);
+      if (f.ok () && unalias (f.type)->kind == TK_SHARED
+	  && expr_path (x, *name))
+	{
+	  *blk = f.t;
+	  if (type)
+	    *type = f.type;
+	  return true;
+	}
+      return false;
+    }
   /* An element of an array of shared values.  */
   if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE)
     {
