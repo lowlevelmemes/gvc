@@ -4922,6 +4922,45 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
       }
     case E_PAREN:
       return lower_lvalue (fc, e->a);
+    case E_IF:
+      {
+	/* An `if` that gives arrays or maps, which share what they hold,
+	   gives one that is as mutable as the places that each branch
+	   gives are, as with the official compiler: `(if c { a } else { b
+	   })[0] = 1` changes A or B.  */
+	Value r = lower_expr (fc, e);
+	VType *ru = r.ok () ? unalias (r.type) : nullptr;
+	if (!ru || (ru->kind != TK_ARRAY && ru->kind != TK_MAP)
+	    || e->is_comptime || e->ifs.empty () || e->ifs.back ().cond)
+	  return r;
+	bool is_mut = true;
+	bool saved = fc.discard;
+	fc.discard = true;
+	for (auto &b : e->ifs)
+	  {
+	    /* Branches that are their values alone.  */
+	    Stmt *last = b.body && b.body->stmts.size () == 1
+			 ? b.body->stmts.back () : nullptr;
+	    if (b.is_guard || !last || last->kind != S_EXPR || !last->expr)
+	      {
+		is_mut = false;
+		break;
+	      }
+	    fc.push_stmts ();
+	    fc.push_scope ();
+	    Value bv = lower_lvalue (fc, last->expr);
+	    fc.pop_scope ();
+	    fc.pop_stmts ();
+	    if (!bv.ok () || !bv.lvalue || !bv.is_mut)
+	      {
+		is_mut = false;
+		break;
+	      }
+	  }
+	fc.discard = saved;
+	r.is_mut = is_mut;
+	return r;
+      }
     case E_CALL:
       if (first_last_call (e))
 	{
