@@ -1,11 +1,10 @@
-// Calling a method of a generic interface used without type arguments,
-// whose signature has a type parameter, is not supported: the official
-// compiler calls that of each type that the interface holds with its own
-// types.
+// Calling a method of a generic interface used without type arguments, whose
+// type parameters neither its arguments nor what is expected give, is not
+// supported: the official compiler calls that of each type that the interface
+// holds with its own types.
 interface Store[T] {
 	len() int
-mut:
-	add(value T)
+	first() T
 }
 
 struct IntStore {
@@ -13,8 +12,8 @@ mut:
 	items []int
 }
 
-fn (mut s IntStore) add(value int) {
-	s.items << value
+fn (s IntStore) first() int {
+	return s.items[0]
 }
 
 fn (s IntStore) len() int {
@@ -28,7 +27,8 @@ mut:
 
 fn main() {
 	mut r := Registry{}
-	r.data['int'] = IntStore{}
-	r.data['int'].add(5) // { dg-message "calling method .add. of generic interface .Store. used without type arguments" }
+	r.data['int'] = IntStore{[5]}
+	x := r.data['int'].first() // { dg-message "calling method .first. of generic interface .Store. used without type arguments" }
+	println(x)
 	println(r.data['int'].len())
 }

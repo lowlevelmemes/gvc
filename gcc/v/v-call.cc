@@ -3642,23 +3642,58 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	  while (unalias (obj.type)->kind == TK_PTR)
 	    obj = deref (obj);
 	  int idx = -1;
-	  if (iface_method_slot (u, mname, &idx) && idx >= 0)
+	  bool has_slot = iface_method_slot (u, mname, &idx) && idx >= 0;
+	  /* A generic interface without its type arguments, of which the
+	     official compiler calls the methods of each type that it holds
+	     with its own types: the method of the instance for the types
+	     that the arguments give, which what it holds must implement.  */
+	  if (has_slot)
 	    {
-	      std::vector<Value> args;
-	      const IfaceMethod &im = u->iface->methods[idx];
-	      /* A generic interface without its type arguments, of which the
-		 official compiler calls the methods of each type that it
-		 holds with its own types.  */
-	      bool generic_sig = im.ret && type_has_generic (im.ret);
-	      for (VType *pt0 : im.params)
+	      const IfaceMethod &gm = u->iface->methods[idx];
+	      bool generic_sig = gm.ret && type_has_generic (gm.ret);
+	      for (VType *pt0 : gm.params)
 		generic_sig |= pt0 && type_has_generic (pt0);
 	      if (generic_sig)
 		{
-		  sorry_at (loc, "calling method %qs of generic interface %qs "
-			    "used without type arguments", mname.c_str (),
-			    u->name.c_str ());
-		  return error_value ();
+		  std::map<std::string, VType *> inferred;
+		  for (size_t i = 0; i < gm.params.size ()
+				     && i < e->args.size (); i++)
+		    if (type_has_generic (gm.params[i]))
+		      if (VType *at = expr_type_quiet (fc, e->args[i]))
+			unify (gm.params[i],
+			       at->kind == TK_INT_LIT ? bt.int_
+			       : at->kind == TK_FLOAT_LIT ? bt.f64 : at,
+			       inferred);
+		  if (expected && gm.ret)
+		    unify (gm.ret, expected, inferred);
+		  std::vector<VType *> targs;
+		  for (auto &g : u->generic_params)
+		    if (inferred.count (g) && !type_has_generic (inferred[g]))
+		      targs.push_back (inferred[g]);
+		  VType *inst = targs.size () == u->generic_params.size ()
+				&& !targs.empty ()
+				? instantiate_struct (u, targs, loc) : nullptr;
+		  if (!inst || is_error (inst))
+		    {
+		      sorry_at (loc, "calling method %qs of generic interface "
+				"%qs used without type arguments, which the "
+				"arguments do not give", mname.c_str (),
+				u->name.c_str ());
+		      return error_value ();
+		    }
+		  bool is_mut = obj.is_mut, lv = obj.lvalue;
+		  obj = Value (save_to_tmp (fc, recast_iface (fc, obj.t,
+							      inst)), inst);
+		  obj.lvalue = lv;
+		  obj.is_mut = is_mut;
+		  u = unalias (inst);
+		  has_slot = iface_method_slot (u, mname, &idx) && idx >= 0;
 		}
+	    }
+	  if (has_slot)
+	    {
+	      std::vector<Value> args;
+	      const IfaceMethod &im = u->iface->methods[idx];
 	      /* As V's documentation has it, a method that @[unsafe] marks is
 		 called only in unsafe code, also through an interface, which
 		 the official compiler warns about.  */

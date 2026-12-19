@@ -168,6 +168,6 @@ stay, as they only change what programs with undefined behaviour do.
 - Zero values of structs with `shared` fields that would get no lock, from
   `len:` without `init:` and from globals without an initialiser, are
   refused.
-- The methods of a generic interface used without type arguments, as the
+- A method of a generic interface used without type arguments, as the
   values of a `map[string]Store` of `Store[A]` and `Store[B]`, cannot be
-  called with arguments of its type parameters.
+  called where its arguments do not give the type parameters.
