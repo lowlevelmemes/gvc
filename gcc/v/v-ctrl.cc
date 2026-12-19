@@ -3583,7 +3583,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   VType *t = nullptr;
   if (e->type)
     {
-      if (e->type->kind == TR_ANON_STRUCT && !e->type->anon)
+      /* Anonymous union literal: the expected type gives the layout, as
+	 that of the value of a branch.  */
+      if (e->type->kind == TR_ANON_UNION && !e->type->anon && expected)
+	t = expected;
+      else if (e->type->kind == TR_ANON_STRUCT && !e->type->anon)
 	{
 	  /* Anonymous struct literal: the expected type gives the
 	     layout.  */
