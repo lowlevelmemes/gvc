@@ -2274,6 +2274,27 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 	      }
 	}
     }
+  /* An element of an array of shared values.  */
+  if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE)
+    {
+      VType *at = expr_type_quiet (fc, x->a);
+      VType *au = at ? unalias (at) : nullptr;
+      while (au && au->kind == TK_PTR)
+	au = unalias (au->elem);
+      if (au && (au->kind == TK_ARRAY || au->kind == TK_FIXED)
+	  && unalias (au->elem)->kind == TK_SHARED)
+	{
+	  Value el = lower_shared_element (fc, x);
+	  if (!el.ok ())
+	    return false;
+	  *blk = el.t;
+	  if (!expr_path (x, *name))
+	    *name = expr_to_string (x);
+	  if (type)
+	    *type = au->elem;
+	  return true;
+	}
+    }
   return false;
 }
 
@@ -3168,7 +3189,7 @@ lower_string_interp (FnCtx &fc, Expr *e)
 
 /* A new shared block of the type SH, holding VAL.  */
 
-static tree
+tree
 new_shared_block (FnCtx &fc, VType *sh, tree val)
 {
   tree pt = gcc_type (sh);

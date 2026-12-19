@@ -2260,7 +2260,7 @@ shared_field_value (FnCtx &fc, Expr *e, Value f)
   VType *et = unalias (f.type)->elem;
   std::string path;
   if (!expr_path (e, path))
-    path = e->name;
+    path = e->kind == E_INDEX ? expr_to_string (e) : e->name;
   if (tree p = locked_shared (fc, path))
     {
       Value r (build_simple_mem_ref (p), et);
@@ -4207,6 +4207,17 @@ slice_index_arg (FnCtx &fc, FnInfo *ov, Expr *e, Value &out)
   return false;
 }
 
+static Value lower_index (FnCtx &fc, Expr *e, bool want_lvalue);
+
+/* The element E of an array of shared values itself: its shared block,
+   which a lock block locks.  */
+
+Value
+lower_shared_element (FnCtx &fc, Expr *e)
+{
+  return lower_index (fc, e, true);
+}
+
 static Value
 lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 {
@@ -4482,7 +4493,8 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	return v;
       }
     case E_INDEX:
-      return apply_smartcast (fc, e, lower_index (fc, e, true));
+      return apply_smartcast (fc, e, shared_field_value
+					 (fc, e, lower_index (fc, e, true)));
     case E_PREFIX:
       /* `*b? = v` of a reference B to an option: `(*b)? = v`, as with
 	 the official compiler.  */
@@ -7467,6 +7479,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_INDEX:
       r = lower_index (fc, e, false);
+      /* An element of an array of shared values, as a shared field.  */
+      r = shared_field_value (fc, e, r);
       /* A smart cast of an element: `if a[0] is T { a[0].f }`.  */
       if (r.ok ())
 	r = apply_smartcast (fc, e, r);
@@ -7931,11 +7945,27 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 			&& unalias (bu->elem) == unalias (at->elem))
 		      many = true;
 		  }
-		Value v = lower_expr (fc, rhs, many ? arr.type : at->elem);
+		/* As with the official compiler, a value appended to an array
+		   of shared values gets a lock of its own.  */
+		VType *ush = unalias (at->elem);
+		bool to_shared = !many && ush->kind == TK_SHARED;
+		Value v = lower_expr (fc, rhs, many ? arr.type
+					      : to_shared ? ush->elem
+					      : at->elem);
 		if (!v.ok ())
 		  {
 		    r = v;
 		    break;
+		  }
+		if (to_shared && unalias (v.type) != ush)
+		  {
+		    v = convert_to (fc, v, ush->elem, rhs->loc, "append");
+		    if (!v.ok ())
+		      {
+			r = v;
+			break;
+		      }
+		    v = Value (new_shared_block (fc, at->elem, v.t), at->elem);
 		  }
 		if (late)
 		  {

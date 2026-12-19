@@ -3672,6 +3672,30 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 		(unsigned) s->lhs.size (), (unsigned) s->rhs.size ());
       return;
     }
+  /* As with the official compiler, `shared x := place` of a shared field
+     or element shares its block, and its lock.  */
+  if (s->lhs.size () == 1 && s->lhs[0]->is_shared)
+    {
+      Expr *r = strip_parens (s->rhs[0]);
+      tree blk;
+      std::string bname;
+      VType *sht = nullptr;
+      if ((r->kind == E_SELECTOR || r->kind == E_INDEX)
+	  && shared_block (fc, r, &blk, &bname, &sht) && sht
+	  && unalias (sht)->kind == TK_SHARED)
+	{
+	  Expr *l = s->lhs[0];
+	  check_import_name (fc, fc.file, l->name, l->loc);
+	  check_shadowing (fc, l->name, l->loc, ShadowKind::decl,
+			   unalias (sht)->elem);
+	  tree p = fc.make_var (TREE_TYPE (blk), l->name.c_str ());
+	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p, blk));
+	  LocalVar *lv = fc.declare (l->name, unalias (sht)->elem, p, true,
+				     l->loc);
+	  lv->is_shared = true;
+	  return;
+	}
+    }
   /* Evaluate all values first (a, b := b, a is not valid for new
      variables, but keep the order simple).  */
   std::vector<Value> vals;
