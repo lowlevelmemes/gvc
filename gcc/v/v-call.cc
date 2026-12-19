@@ -4525,8 +4525,19 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	{
 	  tree cond;
 	  if (is_str)
-	    cond = build_call_n (rt ("__v_string_eq"), 2, x,
-				 build_v_string (u->en->names[i]));
+	    {
+	      /* The official compiler takes `@type` only as that, which is
+		 not what str() gives.  */
+	      bool only = u->en->escaped[i] && flag_v_issue_compatible;
+	      cond = build_call_n (rt ("__v_string_eq"), 2, x,
+				   build_v_string ((only ? "@" : "")
+						   + u->en->names[i]));
+	      if (u->en->escaped[i] && !only)
+		cond = build2 (TRUTH_ORIF_EXPR, boolean_type_node, cond,
+			       build_call_n (rt ("__v_string_eq"), 2, x,
+					     build_v_string
+					       ("@" + u->en->names[i])));
+	    }
 	  else
 	    cond = build2 (EQ_EXPR, boolean_type_node,
 			   fold_convert (gcc_type (bt.i64), x),

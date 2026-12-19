@@ -1,0 +1,58 @@
+Ss{
+    @type: 0
+    @plain: 0
+    type2: 0
+    inner: struct {
+        @match: 0
+    }
+}
+Ss{
+    @type: 0
+    @plain: 0
+    type2: 0
+    inner: struct {
+        @match: 0
+    }
+}
+[Ss{
+    @type: 0
+    @plain: 0
+    type2: 0
+    inner: struct {
+        @match: 0
+    }
+}]
+Sum(Ss{
+    @type: 0
+    @plain: 0
+    type2: 0
+    inner: struct {
+        @match: 0
+    }
+})
+Named(Ss{
+    @type: 0
+    @plain: 0
+    type2: 0
+    inner: struct {
+        @match: 0
+    }
+})
+Gen[int]{
+    @type: 0
+}
+['escaped']
+@type
+0
+@plain
+0
+type2
+0
+@match true
+names true
+@type type
+@mut mut
+b b
+type
+[type, b]
+main

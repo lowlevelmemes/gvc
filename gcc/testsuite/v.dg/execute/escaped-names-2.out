@@ -1,0 +1,31 @@
+@match
+Ss.@match
+main.Ss{}.@match
+1
+@match
+Ss.@match
+main.Ss{}.@match
+2
+@lock
+main.@lock
+@plain
+4
+3
+Ph{
+    a: 1
+    @b: 2
+}
+Ph{
+    a: 2
+    @b: 3
+}
+a
+@b
+@match
+@match
+Ss.@match
+main.Ss{}.@match
+5
+fn (int) int
+5
+5

@@ -2684,7 +2684,7 @@ register_fn (Module *m, FnDecl *fd)
 		    + tname;
       f->sym_sep = recv->kind == TK_ENUM && !fd->is_operator ? "_" : "__";
       f->sym_method = fd->is_operator ? operator_symbol_name (fd->name)
-				      : fd->name;
+				      : symbol_part (fd->name);
       f->v_symbol = f->sym_base + f->sym_sep + f->sym_method;
       f->symbol = exp ? exp->arg : f->v_symbol;
       f->recv = recv;
@@ -2746,12 +2746,13 @@ register_fn (Module *m, FnDecl *fd)
 	return;
       f->is_static_method = true;
       f->symbol = exp ? exp->arg
-		  : pre + receiver_symbol_name (t) + "__static__" + fd->name;
+		  : pre + receiver_symbol_name (t) + "__static__"
+		    + symbol_part (fd->name);
       t->methods["static:" + fd->name] = f;
       m->all_fns.push_back (f);
       return;
     }
-  f->v_symbol = pre + fd->name;
+  f->v_symbol = pre + symbol_part (fd->name);
   f->symbol = exp ? exp->arg : f->v_symbol;
   /* As with the official V compiler, a function does not have the name
      of a module that its file imports.  */
@@ -3574,9 +3575,43 @@ resolve_enum (VType *t)
 	}
       t->en->unknown.push_back (unknown);
       t->en->names.push_back (f.name);
+      t->en->escaped.push_back (f.escaped);
       t->en->attrs.push_back (&f.attrs);
     }
   enum_resolving = saved_resolving;
+}
+
+std::string
+plain_name (const std::string &name)
+{
+  return !name.empty () && name[0] == '@' ? name.substr (1) : name;
+}
+
+std::string
+symbol_part (const std::string &name)
+{
+  return !name.empty () && name[0] == '@' ? "_v_" + name.substr (1) : name;
+}
+
+int
+enum_value_index (VType *t, const std::string &name)
+{
+  std::string plain = plain_name (name);
+  bool escaped = plain.size () != name.size ();
+  /* As with the official compiler, the `@` escapes keywords only.  */
+  bool keyword = keyword_name_p (plain);
+  if (escaped && !keyword)
+    return -1;
+  int other = -1;
+  for (size_t i = 0; i < t->en->names.size (); i++)
+    if (t->en->names[i] == plain)
+      {
+	if (t->en->escaped[i] == escaped)
+	  return (int) i;
+	if (other < 0 && keyword)
+	  other = (int) i;
+      }
+  return other;
 }
 
 static void
@@ -4000,9 +4035,9 @@ method_on (VType *t, const std::string &name)
   return nullptr;
 }
 
-FnInfo *
-find_method (VType *t, const std::string &name, VType **found_on,
-	     std::vector<std::string> *embed_path)
+static FnInfo *
+find_method_as (VType *t, const std::string &name, VType **found_on,
+		std::vector<std::string> *embed_path)
 {
   if (!t)
     return nullptr;
@@ -4042,7 +4077,7 @@ find_method (VType *t, const std::string &name, VType **found_on,
 		 && unalias (fi.type)->kind == TK_PTR))
 	  {
 	    std::vector<std::string> sub;
-	    FnInfo *f = find_method (fi.type, name, found_on, &sub);
+	    FnInfo *f = find_method_as (fi.type, name, found_on, &sub);
 	    if (f)
 	      {
 		if (embed_path)
@@ -4066,6 +4101,19 @@ find_method (VType *t, const std::string &name, VType **found_on,
 	}
     }
   return nullptr;
+}
+
+FnInfo *
+find_method (VType *t, const std::string &name, VType **found_on,
+	     std::vector<std::string> *embed_path)
+{
+  FnInfo *f = find_method_as (t, name, found_on, embed_path);
+  if (f || name.empty ())
+    return f;
+  /* As with the official compiler, a method goes by its name with and
+     without the `@` that it may be declared with.  */
+  return find_method_as (t, name[0] == '@' ? name.substr (1) : "@" + name,
+			 found_on, embed_path);
 }
 
 ConstInfo *
@@ -4232,13 +4280,15 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
       /* `.name` of an earlier value of the enum whose values these are,
 	 as with the official compiler.  */
       if (enum_resolving)
-	for (size_t i = 0; i < enum_resolving->en->names.size (); i++)
-	  if (enum_resolving->en->names[i] == e->name)
+	{
+	  int i = enum_value_index (enum_resolving, e->name);
+	  if (i >= 0)
 	    {
 	      if (enum_resolving->en->unknown[i])
 		*ok = false;
 	      return enum_resolving->en->values[i];
 	    }
+	}
       *ok = false;
       return 0;
     case E_SELECTOR:
@@ -4284,13 +4334,13 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 			e->a->a->name.c_str (), e->a->name.c_str ());
 	    t = unalias (t);
 	    resolve_enum (t);
-	    for (size_t i = 0; i < t->en->names.size (); i++)
-	      if (t->en->names[i] == e->name)
-		{
-		  if (t->en->unknown[i])
-		    *ok = false;
-		  return t->en->values[i];
-		}
+	    int i = enum_value_index (t, e->name);
+	    if (i >= 0)
+	      {
+		if (t->en->unknown[i])
+		  *ok = false;
+		return t->en->values[i];
+	      }
 	  }
 	*ok = false;
 	return 0;
@@ -4465,6 +4515,10 @@ type_implements (VType *t, VType *iface, std::string *why)
   for (auto &m : iface->iface->methods)
     {
       FnInfo *f = find_method (t, m.name, nullptr);
+      /* `lock` is no `@lock` here, as with the official compiler.  */
+      if (f && f->decl && plain_name (f->decl->name) == plain_name (m.name)
+	  && f->decl->name != m.name)
+	f = nullptr;
       /* As with the official compiler, the str() that every type has
 	 satisfies a `str() string` of the interface.  */
       if (!f && m.name == "str" && m.params.empty () && !m.is_mut && m.ret

@@ -45,6 +45,15 @@ tok_is_keyword (TokKind k)
   return k >= K_FIRST_KEYWORD && k < K_LAST_KEYWORD;
 }
 
+bool
+keyword_name_p (const std::string &name)
+{
+  for (auto &kw : keywords)
+    if (name == kw.name)
+      return true;
+  return false;
+}
+
 const char *
 tok_kind_name (TokKind k)
 {
@@ -890,8 +899,10 @@ Lexer::run ()
 	  if (is_pseudo_variable (s))
 	    push (T_AT_NAME, loc, s);
 	  else
-	    /* @name escapes a keyword used as an identifier.  */
-	    push (T_NAME, loc, s);
+	    /* @name escapes a keyword used as an identifier.  As with the
+	       official compiler, the `@` is part of the name: `@type` and
+	       `type` are two fields.  */
+	    push (T_NAME, loc, "@" + s);
 	}
       else if (c == '#')
 	{

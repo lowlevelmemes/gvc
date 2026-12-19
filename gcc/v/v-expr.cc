@@ -3686,17 +3686,17 @@ lower_type_member (FnCtx &fc, VType *t, Expr *e)
   if (u->kind == TK_ENUM)
     {
       resolve_enum (u);
-      for (size_t i = 0; i < u->en->names.size (); i++)
-	if (u->en->names[i] == e->name)
-	  {
-	    if (u->en->unknown[i])
-	      {
-		error_at (e->loc, "the value of %qs is not known yet",
-			  e->name.c_str ());
-		return error_value ();
-	      }
-	    return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
-	  }
+      int i = enum_value_index (u, e->name);
+      if (i >= 0)
+	{
+	  if (u->en->unknown[i])
+	    {
+	      error_at (e->loc, "the value of %qs is not known yet",
+			e->name.c_str ());
+	      return error_value ();
+	    }
+	  return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
+	}
     }
   /* As with the official compiler, an alias has the static methods of
      the type that it names too, but not those of one that that type
@@ -3749,16 +3749,16 @@ lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
       return error_value ();
     }
   resolve_enum (u);
-  for (size_t i = 0; i < u->en->names.size (); i++)
-    if (u->en->names[i] == name && u->en->unknown[i])
-      {
-	error_at (loc, "the value of %qs is not known yet", name.c_str ());
-	return error_value ();
-      }
-    else if (u->en->names[i] == name)
-      return Value (build_int_cst (gcc_type (u), u->en->values[i]),
-		    unalias (t)->kind == TK_OPTION
-		    || unalias (t)->kind == TK_RESULT ? u : t);
+  int i = enum_value_index (u, name);
+  if (i >= 0 && u->en->unknown[i])
+    {
+      error_at (loc, "the value of %qs is not known yet", name.c_str ());
+      return error_value ();
+    }
+  if (i >= 0)
+    return Value (build_int_cst (gcc_type (u), u->en->values[i]),
+		  unalias (t)->kind == TK_OPTION
+		  || unalias (t)->kind == TK_RESULT ? u : t);
   error_at (loc, "enum %qs has no value %qs", u->name.c_str (),
 	    name.c_str ());
   return error_value ();
@@ -3857,6 +3857,14 @@ find_struct_field (VType *t, const std::string &name,
 	path.push_back (&f);
 	return true;
       }
+  /* As V's documentation has it, `@type` is the field `type` of C too.  */
+  if ((t->is_c || t->in_c_struct) && !name.empty () && name[0] == '@')
+    for (auto &f : t->st->fields)
+      if (f.name == plain_name (name))
+	{
+	  path.push_back (&f);
+	  return true;
+	}
   /* Also through an embedded reference, an alias of one, to a struct,
      whose fields are promoted as those of a struct, as with the official
      compiler.  */

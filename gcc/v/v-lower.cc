@@ -1511,7 +1511,7 @@ mut_method_name_p (const std::string &name, bool no_field = true)
 	     which no module lists, but all of them are its functions.  */
 	  for (FnInfo *f : m->all_fns)
 	    if (f && f->recv && f->decl && f->decl->receiver.is_mut)
-	      names.insert (f->decl->name);
+	      names.insert (plain_name (f->decl->name));
 	  for (auto &kv : m->types)
 	    if (kv.second && kv.second->kind == TK_STRUCT && kv.second->st
 		&& !kv.second->is_generic_template)
@@ -1523,7 +1523,8 @@ mut_method_name_p (const std::string &name, bool no_field = true)
 	}
       indexed = n;
     }
-  return names.count (name) > 0 && (!no_field || !fields.count (name));
+  return names.count (plain_name (name)) > 0
+	 && (!no_field || !fields.count (name));
 }
 
 /* The method values of a `mut` receiver that refer to the variable that
@@ -1971,11 +1972,11 @@ methods_named (const std::string &name)
 	for (FnInfo *f : m->all_fns)
 	  if (f->decl && (f->decl->is_method || f->is_static_method)
 	      && !f->generic_of)
-	    index[f->name].push_back (f);
+	    index[plain_name (f->name)].push_back (f);
       indexed_fns = n;
     }
   static const std::vector<FnInfo *> none;
-  auto it = index.find (name);
+  auto it = index.find (plain_name (name));
   return it == index.end () ? none : it->second;
 }
 
@@ -2037,7 +2038,8 @@ iface_method_types ()
 	  if (!t->is_generic_template)
 	    resolve_iface (t);
 	  for (const IfaceMethod &im : t->iface->methods)
-	    types[im.name].push_back (fn_type (im.params, im.param_mut,
+	    types[plain_name (im.name)].push_back
+	      (fn_type (im.params, im.param_mut,
 					       im.ret ? im.ret : bt.void_,
 					       im.variadic, false));
 	}
@@ -3105,7 +3107,7 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 	if (kind != CALLEE_UNKNOWN && kind != CALLEE_NONE
 	    && c->kind == E_SELECTOR && c->a && !qualifier_p (sc, c->a))
 	  {
-	    auto it = iface_method_types ().find (c->name);
+	    auto it = iface_method_types ().find (plain_name (c->name));
 	    if (it != iface_method_types ().end ())
 	      declared = &it->second;
 	  }
@@ -4908,7 +4910,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	  /* mut static x := value: a function-local static.  */
 	  tree gt = gcc_type (v.type);
 	  tree var = build_decl (l->loc, VAR_DECL,
-				 get_identifier (l->name.c_str ()), gt);
+				 get_identifier (symbol_part (l->name)
+						 .c_str ()), gt);
 	  TREE_STATIC (var) = 1;
 	  DECL_CONTEXT (var) = fc.fndecl;
 	  TREE_USED (var) = 1;
@@ -4918,7 +4921,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	    {
 	      /* Initialize once at first use.  */
 	      tree flag = build_decl (l->loc, VAR_DECL,
-				      get_identifier ((l->name + "_initialized")
+				      get_identifier ((symbol_part (l->name)
+						       + "_initialized")
 						      .c_str ()),
 				      boolean_type_node);
 	      TREE_STATIC (flag) = 1;
@@ -7062,7 +7066,8 @@ resolve_const (ConstInfo *c)
       else
 	{
 	  std::string sym = (c->mod->cprefix.empty () ? std::string ("")
-			     : c->mod->cprefix + "__") + c->decl->name;
+			     : c->mod->cprefix + "__")
+			    + symbol_part (c->decl->name);
 	  /* As V's documentation has it, `const value = value()` may name
 	     a function of the constant's name; as with the official
 	     compiler, such a constant is _const_mod__name.  */
@@ -7140,7 +7145,7 @@ resolve_global (GlobalInfo *g)
     sym = exp->arg;
   else
     sym = (g->mod->cprefix.empty () ? std::string ("")
-	   : g->mod->cprefix + "__") + gd->name;
+	   : g->mod->cprefix + "__") + symbol_part (gd->name);
   bool external = g->is_c_extern || !g->mod->is_current;
   g->var = global_var_decl (sym, gcc_type (g->type), external);
   if (find_attr (gd->attrs, "weak"))

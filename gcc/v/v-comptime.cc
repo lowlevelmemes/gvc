@@ -163,7 +163,18 @@ lower_at_ident (FnCtx &fc, Expr *e)
   else if (n == "FILE_LINE")
     s = file + ":" + std::to_string (x.line);
   else if (n == "LOCATION")
-    s = file + ":" + std::to_string (x.line) + ", " + fn_display_name (fc);
+    {
+      /* As the official compiler writes the functions of types.  */
+      s = file + ":" + std::to_string (x.line) + ", ";
+      if (fc.fn && fc.fn->is_static_method && fc.fn->decl)
+	s += (fc.mod ? fc.mod->path : "main") + "." + fc.fn->decl->static_type
+	     + "." + fc.fn->decl->name + " (static)";
+      else if (fc.fn && fc.fn->recv)
+	s += (fc.mod ? fc.mod->path : "main") + "." + fc.fn->recv->name + "{}."
+	     + fc.fn->name;
+      else
+	s += fn_display_name (fc);
+    }
   else if (n == "VEXE")
     s = "gvc";
   else if (n == "VEXEROOT" || n == "VROOT")
@@ -1988,7 +1999,7 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	  b.kind = "value";
 	  b.owner = t;
 	  b.index = (int) i;
-	  b.str = u->en->names[i];
+	  b.str = (u->en->escaped[i] ? "@" : "") + u->en->names[i];
 	  b.type = t;
 	  run (b);
 	}

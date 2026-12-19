@@ -115,6 +115,7 @@ struct StructInfo
 struct EnumInfo
 {
   std::vector<std::string> names;
+  std::vector<bool> escaped;	/* Which are declared as `@name`.  */
   std::vector<long long> values;
   /* In a helper program of compile-time evaluation, which values are not
      known yet.  */
@@ -485,6 +486,15 @@ FnInfo *instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
 ConstInfo *find_const (Module *m, const std::string &name);
 void resolve_const (ConstInfo *c);
 long long const_int_value (Expr *e, const TypeCtx &ctx, bool *ok);
+/* The index of the value of the enum T that NAME, with its `@' if any,
+   refers to, or -1.  An enum may have both `none' and `@none', which each
+   refer to their own; one that has either goes by both names.  */
+int enum_value_index (VType *t, const std::string &name);
+/* NAME as a part of a symbol, whose `@' the assembler would take for that of
+   a symbol version.  */
+std::string symbol_part (const std::string &name);
+/* NAME without its `@', if it has one.  */
+std::string plain_name (const std::string &name);
 bool type_implements (VType *t, VType *iface, std::string *why = nullptr);
 
 /* v-lower.cc: code generation.  */

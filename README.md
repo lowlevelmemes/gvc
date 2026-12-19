@@ -185,7 +185,10 @@ official compiler leaves some of those references dangling.
   width of `${x:+08x}`, the elements of `T{a, b}` for an array type `T`,
   the modules in the names that `type_name()` gives, and the members that
   a union literal gives, over which it writes the default values of the
-  others. `$if T !is &V` is the opposite of `$if T is &V`, a quotient of
+  others. `Enum.from` takes the names that `str()` gives, also of values
+  declared as `@type`, and a constant that a function literal of a
+  function called by an initialiser reads is initialised before it.
+  `$if T !is &V` is the opposite of `$if T is &V`, a quotient of
   a signed and an unsigned integer is that of their values, and a branch
   of an `if` that gives a float is not cut to the integer of another.
 - What V's documentation forbids is refused also where the official

@@ -403,6 +403,7 @@ struct StructDecl : Decl
 struct EnumField
 {
   std::string name;
+  bool escaped = false;		/* Declared as `@name`.  */
   Expr *value = nullptr;
   Attrs attrs;
   location_t loc = UNKNOWN_LOCATION;

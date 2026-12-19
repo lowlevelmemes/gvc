@@ -155,6 +155,7 @@ private:
     return at (T_NAME) || tok_is_keyword (kind ());
   }
   std::string take_name ();
+  std::string take_c_name ();
 
   /* Declarations.  */
   void parse_top_level (std::vector<Decl *> &decls, bool in_comptime);
@@ -294,6 +295,15 @@ Parser::take_name ()
     }
   expect (T_NAME);
   return std::string ();
+}
+
+/* A name of C, whose `@` only keeps V from taking it for a keyword.  */
+
+std::string
+Parser::take_c_name ()
+{
+  std::string s = take_name ();
+  return !s.empty () && s[0] == '@' ? s.substr (1) : s;
 }
 
 /* ---------------------------------------------------------------------
@@ -548,6 +558,8 @@ Parser::parse_module_clause (Attrs &attrs)
       next ();
       name += "." + take_name ();
     }
+  if (name.find ('@') != std::string::npos)
+    error (l, "module names cannot use %<@%> escapes");
   if (!fu_->module_name.empty ())
     error (l, "module declared twice");
   fu_->module_name = name;
@@ -568,6 +580,8 @@ Parser::parse_import ()
       next ();
       imp.path += "." + take_name ();
     }
+  if (imp.path.find ('@') != std::string::npos)
+    error (imp.loc, "module names cannot use %<@%> escapes");
   size_t dot = imp.path.rfind ('.');
   imp.alias = dot == std::string::npos ? imp.path : imp.path.substr (dot + 1);
   if (accept (K_AS))
@@ -892,7 +906,7 @@ Parser::parse_fn (Attrs attrs, bool is_pub)
 	  {
 	    next ();
 	    fd->is_c = true;
-	    n = take_name ();
+	    n = take_c_name ();
 	    while (at (T_DOT))
 	      {
 		next ();
@@ -1130,7 +1144,7 @@ Parser::parse_struct (Attrs attrs, bool is_pub, bool is_union)
     {
       next ();
       sd->is_c = true;
-      n = take_name ();
+      n = take_c_name ();
     }
   sd->name = n;
   if (at (T_LBRACKET))
@@ -1502,6 +1516,17 @@ Parser::parse_enum_body (EnumDecl *ed)
       EnumField f;
       f.loc = loc ();
       f.name = take_name ();
+      f.escaped = !f.name.empty () && f.name[0] == '@';
+      if (f.escaped)
+	f.name.erase (0, 1);
+      /* As with the official compiler, `none` and `@none` are two names.  */
+      for (auto &o : ed->fields)
+	if (o.name == f.name && o.escaped == f.escaped)
+	  {
+	    error_at (f.loc, "duplicate enum field name %qs",
+		      f.name.c_str ());
+	    break;
+	  }
       if (accept (T_ASSIGN))
 	f.value = parse_expr ();
       if (at (T_ATTR_OPEN) && !cur ().nl_before)
@@ -1525,7 +1550,7 @@ Parser::parse_type_decl (Attrs attrs, bool is_pub)
     {
       next ();
       td->is_c = true;
-      n = take_name ();
+      n = take_c_name ();
     }
   td->name = n;
   if (at (T_LBRACKET))
@@ -3823,7 +3848,8 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	    Expr *s = new_expr (E_SELECTOR, l);
 	    s->a = e;
 	    s->loc = loc ();
-	    s->name = take_name ();
+	    s->name = e->kind == E_IDENT && e->name == "C" ? take_c_name ()
+							   : take_name ();
 	    if (at (T_LBRACKET) && !cur ().nl_before
 		&& (looks_like_generic_args () || looks_like_type_args_value ()))
 	      {

@@ -835,6 +835,12 @@ iface_method_slot (VType *iface, const std::string &name, int *index)
 	*index = (int) i;
 	return boolean_true_node;
       }
+  for (size_t i = 0; i < u->iface->methods.size (); i++)
+    if (plain_name (u->iface->methods[i].name) == plain_name (name))
+      {
+	*index = (int) i;
+	return boolean_true_node;
+      }
   *index = -1;
   return NULL_TREE;
 }

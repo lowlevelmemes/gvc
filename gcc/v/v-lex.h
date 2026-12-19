@@ -83,6 +83,8 @@ const std::string *source_text (const std::string &filename);
 
 const char *tok_kind_name (TokKind k);
 bool tok_is_keyword (TokKind k);
+/* Whether NAME is the spelling of a keyword.  */
+bool keyword_name_p (const std::string &name);
 
 /* Lex the whole contents of FILENAME (BUF, LEN bytes) into TOKS.
    Registers the file with the line map.  Returns false on errors.  */

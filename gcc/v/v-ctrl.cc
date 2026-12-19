@@ -4514,11 +4514,19 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   else
     for (size_t i = 0; i < e->names.size (); i++)
       {
-	const std::string &n = e->names[i];
+	std::string n = e->names[i];
 	bool direct = false;
 	for (auto &f : u->st->fields)
 	  if (f.name == n)
 	    direct = true;
+	if (!direct && (u->is_c || u->in_c_struct) && !n.empty ()
+	    && n[0] == '@')
+	  {
+	    n = plain_name (n);
+	    for (auto &f : u->st->fields)
+	      if (f.name == n)
+		direct = true;
+	  }
 	if (direct)
 	  {
 	    named[n] = e->args[i];
