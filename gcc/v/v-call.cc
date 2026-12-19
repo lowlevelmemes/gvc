@@ -1117,8 +1117,17 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  /* As with the official compiler, a `mut` argument may be an array
 	     or map literal, or what a call gives: a value of its own, on the
 	     heap, as the callee may keep a reference to it; but not a struct
-	     literal.  */
-	  if (ax->kind == E_STRUCT_INIT && !f->is_c)
+	     literal, unless the parameter's type is a type parameter.  */
+	  bool generic_mut
+	    = f->decl && i < f->decl->sig.params.size ()
+	      && f->decl->sig.params[i].type
+	      && f->decl->sig.params[i].type->kind == TR_NAME
+	      && f->decl->sig.params[i].type->mod.empty ()
+	      && std::find (f->decl->generic_params.begin (),
+			    f->decl->generic_params.end (),
+			    f->decl->sig.params[i].type->name)
+		 != f->decl->generic_params.end ();
+	  if (ax->kind == E_STRUCT_INIT && !f->is_c && !generic_mut)
 	    {
 	      error_at (a->loc, "cannot pass a struct initialization as "
 			"%<mut%>, you may want to use a variable %<mut var := "
@@ -1127,7 +1136,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      continue;
 	    }
 	  if (ax->kind == E_ARRAY_LIT || ax->kind == E_ARRAY_INIT
-	      || ax->kind == E_MAP_LIT
+	      || ax->kind == E_MAP_LIT || ax->kind == E_STRUCT_INIT
 	      || (ax->kind == E_CALL && !first_last_call (ax)))
 	    {
 	      Value tv = lower_expr (fc, ax, pt);
