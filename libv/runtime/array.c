@@ -474,11 +474,12 @@ __v_array_repeat (v_array a, v_int n, v_int esize)
 
 /* A stable bottom-up merge sort, the one V's library uses, so that the
    order is the same even for inconsistent comparisons: in a merge, the
-   right element goes first exactly when CMP (left, right) > 0.  */
+   right element goes first exactly when CMP (left, right, CTX) > 0.  */
 
 void
-__v_array_sort (v_array *a, v_int esize,
-		int (*cmp) (const void *, const void *))
+__v_array_sort_ctx (v_array *a, v_int esize,
+		    int (*cmp) (const void *, const void *, void *),
+		    void *ctx)
 {
   v_int n = a->len;
   if (n < 2 || esize == 0)
@@ -495,7 +496,7 @@ __v_array_sort (v_array *a, v_int esize,
 	  v_int i = left, j = mid, k = left;
 	  while (i < mid && j < right)
 	    {
-	      if (cmp (src + i * esize, src + j * esize) <= 0)
+	      if (cmp (src + i * esize, src + j * esize, ctx) <= 0)
 		__builtin_memcpy (dst + (k++) * esize, src + (i++) * esize,
 				  (size_t) esize);
 	      else
@@ -515,6 +516,27 @@ __v_array_sort (v_array *a, v_int esize,
     }
   if (src != base)
     __builtin_memcpy (base, src, (size_t) (n * esize));
+}
+
+/* The comparison of __v_array_sort, which takes no context.  */
+
+struct sort_cmp2
+{
+  int (*cmp) (const void *, const void *);
+};
+
+static int
+sort_call_cmp2 (const void *x, const void *y, void *ctx)
+{
+  return ((struct sort_cmp2 *) ctx)->cmp (x, y);
+}
+
+void
+__v_array_sort (v_array *a, v_int esize,
+		int (*cmp) (const void *, const void *))
+{
+  struct sort_cmp2 c = { cmp };
+  __v_array_sort_ctx (a, esize, sort_call_cmp2, &c);
 }
 
 v_string

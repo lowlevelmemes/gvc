@@ -155,6 +155,7 @@ static const RtDecl rt_table[] = {
   { "__v_array_reverse_in_place", "V:aI" },
   { "__v_array_repeat", "A:AII" },
   { "__v_array_sort", "V:aIP" },
+  { "__v_array_sort_ctx", "V:aIPP" },
   { "__v_array_join", "S:AS" },
   { "__v_array_ensure_cap", "V:aII" },
   { "__v_array_eq_bytes", "B:AAI" },

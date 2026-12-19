@@ -300,6 +300,9 @@ void __v_array_reverse_in_place (v_array *a, v_int esize);
 v_array __v_array_repeat (v_array a, v_int n, v_int esize);
 void __v_array_sort (v_array *a, v_int esize,
 		     int (*cmp) (const void *, const void *));
+void __v_array_sort_ctx (v_array *a, v_int esize,
+			 int (*cmp) (const void *, const void *, void *),
+			 void *ctx);
 v_string __v_array_join (v_array strs, v_string sep);
 void __v_array_ensure_cap (v_array *a, v_int cap, v_int esize);
 bool __v_array_eq_bytes (v_array a, v_array b, v_int esize);

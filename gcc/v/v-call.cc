@@ -4156,6 +4156,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  Expr *cond = args.empty () ? nullptr : args[0];
 	  tree cmp;
+	  tree sort_env = NULL_TREE;
 	  if (cond && cond->kind == E_LAMBDA && cond->names.size () == 2)
 	    {
 	      /* |x, y| x > y  */
@@ -4165,12 +4166,50 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	      std::vector<std::string> names = cond->names;
 	      for (auto &n : names)
 		check_shadowing (fc, n, cond->loc, ShadowKind::lambda, et);
+	      /* The variables of the function that the condition uses, as
+		 the parameters of an enclosing lambda, which the comparator
+		 reaches through their addresses in its context, as the
+		 official compiler lets it.  */
+	      std::vector<Capture> caps;
+	      lambda_captures (fc, body, names, caps);
+	      std::vector<VType *> cap_types;
+	      std::vector<bool> cap_mut;
+	      if (!caps.empty ())
+		{
+		  sort_env = fc.tmp (build_array_type_nelts (ptr_type_node,
+							     caps.size ()));
+		  v_mark_addressable (sort_env);
+		  for (size_t i = 0; i < caps.size (); i++)
+		    {
+		      Expr id;
+		      id.kind = E_IDENT;
+		      id.name = caps[i].name;
+		      id.loc = caps[i].loc;
+		      Value cv = lower_expr (fc, &id);
+		      if (!cv.ok ())
+			return error_value ();
+		      LocalVar *lv = fc.lookup_var (caps[i].name);
+		      tree slot = build4 (ARRAY_REF, ptr_type_node, sort_env,
+					  size_int (i), NULL_TREE, NULL_TREE);
+		      fc.add (build2 (MODIFY_EXPR, ptr_type_node, slot,
+				      fold_convert (ptr_type_node,
+						    addr_of (fc, cv))));
+		      cap_types.push_back (cv.type);
+		      cap_mut.push_back (lv && lv->is_mut);
+		    }
+		}
 	      /* Build a dedicated comparator binding the lambda names.  */
 	      tree egt = gcc_type (et);
-	      tree fntype = build_function_type_list (integer_type_node,
-						      ptr_type_node,
-						      ptr_type_node,
-						      NULL_TREE);
+	      tree fntype = caps.empty ()
+			    ? build_function_type_list (integer_type_node,
+							ptr_type_node,
+							ptr_type_node,
+							NULL_TREE)
+			    : build_function_type_list (integer_type_node,
+							ptr_type_node,
+							ptr_type_node,
+							ptr_type_node,
+							NULL_TREE);
 	      static int counter2;
 	      std::string nm = "__v_sort_lcmp_" + std::to_string (++counter2);
 	      tree decl = new_function (nm, fntype, false, false);
@@ -4203,6 +4242,33 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 		tree vb = c.make_var (pt, nullptr);
 		c.add (build2 (MODIFY_EXPR, pt, va, fold_convert (pt, pa)));
 		c.add (build2 (MODIFY_EXPR, pt, vb, fold_convert (pt, pb)));
+		/* The captured variables, through the addresses in the
+		   context.  */
+		if (!caps.empty ())
+		  {
+		    tree pc = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+					  get_identifier ("pc"),
+					  ptr_type_node);
+		    DECL_ARG_TYPE (pc) = ptr_type_node;
+		    DECL_CONTEXT (pc) = decl;
+		    DECL_CHAIN (pb) = pc;
+		    tree envp = fold_convert (build_pointer_type
+						(ptr_type_node), pc);
+		    c.push_scope ();
+		    for (size_t i = 0; i < caps.size (); i++)
+		      {
+			tree cpt = build_pointer_type (gcc_type (cap_types[i]));
+			tree cv = c.make_var (cpt, nullptr);
+			tree ref = build_fold_indirect_ref
+				     (fold_build_pointer_plus
+					(envp, size_int (i * POINTER_SIZE_UNITS)));
+			c.add (build2 (MODIFY_EXPR, cpt, cv,
+				       fold_convert (cpt, ref)));
+			LocalVar *lv = c.declare (caps[i].name, cap_types[i],
+						  cv, cap_mut[i], caps[i].loc);
+			lv->is_ref = true;
+		      }
+		  }
 		auto eval = [&] (tree x, tree y) -> tree {
 		  c.push_scope ();
 		  LocalVar *l1 = c.declare (names[0], et, x, false,
@@ -4235,6 +4301,16 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  else
 	    cmp = sort_compare_fn (fc, et, cond, false);
+	  /* The sort of the array at ADDR, with the comparator's context if
+	     it has one.  */
+	  auto sort_call = [&] (tree addr) {
+	    if (sort_env)
+	      return build_call_n (rt ("__v_array_sort_ctx"), 4, addr,
+				   elem_size_tree (et), cmp,
+				   build_fold_addr_expr (sort_env));
+	    return build_call_n (rt ("__v_array_sort"), 3, addr,
+				 elem_size_tree (et), cmp);
+	  };
 	  if (is_fixed && !copy)
 	    {
 	      /* Sort the fixed array in place through a temporary view.  */
@@ -4250,14 +4326,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 			      arr_field (view, "len"), isize_cst (t->len)));
 	      fc.add (build2 (MODIFY_EXPR, v_int_type (),
 			      arr_field (view, "cap"), isize_cst (t->len)));
-	      fc.add (build_call_n (rt ("__v_array_sort"), 3,
-				    build_fold_addr_expr (view),
-				    elem_size_tree (et), cmp));
+	      fc.add (sort_call (build_fold_addr_expr (view)));
 	      return Value (build_empty_stmt (loc), bt.void_);
 	    }
-	  fc.add (build_call_n (rt ("__v_array_sort"), 3,
-				addr_of (fc, target), elem_size_tree (et),
-				cmp));
+	  fc.add (sort_call (addr_of (fc, target)));
 	  if (copy)
 	    return Value (target.t, dyn);
 	  return Value (build_empty_stmt (loc), bt.void_);

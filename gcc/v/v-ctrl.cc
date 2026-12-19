@@ -5204,7 +5204,7 @@ static void lambda_captures_block (FnCtx &fc, Block *b,
 
 /* Collect identifiers used in E that are local variables of FC.  */
 
-static void
+void
 lambda_captures (FnCtx &fc, Expr *e, const std::vector<std::string> &params,
 		 std::vector<Capture> &out)
 {

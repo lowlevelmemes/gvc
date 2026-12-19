@@ -354,6 +354,9 @@ private:
 void unify (VType *param, VType *arg, std::map<std::string, VType *> &out);
 
 /* v-ctrl.cc */
+void lambda_captures (FnCtx &fc, Expr *e,
+		      const std::vector<std::string> &params,
+		      std::vector<Capture> &out);
 bool bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected,
 			   location_t loc,
 			   std::map<std::string, VType *> &out);
