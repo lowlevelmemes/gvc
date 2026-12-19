@@ -1848,9 +1848,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  return Value (fold_convert (gt, heap_box (fc, hdr).t), to);
 	}
       /* As with the official compiler, a value or a reference passed to
-	 a reference to a reference of its type is passed through
-	 references to it, each on the heap but the first of a value.  */
-      if (ctx && strcmp (ctx, "argument") == 0 && f->kind != TK_NIL
+	 a reference to a reference of its type, or that an array literal
+	 has for an element of that type, is passed through references to
+	 it, each on the heap but the first of a value.  */
+      if (ctx && (strcmp (ctx, "argument") == 0
+		  || strcmp (ctx, "array element") == 0)
+	  && f->kind != TK_NIL
 	  && f->kind != TK_VOIDPTR && unalias (t->elem)->kind == TK_PTR)
 	{
 	  int fd = 0, td = 0;
@@ -1870,13 +1873,23 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	      Value cur = v;
 	      for (int k = fd; k < td; k++)
 		{
+		  /* An element of an array may outlive what it is made of,
+		     which is copied to the heap too.  */
 		  tree p = k == fd && fd == 0 && v.lvalue
+			   && strcmp (ctx, "argument") == 0
 			   ? addr_of (fc, cur) : heap_box (fc, cur).t;
 		  cur = Value (p, ptr_to (cur.type));
 		}
 	      return Value (fold_convert (gt, cur.t), to);
 	    }
 	}
+      /* A value of an array literal where references to its type are
+	 the elements is a reference to a copy of it on the heap, as with
+	 the official compiler.  */
+      if (ctx && strcmp (ctx, "array element") == 0
+	  && f->kind != TK_PTR && f->kind != TK_VOIDPTR && f->kind != TK_NIL
+	  && unalias (t->elem) == f)
+	return Value (fold_convert (gt, heap_box (fc, v).t), to);
       /* A value passed to a reference parameter is passed by reference
 	 (V decides how immutable arguments are passed), a struct, and as
 	 with the official compiler, any other value too.  */
@@ -1959,6 +1972,28 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return error_value ();
 	  return Value (fold_convert (gt, heap_box (fc, iv).t), to);
 	}
+      /* And where a reference to a reference to one is, through
+	 references to it on the heap, as with the official compiler.  */
+      {
+	VType *it = t->elem;
+	int td = 1;
+	while (unalias (it)->kind == TK_PTR && unalias (it)->elem)
+	  {
+	    it = unalias (it)->elem;
+	    td++;
+	  }
+	if (td >= 2 && unalias (it)->kind == TK_IFACE && f->kind != TK_PTR
+	    && f->kind != TK_VOIDPTR && f->kind != TK_NIL
+	    && f->kind != TK_IFACE && f->kind != TK_VOID)
+	  {
+	    Value cur = to_iface (fc, v, it, loc);
+	    if (!cur.ok ())
+	      return error_value ();
+	    for (int k = 0; k < td; k++)
+	      cur = Value (heap_box (fc, cur).t, ptr_to (cur.type));
+	    return Value (fold_convert (gt, cur.t), to);
+	  }
+      }
       if ((f->kind == TK_FN || f->kind == TK_MAP || f->kind == TK_CHAN)
 	  && fc.unsafe_depth > 0)
 	return Value (fold_convert (gt, v.t), to);

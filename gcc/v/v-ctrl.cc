@@ -4890,6 +4890,32 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
     {
       if (e->args[i]->kind == E_SPREAD)
 	continue;
+      /* As with the official compiler, only the first element may be a
+	 value of the type that the elements refer to, or of one that
+	 implements the interface that they refer to through references
+	 to references.  */
+      VType *eu = unalias (et), *vu = unalias (vals[i].type);
+      if (i > 0 && eu->kind == TK_PTR && vu->kind != TK_PTR
+	  && vu->kind != TK_VOIDPTR && vu->kind != TK_NIL
+	  && vu->kind != TK_INT_LIT && vu->kind != TK_IFACE)
+	{
+	  VType *pe = eu;
+	  int depth = 0;
+	  while (pe->kind == TK_PTR && pe->elem)
+	    {
+	      pe = unalias (pe->elem);
+	      depth++;
+	    }
+	  if (pe == vu
+	      || (pe->kind == TK_IFACE && depth >= 2
+		  && type_implements (vu, pe)))
+	    {
+	      error_at (e->args[i]->loc, "cannot have non-pointer of type "
+			"%qs in a pointer array of type %qs",
+			vals[i].type->name.c_str (), et->name.c_str ());
+	      return error_value ();
+	    }
+	}
       Value c = convert_to (fc, vals[i], et, e->args[i]->loc,
 			    "array element");
       if (!c.ok ())
