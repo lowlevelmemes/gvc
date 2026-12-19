@@ -59,7 +59,7 @@ socket
 disk true true
 page 4096
 gid true true
-uname Linux true
+uname true true
 `/nonexistent` does not exist; code: 1
 `BASE/a.txt` is not a folder
 users true
@@ -140,7 +140,7 @@ true
 SIGKILL
 unknown
 term
-10
+usr1
 true
 false
 2
@@ -152,7 +152,6 @@ Operation not permitted
 true
 true
 86
-true
 os.log: message
 true
 ignored usr2

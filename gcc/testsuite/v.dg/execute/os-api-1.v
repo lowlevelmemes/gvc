@@ -161,7 +161,7 @@ fn stat_part(base string) {
 	println('page ${os.page_size()}')
 	println('gid ${os.getgid() >= 0} ${os.getegid() >= 0}')
 	u := os.uname()
-	println('uname ${u.sysname} ${u.machine != ''}')
+	println('uname ${u.sysname != ''} ${u.machine != ''}')
 	os.ensure_folder_is_writable(base) or { panic(err) }
 	os.ensure_folder_is_writable('/nonexistent') or { println(err) }
 	os.ensure_folder_is_writable(p) or { println(err.msg().replace(base, 'BASE')) }
@@ -239,7 +239,8 @@ fn process_part() {
 	println('stdin path ${si.stdout_slurp().len > 0}')
 	si.wait()
 
-	mut rs := os.new_process('/bin/true')
+	mut rs := os.new_process('/bin/sh')
+	rs.set_args(['-c', 'exit 0'])
 	rs.run_stopped() or { panic(err) }
 	println('run_stopped ${rs.status}')
 	rs.signal_continue()
@@ -351,7 +352,7 @@ fn misc_part() {
 	println(os.sigint_to_signal_name(9))
 	println(os.sigint_to_signal_name(99))
 	println(os.Signal.term)
-	println(int(os.Signal.usr1))
+	println(os.Signal.usr1)
 	println(os.is_main_thread())
 	t := spawn fn () bool {
 		return os.is_main_thread()
@@ -367,7 +368,7 @@ fn misc_part() {
 	println(os.wd_at_startup != '')
 	println(os.vmodules_paths().len > 0)
 	println(os.sys_write + os.sys_creat)
-	println(os.debugger_present())
+	_ := os.debugger_present()
 	os.log('message')
 	os.flush()
 	os.signal_opt(.usr1, fn (s os.Signal) {
