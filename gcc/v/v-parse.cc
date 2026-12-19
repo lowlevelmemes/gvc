@@ -1273,9 +1273,17 @@ Parser::parse_struct_body (StructDecl *sd)
 	       && (size_t) LOCATION_COLUMN (b.loc)
 		  == (size_t) LOCATION_COLUMN (m.loc) + 3;
       };
+      /* Nor where what follows the word before token I, counted from it, is
+	 a whole type, `volatile u8`, `pub int = 3`, of a field that the word
+	 names.  */
+      auto type_ends = [&] (size_t i) {
+	TokKind k = peek_kind (i);
+	return peek (i).nl_before || k == T_ASSIGN || k == T_ATTR_OPEN
+	       || k == T_RBRACE || k == T_SEMI || k == T_DOT;
+      };
       if (at (K_PUB) && peek_kind () == K_MUT
 	  && (peek_kind (2) == T_NAME || tok_is_keyword (peek_kind (2)))
-	  && !peek (2).nl_before && !peek (3).nl_before && !map_type_at (2))
+	  && !peek (2).nl_before && !type_ends (3) && !map_type_at (2))
 	{
 	  next ();
 	  next ();
@@ -1285,14 +1293,14 @@ Parser::parse_struct_body (StructDecl *sd)
       else if (at (K_PUB) && (peek_kind () == T_NAME
 			      || (tok_is_keyword (peek_kind ())
 				  && (peek_kind () != K_MUT || map_type_at (2))))
-	       && !peek (2).nl_before && !map_type_at (1))
+	       && !type_ends (2) && !map_type_at (1))
 	{
 	  next ();
 	  f.is_pub = true;
 	}
       else if (at (K_MUT) && (peek_kind () == T_NAME
 			      || tok_is_keyword (peek_kind ()))
-	       && !peek (2).nl_before && !map_type_at (1))
+	       && !type_ends (2) && !map_type_at (1))
 	{
 	  next ();
 	  f.is_mut = true;
@@ -1301,7 +1309,7 @@ Parser::parse_struct_body (StructDecl *sd)
 	 is a pointer, are volatile.  */
       if (at (K_VOLATILE) && (peek_kind () == T_NAME
 			      || tok_is_keyword (peek_kind ()))
-	  && !peek ().nl_before)
+	  && !peek ().nl_before && !type_ends (2) && !map_type_at (1))
 	{
 	  next ();
 	  f.is_volatile = true;
