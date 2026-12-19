@@ -4465,10 +4465,11 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   if (!want_lvalue && !base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
       && !fc.discard)
     base.t = save_to_tmp (fc, base.t);
-  else if (!want_lvalue && base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
+  else if (base.lvalue && base.t && TREE_SIDE_EFFECTS (base.t)
 	   && !fc.discard)
     {
-      /* A place that a call gives, `f().items`: where it is.  */
+      /* A place that a call gives, `f().items` or `(*f())[i] = x`: where
+	 it is, which the call gives once.  */
       tree p = save_to_tmp (fc, addr_of (fc, base));
       base.t = build_simple_mem_ref (p);
     }
