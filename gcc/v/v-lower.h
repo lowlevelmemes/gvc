@@ -290,8 +290,15 @@ public:
   /* In an anonymous function, the locals of the functions around it
      that it can see, for -Wshadow.  */
   std::map<std::string, LocalVar *> outer_locals;
-  /* defer(fn) support.  */
-  std::vector<std::pair<tree, tree> > fn_defers;	/* flag, body */
+  /* In a function with defer(fn) blocks, those and the defers of the body
+     itself: how many times each was registered, and its body.  */
+  struct FnDefer
+  {
+    tree count, body;
+    bool fn_scope;
+  };
+  std::vector<FnDefer> fn_defers;
+  bool has_fn_defers = false;
   const std::vector<Stmt *> *fn_body_stmts = nullptr;
   /* Lowering a method receiver: an lvalue is wanted, but only to take
      its address for reading.  */
@@ -460,6 +467,10 @@ Value reflected_attribute (FnCtx &fc, const Attr *a, location_t loc);
 Value reflected_value (FnCtx &fc, const std::string &var, location_t loc);
 Value lower_slice_view (FnCtx &fc, Expr *e);
 void begin_recover (FnCtx &fc, Block *body);
+/* Whether the block B registers defer(fn) blocks, and the code BODY of a
+   function that does with those that run when it returns.  */
+bool registers_fn_defers (Block *b);
+tree finish_fn_defers (FnCtx &fc, tree body);
 tree finish_recover (FnCtx &fc, tree body, VType *ret);
 Value lower_block_value (FnCtx &fc, Block *b, VType *expected,
 			 bool push_scope = true);

@@ -3686,30 +3686,14 @@ emit_fn_body (FnInfo *f)
   /* The body.  */
   fc.push_scope ();
   fc.fn_body_stmts = &f->decl->body->stmts;
+  fc.has_fn_defers = registers_fn_defers (f->decl->body);
   begin_before_vinit (fc, f);
   begin_recover (fc, f->decl->body);
   lower_stmts (fc, f->decl->body->stmts, 0);
   fc.pop_scope ();
 
   tree body = fc.pop_stmts ();
-  if (!fc.fn_defers.empty ())
-    {
-      tree fin = alloc_stmt_list ();
-      for (auto it = fc.fn_defers.rbegin (); it != fc.fn_defers.rend (); ++it)
-	append_to_statement_list_force
-	  (build3 (COND_EXPR, void_type_node, it->first, it->second,
-		   build_empty_stmt (UNKNOWN_LOCATION)), &fin);
-      body = build2 (TRY_FINALLY_EXPR, void_type_node,
-		     mark_unwinding (fc, body), fin);
-      /* Initialize the flags first.  */
-      tree init = alloc_stmt_list ();
-      for (auto &d : fc.fn_defers)
-	append_to_statement_list_force
-	  (build2 (MODIFY_EXPR, boolean_type_node, d.first,
-		   boolean_false_node), &init);
-      append_to_statement_list_force (body, &init);
-      body = init;
-    }
+  body = finish_fn_defers (fc, body);
   body = finish_recover (fc, body, f->ret);
   /* `fn main` falls off the end; other functions should not, but make
      the end well defined.  */
@@ -3801,6 +3785,8 @@ lower_block (FnCtx &fc, Block *b)
 
 static bool expr_walk (Expr *e, bool in_defer);
 static bool block_walk (Block *b, bool in_defer);
+/* The walks look for a defer(fn) block rather than for recover().  */
+static bool walk_for_fn_defer;
 
 static bool
 stmt_walk (Stmt *s, bool in_defer)
@@ -3808,7 +3794,7 @@ stmt_walk (Stmt *s, bool in_defer)
   if (!s)
     return false;
   if (s->kind == S_DEFER)
-    return block_walk (s->body, true);
+    return walk_for_fn_defer ? s->fn_scope : block_walk (s->body, true);
   for (auto *e : s->lhs)
     if (expr_walk (e, in_defer))
       return true;
@@ -3878,6 +3864,15 @@ defers_have_recover (Block *b)
   return block_walk (b, false);
 }
 
+bool
+registers_fn_defers (Block *b)
+{
+  walk_for_fn_defer = true;
+  bool r = block_walk (b, false);
+  walk_for_fn_defer = false;
+  return r;
+}
+
 /* Prepare FC for a function whose body is BODY.  */
 
 void
@@ -3913,6 +3908,88 @@ mark_unwinding (FnCtx &fc, tree rest)
   append_to_statement_list_force (build_call_n (rt ("__v_panic_resume"), 0),
 				  &handler);
   return build2 (TRY_CATCH_EXPR, void_type_node, rest, handler);
+}
+
+/* As with the official compiler, a defer(fn) block runs when the function
+   returns, once for each time that it was registered, the last one of the
+   source first, and all of them run before the defers of the body itself.
+   Each runs although one before it, or another run of its own, panics.  */
+
+tree
+finish_fn_defers (FnCtx &fc, tree body)
+{
+  if (fc.fn_defers.empty ())
+    return body;
+  std::vector<FnCtx::FnDefer *> order;
+  for (int fn_scope = 1; fn_scope >= 0; fn_scope--)
+    for (size_t i = fc.fn_defers.size (); i-- > 0;)
+      if (fc.fn_defers[i].fn_scope == (fn_scope != 0))
+	order.push_back (&fc.fn_defers[i]);
+  tree fin = NULL_TREE;
+  for (size_t i = order.size (); i-- > 0;)
+    {
+      FnCtx::FnDefer &d = *order[i];
+      tree type = TREE_TYPE (d.count);
+      tree top = local_label (fc), end = local_label (fc);
+      tree run = alloc_stmt_list ();
+      /* A block that is registered several times catches its panics, and
+	 lets the last one go on after its runs.  Nothing is caught unless
+	 the program recovers from panics, whose run time is else not linked:
+	 the reference to it is a weak one.  */
+      bool catches = d.fn_scope && flag_exceptions;
+      tree panicked = catches ? fc.make_var (boolean_type_node) : NULL_TREE;
+      if (catches)
+	{
+	  tree handler = alloc_stmt_list ();
+	  if (fc.recover_fn)
+	    append_to_statement_list_force
+	      (build2 (MODIFY_EXPR, boolean_type_node, fc.unwinding_var,
+		       boolean_true_node), &handler);
+	  append_to_statement_list_force
+	    (build2 (MODIFY_EXPR, boolean_type_node, panicked,
+		     boolean_true_node), &handler);
+	  append_to_statement_list_force (goto_label (top), &handler);
+	  d.body = build2 (TRY_CATCH_EXPR, void_type_node, d.body, handler);
+	  append_to_statement_list_force
+	    (build2 (MODIFY_EXPR, boolean_type_node, panicked,
+		     boolean_false_node), &run);
+	}
+      append_to_statement_list_force (label_stmt (top), &run);
+      append_to_statement_list_force
+	(build3 (COND_EXPR, void_type_node,
+		 build2 (EQ_EXPR, boolean_type_node, d.count,
+			 build_zero_cst (type)),
+		 goto_label (end), build_empty_stmt (UNKNOWN_LOCATION)),
+	 &run);
+      append_to_statement_list_force
+	(build2 (MODIFY_EXPR, type, d.count,
+		 build2 (MINUS_EXPR, type, d.count, build_one_cst (type))),
+	 &run);
+      append_to_statement_list_force (d.body, &run);
+      append_to_statement_list_force (goto_label (top), &run);
+      append_to_statement_list_force (label_stmt (end), &run);
+      if (catches)
+	{
+	  tree resume = rt ("__v_panic_resume");
+	  if (!DECL_WEAK (resume))
+	    declare_weak (resume);
+	  append_to_statement_list_force
+	    (build3 (COND_EXPR, void_type_node, panicked,
+		     build_call_n (resume, 0),
+		     build_empty_stmt (UNKNOWN_LOCATION)), &run);
+	}
+      fin = fin ? build2 (TRY_FINALLY_EXPR, void_type_node,
+			  mark_unwinding (fc, run), fin) : run;
+    }
+  tree init = alloc_stmt_list ();
+  for (auto &d : fc.fn_defers)
+    append_to_statement_list_force
+      (build2 (MODIFY_EXPR, TREE_TYPE (d.count), d.count,
+	       build_zero_cst (TREE_TYPE (d.count))), &init);
+  append_to_statement_list_force (build2 (TRY_FINALLY_EXPR, void_type_node,
+					  mark_unwinding (fc, body), fin),
+				  &init);
+  return init;
 }
 
 /* Wrap the lowered BODY of a function returning RET.  */
@@ -3967,50 +4044,19 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 	  fc.in_defer = true;
 	  tree fin = lower_block (fc, s->body);
 	  fc.in_defer = saved;
-	  if (s->fn_scope && &stmts != fc.fn_body_stmts)
+	  if (fc.has_fn_defers
+	      && (s->fn_scope || &stmts == fc.fn_body_stmts))
 	    {
-	      tree flag = fc.make_var (boolean_type_node);
-	      fc.add (build2 (MODIFY_EXPR, boolean_type_node, flag,
-			      boolean_true_node));
-	      fc.fn_defers.push_back (std::make_pair (flag, fin));
+	      tree count = fc.make_var (v_int_type ());
+	      fc.add (build2 (MODIFY_EXPR, v_int_type (), count,
+			      build2 (PLUS_EXPR, v_int_type (), count,
+				      build_one_cst (v_int_type ()))));
+	      fc.fn_defers.push_back ({ count, fin, s->fn_scope });
 	      continue;
 	    }
 	  fc.push_stmts ();
 	  lower_stmts (fc, stmts, i + 1);
 	  tree rest = mark_unwinding (fc, fc.pop_stmts ());
-	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
-	  return;
-	}
-      if (&stmts == fc.fn_body_stmts)
-	{
-	  /* A statement of the function body that registers defer(fn)
-	     blocks: they run, in reverse order, when the function returns,
-	     before the defers of the statements before it, like the defers
-	     written directly in the function body.  */
-	  size_t n0 = fc.fn_defers.size ();
-	  fc.push_stmts ();
-	  lower_stmt (fc, s);
-	  if (s == fc.before_vinit_end)
-	    fc.before_vinit = false;
-	  if (fc.fn_defers.size () == n0)
-	    {
-	      fc.add (fc.pop_stmts ());
-	      continue;
-	    }
-	  std::vector<std::pair<tree, tree> > mine (fc.fn_defers.begin () + n0,
-						    fc.fn_defers.end ());
-	  fc.fn_defers.resize (n0);
-	  lower_stmts (fc, stmts, i + 1);
-	  tree rest = mark_unwinding (fc, fc.pop_stmts ());
-	  tree fin = alloc_stmt_list ();
-	  for (auto it = mine.rbegin (); it != mine.rend (); ++it)
-	    {
-	      fc.add (build2 (MODIFY_EXPR, boolean_type_node, it->first,
-			      boolean_false_node));
-	      append_to_statement_list_force
-		(build3 (COND_EXPR, void_type_node, it->first, it->second,
-			 build_empty_stmt (UNKNOWN_LOCATION)), &fin);
-	    }
 	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
 	  return;
 	}

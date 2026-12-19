@@ -5826,6 +5826,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
   else
     {
       fc.fn_body_stmts = &fd->body->stmts;
+      fc.has_fn_defers = registers_fn_defers (fd->body);
       begin_recover (fc, fd->body);
       lower_stmts (fc, fd->body->stmts, 0);
       /* `fn () ! { ... }` may fall off its end: success.  */
@@ -5840,7 +5841,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
     }
   fc.pop_scope ();
   end_closure_heap_locals (heap_locals);
-  tree body = fc.pop_stmts ();
+  tree body = finish_fn_defers (fc, fc.pop_stmts ());
   body = finish_recover (fc, body, ret);
   finish_function (fndecl, body, fc.vars);
 }

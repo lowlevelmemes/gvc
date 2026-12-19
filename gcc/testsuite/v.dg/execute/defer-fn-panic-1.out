@@ -1,0 +1,15 @@
+block 0
+block 1
+block 2
+fn defer
+fn defer
+fn defer
+recovered after the loop
+body
+still runs
+outer in a defer
+got here
+0
+3
+in a closure
+in a closure
