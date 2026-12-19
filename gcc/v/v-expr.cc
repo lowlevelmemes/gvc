@@ -4031,7 +4031,8 @@ expr_static_type (FnCtx &fc, Expr *e)
   if (e->kind == E_IDENT || e->kind == E_SELECTOR || e->kind == E_INDEX
       || (e->kind == E_PREFIX && e->op == T_STAR) || first_last_call (e)
       || (e->kind == E_COMPTIME_SELECTOR && e->b)
-      || (e->kind == E_OR && e->or_kind != OR_BLOCK
+      || (e->kind == E_OR
+	  && (e->or_kind != OR_BLOCK || block_exits (e->block))
 	  && expr_path (e->a, path)))
     {
       /* Avoid diagnostics: lower quietly.  */
@@ -4912,9 +4913,11 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
       {
 	/* `x?` of an option X that a variable or a field holds is its
 	   value in place, as in `holder.values? << v`, after the check
-	   that propagates none.  */
+	   that propagates none, and so is `x or { return }`, whose block
+	   exits.  */
 	std::string p;
-	if (e->or_kind != OR_BLOCK && expr_path (e->a, p))
+	if ((e->or_kind != OR_BLOCK || block_exits (e->block))
+	    && expr_path (e->a, p))
 	  {
 	    Value o = lower_lvalue (fc, e->a);
 	    if (o.ok () && o.lvalue && unalias (o.type)->kind == TK_OPTION)

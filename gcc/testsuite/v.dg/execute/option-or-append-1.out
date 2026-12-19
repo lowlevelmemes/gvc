@@ -1,0 +1,5 @@
+['aa']
+Option(['aa', 'bb'])
+failed: none
+Option(none)
+Option([1, 0, 1, 2])
