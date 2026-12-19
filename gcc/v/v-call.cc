@@ -2791,6 +2791,19 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  std::vector<Expr *> margs (e->args.begin (), e->args.end () - 1);
 	  return call_fn (fc, m, &recv, margs, loc, expected, e);
 	}
+      /* A call that the method cannot take, in a branch of an `if` that
+	 tests the method's number of parameters: left out.  */
+      if (fc.arity_guard > 0 && !m->variadic)
+	{
+	  size_t na = e->args.size ();
+	  bool spread = na && e->args.back ()->kind == E_SPREAD;
+	  size_t given = spread ? na - 1 : na;
+	  size_t np = m->params.size (), need = np;
+	  while (need > 0 && unalias (m->params[need - 1])->kind == TK_OPTION)
+	    need--;
+	  if (given > np || (!spread && given < need))
+	    return Value (build_empty_stmt (loc), bt.void_);
+	}
       fc.reflected_call = true;
       Value r = call_fn (fc, m, &recv, e->args, loc, expected, e);
       fc.reflected_call = false;

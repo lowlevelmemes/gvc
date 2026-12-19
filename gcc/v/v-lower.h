@@ -341,6 +341,10 @@ public:
   /* Lowering the arguments of `obj.$method(...)`, whose `...args` of
      strings the parameters take converted to their types.  */
   bool reflected_call = false;
+  /* Lowering the branches of an `if` whose condition tests the number of
+     parameters of a reflected method, `method.args.len > 1`, where the
+     reflected calls that the method cannot take are left out.  */
+  int arity_guard = 0;
   /* The structs declared in the function, by name.  */
   std::map<std::string, VType *> local_types;
   /* Lowering the initializers of constants and globals, where a failed

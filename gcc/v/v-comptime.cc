@@ -1777,7 +1777,8 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 			      + std::to_string (xl.line);
 	  return Value (build_v_string (where), bt.string);
 	}
-      if (n == "args")
+      /* method.params, as V's documentation has it, is method.args.  */
+      if (n == "args" || n == "params")
 	{
 	  VType *pt = builtin_struct ("FunctionParam");
 	  if (!pt)

@@ -1006,9 +1006,50 @@ promoted_arms (FnCtx &fc, const std::vector<Block *> &bodies,
   return any_float;
 }
 
+/* Whether E tests the number of parameters of the method of a reflection
+   loop: `method.args.len`, `method.params.len`.  */
+
+static bool
+mentions_arity (FnCtx &fc, Expr *e)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_SELECTOR && e->name == "len" && e->a
+      && e->a->kind == E_SELECTOR
+      && (e->a->name == "args" || e->a->name == "params") && e->a->a
+      && e->a->a->kind == E_IDENT)
+    {
+      auto it = fc.ct.find (e->a->a->name);
+      if (it != fc.ct.end () && it->second.kind == "method")
+	return true;
+    }
+  if (mentions_arity (fc, e->a) || mentions_arity (fc, e->b))
+    return true;
+  for (Expr *x : e->args)
+    if (mentions_arity (fc, x))
+      return true;
+  return false;
+}
+
 Value
 lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
+  /* The branches of an `if` that tests the number of parameters of a
+     reflected method leave out the reflected calls that it cannot take,
+     as V's documentation has it.  */
+  struct ArityGuard
+  {
+    FnCtx &fc;
+    bool on;
+    ~ArityGuard () { if (on) fc.arity_guard--; }
+  } guard { fc, false };
+  if (!e->is_comptime && !fc.ct.empty ())
+    for (auto &br : e->ifs)
+      if (!guard.on && br.cond && !br.is_guard && mentions_arity (fc, br.cond))
+	{
+	  guard.on = true;
+	  fc.arity_guard++;
+	}
   if (e->is_comptime)
     {
       for (auto &br : e->ifs)

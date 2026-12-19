@@ -1,0 +1,6 @@
+['one', 'many', 'many']
+['one', 'optional']
+['one', 'given', 'given']
+one 1 1
+many 2 2
+optional 2 2
