@@ -567,7 +567,10 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       && ((res.float_arms && !fc.returned_match)
 	  || sum_variant_index (unalias (res.type), bt.int_) < 0))
     v = convert_to (fc, v, bt.f64, body ? body->loc : UNKNOWN_LOCATION);
-  v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION);
+  /* As with the official compiler, as where a value is assigned: a
+     fixed array where an array is expected is a copy of its elements.  */
+  v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION,
+		  "branch value");
   if (!v.ok ())
     return;
   res.any_value = true;
