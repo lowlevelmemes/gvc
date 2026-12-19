@@ -1117,21 +1117,32 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  /* As with the official compiler, a `mut` argument may be an array
 	     or map literal, or what a call gives: a value of its own, on the
 	     heap, as the callee may keep a reference to it; but not a struct
-	     literal, unless the parameter's type is a type parameter.  */
+	     literal, unless the parameter's type involves a type parameter,
+	     of the function or of its receiver, or is an interface.  */
+	  FnInfo *tmpl = f->generic_of ? f->generic_of : f;
+	  std::function<bool (TypeRef *)> generic_ref = [&] (TypeRef *tr) {
+	    if (!tr)
+	      return false;
+	    if (tr->kind == TR_NAME && tr->mod.empty ()
+		&& std::find (tmpl->generic_params.begin (),
+			      tmpl->generic_params.end (), tr->name)
+		   != tmpl->generic_params.end ())
+	      return true;
+	    for (TypeRef *x : tr->args)
+	      if (generic_ref (x))
+		return true;
+	    return generic_ref (tr->elem) || generic_ref (tr->elem2);
+	  };
 	  bool generic_mut
 	    = f->decl && i < f->decl->sig.params.size ()
-	      && f->decl->sig.params[i].type
-	      && f->decl->sig.params[i].type->kind == TR_NAME
-	      && f->decl->sig.params[i].type->mod.empty ()
-	      && std::find (f->decl->generic_params.begin (),
-			    f->decl->generic_params.end (),
-			    f->decl->sig.params[i].type->name)
-		 != f->decl->generic_params.end ();
+	      && (generic_ref (f->decl->sig.params[i].type)
+		  || unalias (pt)->kind == TK_IFACE);
 	  if (ax->kind == E_STRUCT_INIT && !f->is_c && !generic_mut)
 	    {
 	      error_at (a->loc, "cannot pass a struct initialization as "
 			"%<mut%>, you may want to use a variable %<mut var := "
-			"%s{....}%>", pt->name.c_str ());
+			"%s{....}%>",
+			(pt->kind == TK_PTR ? pt->elem : pt)->name.c_str ());
 	      ok = false;
 	      continue;
 	    }
