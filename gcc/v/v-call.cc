@@ -3920,7 +3920,8 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  Value a = stable_array (fc, r);
 	  /* Determine the result element type from the mapper.  */
 	  VType *rt_ = nullptr;
-	  if (expected && unalias (expected)->kind == TK_ARRAY)
+	  if (expected && (unalias (expected)->kind
+			   == (is_fixed ? TK_FIXED : TK_ARRAY)))
 	    rt_ = unalias (expected)->elem;
 	  if (!rt_)
 	    {
@@ -3937,6 +3938,23 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    {
 	      error_at (loc, "the %<map%> function must return a value");
 	      return error_value ();
+	    }
+	  /* As V's documentation has it, mapping a fixed array keeps its
+	     length: a fixed array of what the mapper gives.  */
+	  if (is_fixed)
+	    {
+	      VType *ft = fixed_of (rt_, t->len);
+	      tree res = fc.tmp_for (ft);
+	      for_each (fc, a, loc, [&] (Value el, tree idx, tree) {
+		Value m = lower_with_it (fc, args[0], el, rt_);
+		m = convert_to (fc, m, rt_, loc);
+		if (!m.ok ())
+		  return;
+		tree slot = build4 (ARRAY_REF, gcc_type (rt_), res, idx,
+				    NULL_TREE, NULL_TREE);
+		fc.add (build2 (MODIFY_EXPR, TREE_TYPE (slot), slot, m.t));
+	      });
+	      return Value (res, ft);
 	    }
 	  tree res = fc.tmp (gcc_array_type ());
 	  tree len = is_fixed ? isize_cst (t->len) : arr_field (a.t, "len");

@@ -1,0 +1,16 @@
+[Target{
+    value: 10
+}, Target{
+    value: 20
+}]
+['value:3', 'value:4']
+[3]int
+[2, 4, 6]
+[3]f64
+3
+[4, 6]
+[]int
+[2]int
+true
+[1, 2]
+[[`a`], [`b`, `c`]]
