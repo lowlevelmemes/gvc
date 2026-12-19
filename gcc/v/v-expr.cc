@@ -3098,6 +3098,20 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
   if (comp.builtin)
     if (FnInfo *f = lookup_fn_in (comp.builtin, n))
       return fn_value (fc, f, e, expected);
+  /* The functions that print, which as values take a string, as with the
+     official compiler.  */
+  if (n == "println" || n == "print" || n == "eprintln" || n == "eprint")
+    {
+      Expr *lit = parse_expr_string ("fn (s string) { " + n + "(s) }",
+				     e->loc);
+      if (lit && lit->kind == E_FN_LIT)
+	{
+	  lit->loc = e->loc;
+	  lit->fn->loc = e->loc;
+	  lit->fn->file = fc.file;
+	  return lower_fn_lit (fc, lit, expected);
+	}
+    }
   /* Enum shorthand in disguise, types...  */
   VType *t = lookup_type_name ("", n, fc.tctx (), e->loc, true);
   if (t)
