@@ -4380,9 +4380,22 @@ implicit_slice_clone (FnCtx &fc, Expr *r, Value v, bool dest_mut)
   return clone_array_deep (v, unalias (v.type)->elem, v.type);
 }
 
+/* Mark the threads in the values that S gives to `_', which nothing
+   keeps.  */
+
+static void
+discard_unnamed (Stmt *s)
+{
+  if (s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == "_")
+	discard_threads (s->rhs[i]);
+}
+
 static void
 lower_decl_stmt (FnCtx &fc, Stmt *s)
 {
+  discard_unnamed (s);
   /* Multi-value destructuring: a, b := f().  */
   if (s->lhs.size () > 1 && s->rhs.size () == 1)
     {
@@ -4724,10 +4737,7 @@ lower_local_struct (FnCtx &fc, Stmt *s)
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
-  if (s->lhs.size () == s->rhs.size ())
-    for (size_t i = 0; i < s->lhs.size (); i++)
-      if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == "_")
-	discard_threads (s->rhs[i]);
+  discard_unnamed (s);
   /* C.errno, which is a macro in C, unless the program declares it.  */
   if (s->kind == S_ASSIGN && s->op == T_ASSIGN && s->lhs.size () == 1
       && s->rhs.size () == 1 && !comp.c_globals.count ("errno"))
