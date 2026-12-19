@@ -2765,14 +2765,45 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
   if (!cast_call_p (fc, e))
     for (Expr *arg : e->args)
       mark_call_borrow (fc, arg);
-  /* obj.$method(...) in a `$for m in T.methods` loop.  */
+  /* obj.$m(...) of the variable of a `$for m in T.methods` loop, or of
+     an immutable local of a method's name known at compile time, as with
+     the official compiler.  */
+  FnInfo *named_method = nullptr;
   if (callee->kind == E_COMPTIME_SELECTOR && !callee->b
-      && callee->name == "method")
+      && !(fc.ct.count (callee->name)
+	   && fc.ct[callee->name].kind == "method")
+      && callee->name != "method")
     {
-      FnInfo *m = nullptr;
-      for (auto &kv : fc.ct)
-	if (kv.second.kind == "method")
-	  m = kv.second.method;
+      Expr id;
+      id.kind = E_IDENT;
+      id.name = callee->name;
+      id.loc = callee->loc;
+      std::string mname;
+      if (!fc.ct.count (callee->name) && comptime_string (fc, &id, mname))
+	{
+	  VType *rt = expr_type_quiet (fc, callee->a);
+	  named_method = rt ? find_method (rt, mname, nullptr, nullptr)
+			    : nullptr;
+	  if (!named_method)
+	    {
+	      error_at (loc, "type %qs has no method %qs",
+			rt ? rt->name.c_str () : "?", mname.c_str ());
+	      return error_value ();
+	    }
+	}
+    }
+  if (callee->kind == E_COMPTIME_SELECTOR && !callee->b
+      && (named_method || callee->name == "method"
+	  || (fc.ct.count (callee->name)
+	      && fc.ct[callee->name].kind == "method")))
+    {
+      FnInfo *m = named_method;
+      if (!m && fc.ct.count (callee->name))
+	m = fc.ct[callee->name].method;
+      if (!m)
+	for (auto &kv : fc.ct)
+	  if (kv.second.kind == "method")
+	    m = kv.second.method;
       if (!m)
 	{
 	  error_at (loc, "%<$method%> outside of a %<$for%> loop over methods");

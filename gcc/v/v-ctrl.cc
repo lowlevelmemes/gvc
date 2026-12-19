@@ -2193,7 +2193,8 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
      loop, some of which may.  */
   if (e->or_kind == OR_BLOCK && x->kind == E_CALL && x->a
       && x->a->kind == E_COMPTIME_SELECTOR && !x->a->b
-      && x->a->name == "method" && t->kind != TK_OPTION
+      && fc.ct.count (x->a->name) && fc.ct[x->a->name].kind == "method"
+      && t->kind != TK_OPTION
       && t->kind != TK_RESULT)
     return v;
   /* `x?` or `x or {}` of an option that a smart cast narrows to its value,

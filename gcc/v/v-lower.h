@@ -656,6 +656,7 @@ Expr *comptime_type_match (FnCtx &fc, Expr *e);
 void lower_comptime_for (FnCtx &fc, Stmt *s);
 void lower_comptime_if (FnCtx &fc, Stmt *s);
 Value lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected);
+bool comptime_string (FnCtx &fc, Expr *e, std::string &out);
 
 /* Utilities.  */
 tree v_int_type ();
