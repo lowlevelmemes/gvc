@@ -2999,6 +2999,15 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	  }
       }
   }
+  /* The official compiler takes a C string literal that is called for the
+     string.  */
+  if (flag_v_strictly_conforming && callee->kind == E_STRING
+      && callee->str_kind == 'c' && e->args.empty ())
+    {
+      Expr *s = new Expr (*callee);
+      s->str_kind = 0;
+      return lower_expr (fc, s, expected);
+    }
   /* The official compiler has a call of a name alone in a method of a
      generic type call the method of its receiver that has the name.  */
   if (flag_v_strictly_conforming && callee->kind == E_IDENT
