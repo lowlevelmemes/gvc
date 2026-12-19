@@ -507,6 +507,13 @@ comptime_string (FnCtx &fc, Expr *e, std::string &out)
 	    c->resolving = false;
 	    return ok;
 	  }
+      /* The C dialect that the official compiler reports, of which gvc,
+	 which generates no C, has its default.  */
+      if (e->name == "c_std")
+	{
+	  out = "gnu11";
+	  return true;
+	}
     }
   /* os.path_separator, os.join_path(...): as the official V compiler
      evaluates them in compile-time paths.  */
