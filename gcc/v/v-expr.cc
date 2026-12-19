@@ -675,6 +675,27 @@ null_allowed (FnCtx &fc, Expr *e)
 	    != fc.null_ok.end ();
 }
 
+/* The type of the arithmetic of integers of the different types A and B in
+   the official compiler, which takes any two: that of the wider one, where
+   `int' is less than 32 bits wide, or that of the left one; or null for
+   other operands.  */
+
+static VType *
+mixed_int_type (VType *a, VType *b)
+{
+  VType *ua = unalias (a), *ub = unalias (b);
+  if (ua == ub)
+    return nullptr;
+  auto rank = [] (VType *t) {
+    if (t->kind != TK_INT || t->is_rune || t->is_char || t->bits > 64)
+      return 0;
+    return t == bt.int_ || t == bt.isize ? 3 : t->bits == 8 ? 1
+	   : t->bits == 16 ? 2 : t->bits == 32 ? 4 : 5;
+  };
+  int ra = rank (ua), rb = rank (ub);
+  return !ra || !rb ? nullptr : rb > ra ? b : a;
+}
+
 VType *
 common_type (VType *a, VType *b)
 {
@@ -6844,6 +6865,21 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 		tok_kind_name (op), a.type->name.c_str (),
 		b.type->name.c_str ());
       return error_value ();
+    }
+  /* The result has the type that the official compiler gives it; a quotient
+     is that of the values.  */
+  if (VType *mt = flag_v_strictly_conforming
+		  && (op == T_PLUS || op == T_MINUS || op == T_STAR
+		      || op == T_SLASH || op == T_PERCENT || op == T_AMP
+		      || op == T_PIPE || op == T_CARET)
+		  ? mixed_int_type (a.type, b.type) : nullptr)
+    {
+      VType *calc = op == T_SLASH ? bt.i128 : mt;
+      Value r = build_binop (fc, op,
+			     Value (fold_convert (gcc_type (calc), a.t), calc),
+			     Value (fold_convert (gcc_type (calc), b.t), calc),
+			     loc);
+      return r.ok () ? Value (fold_convert (gcc_type (mt), r.t), mt) : r;
     }
   VType *ct = common_type (a.type, b.type);
   if (!ct)
