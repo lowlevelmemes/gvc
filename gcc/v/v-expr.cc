@@ -2654,8 +2654,9 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       tree p = sum_payload (v.t, ut, c.variant);
       if (!p)
 	return Value (build_empty_stmt (UNKNOWN_LOCATION), c.to);
-      /* A place may be replaced; a temporary may not.  */
-      if (v.lvalue && !fc.discard)
+      /* A place may be replaced; a temporary may not.  The official
+	 compiler reads what is there.  */
+      if (v.lvalue && !fc.discard && !flag_v_issue_compatible)
 	p = rechecked (p, build2 (EQ_EXPR, boolean_type_node, sum_tag (v.t),
 				  build_int_cst (unsigned_type_node,
 						 c.variant)),
@@ -2672,7 +2673,8 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       tree obj = component (v.lvalue ? v.t : save_to_tmp (fc, v.t),
 			    "_object");
       VType *target = c.to;
-      if (v.lvalue && !fc.discard && unalias (target)->kind != TK_IFACE)
+      if (v.lvalue && !fc.discard && !flag_v_issue_compatible
+	  && unalias (target)->kind != TK_IFACE)
 	{
 	  VType *ct = unalias (target)->kind == TK_PTR ? target->elem : target;
 	  tree itab = component (v.t, "_itab");
