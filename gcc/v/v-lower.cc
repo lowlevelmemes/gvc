@@ -3438,7 +3438,29 @@ check_alias_write (FnCtx &fc, Expr *lhs, bool increment)
   if (!root || root->kind != E_IDENT)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
-  if (lv && lv->aliases_immutable)
+  if (!lv || !lv->aliases_immutable)
+    return;
+  /* Only through what the copy shares: arrays, maps and references on
+     the way to the element; not fixed arrays or structs that it holds,
+     which it copied, as with the official compiler.  */
+  bool shared = false;
+  for (Expr *n = x; n && n != root; n = n->a)
+    {
+      if (n->kind != E_INDEX && n->kind != E_SELECTOR)
+	continue;
+      Expr *base = n->a;
+      while (base && base->kind == E_PAREN)
+	base = base->a;
+      VType *bt_ = base ? expr_static_type (fc, base) : nullptr;
+      VType *bu = bt_ ? unalias (bt_) : nullptr;
+      if (!bu || bu->kind == TK_ARRAY || bu->kind == TK_MAP
+	  || bu->kind == TK_PTR)
+	{
+	  shared = true;
+	  break;
+	}
+    }
+  if (shared)
     stricter_rule (x->a->loc, increment ? Upstream::none : Upstream::error,
 		   "%qs aliases mutable data from an immutable value, clone "
 		   "it first (or use %<unsafe%>)",
