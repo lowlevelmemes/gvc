@@ -1485,7 +1485,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      ok = false;
 	      continue;
 	    }
-	  if (!v.is_mut && !f->is_c)
+	  /* Unsafe code may let a function change an immutable field, as with
+	     the official compiler, as it may assign to it.  */
+	  if (!v.is_mut && !f->is_c && !(fc.unsafe_depth > 0 && v.imm_field))
 	    error_at (a->loc, "%qs is immutable, it cannot be passed as a "
 			      "%<mut%> argument", expr_to_string (a).c_str ());
 	  if (unalias (v.type) != unalias (pt) && !type_has_generic (pt))
@@ -1741,6 +1743,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	v = Value (fold_convert (gcc_type (pt),
 				 component (save_to_tmp (fc, v.t), "str")),
 		   pt);
+      /* A bool is an integer to C.  */
+      if (f->is_c && unalias (v.type)->kind == TK_BOOL && is_integer (pt))
+	v = Value (fold_convert (gcc_type (pt), v.t), pt);
       bool saved_kept = fc.arg_kept;
       fc.arg_kept = v_fn_may_keep_param (f, (int) i);
       Value c = convert_to (fc, v, pt, a->loc,
