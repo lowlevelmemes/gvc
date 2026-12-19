@@ -6518,6 +6518,8 @@ lower_fn_lit_1 (FnCtx &fc, Expr *e, VType *expected)
       if (p.is_variadic)
 	t = array_of (t);
       /* A shared parameter takes the shared block of the argument.  */
+      if (p.is_shared && refuse_shared_reference (t, p.loc))
+	t = bt.err;
       if (p.is_shared && t && !is_error (t))
 	t = shared_of (t);
       ptypes.push_back (t);

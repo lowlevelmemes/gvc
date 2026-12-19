@@ -3711,6 +3711,20 @@ resolve_iface (VType *t)
   t->iface->resolving = false;
 }
 
+/* Report a shared parameter at LOC whose type T is a reference, which as V's
+   documentation has it is unsupported: the parameter refers to the shared
+   value already.  */
+
+bool
+refuse_shared_reference (VType *t, location_t loc)
+{
+  if (!t || unalias (t)->kind != TK_PTR)
+    return false;
+  error_at (loc, "a %<shared%> parameter cannot be a reference, as it refers "
+		 "to the shared value already; remove %<&%> from its type");
+  return true;
+}
+
 void
 resolve_fn (FnInfo *f)
 {
@@ -3732,6 +3746,8 @@ resolve_fn (FnInfo *f)
   if (fd->is_method)
     {
       VType *rt = resolve_type (fd->receiver.type, ctx);
+      if (fd->receiver.is_shared)
+	refuse_shared_reference (rt, fd->receiver.loc);
       f->recv_ptr = rt->kind == TK_PTR || fd->receiver.is_mut;
       f->recv_mut = fd->receiver.is_mut;
       f->recv_shared = fd->receiver.is_shared;
@@ -3759,6 +3775,8 @@ resolve_fn (FnInfo *f)
 	break;
       VType *pt = resolve_type (p.type, ctx);
       if (refuse_bare_iface (pt, p.loc))
+	pt = bt.err;
+      if (p.is_shared && refuse_shared_reference (pt, p.loc))
 	pt = bt.err;
       /* As with the official V compiler, mut parameters are references
 	 to values that a function changes in place.  A `mut value T` or a
