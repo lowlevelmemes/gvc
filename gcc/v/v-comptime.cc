@@ -292,6 +292,8 @@ string_cst_text (const Value &v, std::string &out)
   return true;
 }
 
+static std::string attr_text (const Attr &a);
+
 static std::string
 trim_set (const std::string &s, const std::string &set, bool left, bool right)
 {
@@ -494,6 +496,25 @@ comptime_string (FnCtx &fc, Expr *e, std::string &out)
     return false;
   if (e->kind == E_PAREN)
     return comptime_string (fc, e->a, out);
+  /* An attribute of a reflected method by its index, `method.attrs[0]`;
+     past the last, an empty string, as with the official compiler, which
+     takes those of fields and enum values at run time.  */
+  if (e->kind == E_INDEX && !e->flag && e->b && e->b->kind != E_RANGE
+      && e->a && e->a->kind == E_SELECTOR && e->a->name == "attrs"
+      && e->a->a && e->a->a->kind == E_IDENT)
+    {
+      auto it = fc.ct.find (e->a->a->name);
+      long long i;
+      if (it == fc.ct.end () || !comptime_int (fc, e->b, i) || i < 0)
+	return false;
+      const FnCtx::ComptimeBinding &b = it->second;
+      if (b.kind != "method" || !b.method || !b.method->decl)
+	return false;
+      const Attrs *attrs = &b.method->decl->attrs;
+      out = attrs && (size_t) i < attrs->size ()
+	    ? attr_text ((*attrs)[i]) : std::string ();
+      return true;
+    }
   if (e->kind == E_INDEX && !e->flag && e->b && e->b->kind == E_RANGE)
     {
       std::string s;
