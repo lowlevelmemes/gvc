@@ -128,6 +128,8 @@ private:
   bool range_ok_ = false;
   /* The depth of array literals whose elements are being parsed.  */
   int array_lit_ = 0;
+  /* Parsing the initializer of a constant, outside of its blocks.  */
+  bool const_value_ = false;
   bool stmt_shl_ = false;
   /* The token at which the last unexpected token was reported.  */
   size_t last_unexpected_ = (size_t) -1;
@@ -1714,7 +1716,9 @@ Parser::parse_const (Attrs attrs, bool is_pub, std::vector<Decl *> &out)
     cd->loc = loc ();
     cd->name = take_name ();
     expect (T_ASSIGN);
+    const_value_ = true;
     cd->value = parse_expr ();
+    const_value_ = false;
     out.push_back (cd);
   };
   if (at (T_LPAREN))
@@ -2121,9 +2125,12 @@ Parser::parse_block ()
   if (!expect (T_LBRACE))
     return b;
   int saved = no_struct_init_;
+  bool saved_const = const_value_;
   no_struct_init_ = 0;
+  const_value_ = false;
   parse_stmts_until_rbrace (b->stmts);
   no_struct_init_ = saved;
+  const_value_ = saved_const;
   b->end_loc = loc ();
   expect (T_RBRACE);
   return b;
@@ -3767,7 +3774,9 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	       may have a lower case name, like C.tm.  As with the official
 	       compiler, a file that is not @[generated] itself writes none
 	       of a type with such a name that takes no type arguments.  */
-	    if (at (T_LBRACE) && !cur ().nl_before && s->a->kind == E_IDENT
+	    if (at (T_LBRACE) && s->a->kind == E_IDENT
+		&& (!cur ().nl_before
+		    || (no_struct_init_ == 0 && is_upper_name (s->name)))
 		&& (is_upper_name (s->name) || s->a->name == "C")
 		&& (ISUPPER (s->name[0]) || s->a->name == "C"
 		    || !s->targs.empty ()
@@ -3784,7 +3793,12 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 	  }
 	case T_LPAREN:
 	  {
-	    if (cur ().nl_before)
+	    /* The arguments of a call may start on the next line in the
+	       initializer of a constant, where no statement can follow, as
+	       with the official compiler.  */
+	    if (cur ().nl_before
+		&& !(const_value_
+		     && (e->kind == E_IDENT || e->kind == E_SELECTOR)))
 	      return e;
 	    Expr *c = new_expr (E_CALL, l);
 	    c->a = e;
@@ -4867,7 +4881,11 @@ Parser::parse_primary ()
 			&& n != "array" && n != "map" && n != "thread"
 			&& n != "voidptr" && n != "byteptr" && n != "charptr"
 			&& n != "IError" && n != "Error";
-      if (at (T_LBRACE) && !cur ().nl_before
+      /* The brace after a type name may be on the next line, as with the
+	 official compiler.  */
+      if (at (T_LBRACE)
+	  && (!cur ().nl_before
+	      || (no_struct_init_ == 0 && is_upper_name (n)))
 	  && (is_upper_name (n) || n == "string" || n == "array"
 	      || scalar_box)
 	  && looks_like_struct_init ())
