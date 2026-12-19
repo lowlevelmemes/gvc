@@ -1,5 +1,6 @@
 // A struct literal gives a shared field a lock of its own, which the zero
-// value of the struct would not have.
+// value of the struct would not have; a global without an initializer
+// starts out as the literal does, as with the official compiler.
 module main
 
 struct Stats {
@@ -8,7 +9,7 @@ mut:
 }
 
 __global (
-	g Stats // { dg-error "global 'g' needs an initializer: its shared field 'Stats.names' would have no lock; 'Stats\\{\\}' gives it one" }
+	g Stats
 	h = Stats{}
 )
 

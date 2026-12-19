@@ -6077,15 +6077,21 @@ emit_module_init (Module *m)
 		}
 	      else if (zero_struct_null_field (ug, &field, &kind))
 		{
+		  /* As with the official compiler, a struct gets the locks
+		     of its shared fields, as `T{}` gives them.  */
 		  if (!strcmp (kind, "shared"))
 		    {
-		      error_at (gd->loc, "global %qs needs an initializer: "
-				"its shared field %qs would have no lock; "
-				"%<%s{}%> gives it one", gd->name.c_str (),
-				field.c_str (), tn.c_str ());
-		      continue;
+		      if (array)
+			{
+			  error_at (gd->loc, "global %qs needs an "
+				    "initializer: its shared field %qs would "
+				    "have no lock; %<%s{}%> gives it one",
+				    gd->name.c_str (), field.c_str (),
+				    tn.c_str ());
+			  continue;
+			}
 		    }
-		  if (stricter_rule (gd->loc, Upstream::none,
+		  else if (stricter_rule (gd->loc, Upstream::none,
 				     "global %qs needs an initializer: its %s "
 				     "field %qs would be null; initialize the "
 				     "field, with %<unsafe { nil }%> for a null "
