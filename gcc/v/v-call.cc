@@ -4751,6 +4751,14 @@ lower_spawn (FnCtx &fc, Expr *e)
 		  recv = r;
 		  have_recv = true;
 		}
+	      else if (unalias (rt0)->kind == TK_IFACE)
+		{
+		  /* A method of an interface: the thread calls the method
+		     bound to the value, as with the official compiler.  */
+		  fval = lower_expr (fc, callee);
+		  if (!fval.ok ())
+		    return fval;
+		}
 	      else
 		{
 		  Value fv = field_access (fc, r, callee->name, c->loc, true);
