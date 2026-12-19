@@ -277,6 +277,10 @@ public:
   /* The instance of a generic function that the last call of one made,
      which `spawn` calls.  */
   FnInfo *last_instance = nullptr;
+  /* The argument of a call being lowered, a generic function named as
+     which takes its type arguments from the parameter's function type, as
+     with the official compiler.  */
+  Expr *fn_value_arg = nullptr;
   /* Panic recovery: the function has recover() calls in its defers.
      UNWINDING_VAR is set when a panic unwinds through the code that a
      defer protects, RECOVERED_VAR when a deferred recover() stopped it.  */

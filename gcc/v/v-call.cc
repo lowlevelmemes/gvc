@@ -1336,7 +1336,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  && (unalias (pt)->kind == TK_SUM || unalias (pt)->kind == TK_IFACE))
 	fc.uncast_path = apath;
       fc.fn_lit_arg = sa->kind == E_FN_LIT;
+      Expr *saved_fva = fc.fn_value_arg;
+      fc.fn_value_arg = sa;
       Value v = lower_expr (fc, a, want);
+      fc.fn_value_arg = saved_fva;
       fc.fn_lit_arg = false;
       fc.uncast_path = saved_uncast_arg;
       fc.slice_view = saved_view;
@@ -1437,7 +1440,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  bool by_addr = unalias (et)->kind == TK_VOIDPTR && !f->is_c;
 	  for (size_t i = fixed; i < na; i++)
 	    {
+	      Expr *saved_fva = fc.fn_value_arg;
+	      fc.fn_value_arg = strip_parens (args[i]);
 	      Value v = lower_expr (fc, args[i], et);
+	      fc.fn_value_arg = saved_fva;
 	      VType *vu = v.ok () ? unalias (v.type) : nullptr;
 	      if (by_addr && vu && vu->kind != TK_PTR && vu->kind != TK_VOIDPTR
 		  && vu->kind != TK_NIL && !is_error (v.type))
@@ -1912,6 +1918,18 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      fc.push_stmts ();
 	      Value v;
 	      if (a->kind == E_FN_LIT || a->kind == E_LAMBDA)
+		v = Value ();
+	      /* A generic function given for a function, which takes its
+		 type arguments from the parameter once the others give
+		 them.  */
+	      else if ((strip_parens (a)->kind == E_IDENT
+			|| strip_parens (a)->kind == E_SELECTOR)
+		       && unalias (f->variadic && i + 1 == ps.size ()
+				   && args[i]->kind != E_SPREAD
+				   && unalias (ps[i])->kind == TK_ARRAY
+				   ? unalias (ps[i])->elem : ps[i])->kind
+			  == TK_FN
+		       && !expr_type_quiet (fc, a))
 		v = Value ();
 	      else
 		v = lower_expr (fc, a, want);

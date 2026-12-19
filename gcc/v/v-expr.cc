@@ -2400,11 +2400,44 @@ report_field_deprecation (FnCtx &fc, VType *t, const std::string &name,
 }
 
 static Value
-fn_value (FnCtx &fc, FnInfo *f, Expr *e)
+fn_value (FnCtx &fc, FnInfo *f, Expr *e, VType *expected = nullptr)
 {
   if (f->is_generic && !f->generic_of)
     {
-      if (e && !e->targs.empty ())
+      /* The type arguments that the function type expected gives, as
+	 with the official compiler: `apply(x, math.abs)`.  */
+      std::vector<VType *> inferred_targs;
+      if (e && e == fc.fn_value_arg && e->targs.empty () && expected
+	  && unalias (expected)->kind == TK_FN && !f->recv)
+	{
+	  VType *ex = unalias (expected);
+	  resolve_fn (f);
+	  if (ex->params.size () == f->params.size ())
+	    {
+	      std::map<std::string, VType *> inferred;
+	      for (size_t i = 0; i < f->params.size (); i++)
+		unify (f->params[i], ex->params[i], inferred);
+	      if (ex->ret)
+		unify (f->ret, ex->ret, inferred);
+	      for (auto &g : f->generic_params)
+		{
+		  auto it = inferred.find (g);
+		  if (it == inferred.end ())
+		    {
+		      inferred_targs.clear ();
+		      break;
+		    }
+		  inferred_targs.push_back (it->second);
+		}
+	    }
+	}
+      if (!inferred_targs.empty ())
+	{
+	  f = instantiate_fn (f, inferred_targs, e->loc);
+	  if (!f)
+	    return error_value ();
+	}
+      else if (e && !e->targs.empty ())
 	{
 	  std::vector<VType *> targs;
 	  for (auto *t : e->targs)
@@ -2589,10 +2622,10 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
 	}
   /* Functions as values.  */
   if (FnInfo *f = lookup_fn_in (fc.mod, n))
-    return fn_value (fc, f, e);
+    return fn_value (fc, f, e, expected);
   if (comp.builtin)
     if (FnInfo *f = lookup_fn_in (comp.builtin, n))
-      return fn_value (fc, f, e);
+      return fn_value (fc, f, e, expected);
   /* Enum shorthand in disguise, types...  */
   VType *t = lookup_type_name ("", n, fc.tctx (), e->loc, true);
   if (t)
@@ -2660,7 +2693,7 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
       return v;
     }
   if (FnInfo *f = lookup_fn_in (m, name))
-    return fn_value (fc, f, e);
+    return fn_value (fc, f, e, expected);
   error_at (e->loc, "module %qs has no member %qs", m->path.c_str (),
 	    name.c_str ());
   return error_value ();
