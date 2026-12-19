@@ -3798,6 +3798,14 @@ expr_static_type (FnCtx &fc, Expr *e)
 VType *
 typeof_type (FnCtx &fc, Expr *e, location_t loc)
 {
+  /* typeof(x).payload_type and the like.  */
+  if (e->kind == E_SELECTOR && type_meta_name_p (e->name))
+    {
+      VType *t = comptime_type_expr (fc, e);
+      if (!t)
+	error_at (loc, "%qs names no type here", e->name.c_str ());
+      return t;
+    }
   fc.type_only++;
   fc.push_stmts ();
   Value v = lower_expr (fc, e);

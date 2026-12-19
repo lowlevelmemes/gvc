@@ -2007,6 +2007,16 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  return error_value ();
 	}
       VType *t = typeof_meta_type (fc, e->args[0]);
+      /* `$zero([]T{})`: of the type of the initializer, as with the
+	 official compiler.  */
+      Expr *a0 = e->args[0];
+      if (!t && (a0->kind == E_ARRAY_INIT || a0->kind == E_STRUCT_INIT)
+	  && a0->type)
+	{
+	  t = fc.resolve (a0->type);
+	  if (is_error (t))
+	    return error_value ();
+	}
       if (!t && (!is_type_expr (fc, e->args[0], &t) || !t))
 	{
 	  error_at (e->loc, "%<$%s%> needs a type", n.c_str ());

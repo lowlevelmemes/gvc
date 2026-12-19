@@ -1767,7 +1767,8 @@ Parser::parse_type ()
       if (peek_kind () == T_LPAREN)
 	{
 	  /* `typeof(expr)`: the type of the expression, as with the
-	     official compiler.  */
+	     official compiler, or a type related to it, as
+	     `typeof(expr).payload_type`.  */
 	  next ();
 	  next ();
 	  TypeRef *t = new_typeref (TR_TYPEOF, l);
@@ -1776,6 +1777,27 @@ Parser::parse_type ()
 	  t->size = parse_expr ();
 	  no_struct_init_ = saved;
 	  expect (T_RPAREN);
+	  auto meta = [] (const std::string &n) {
+	    return n == "key_type" || n == "value_type"
+		   || n == "element_type" || n == "payload_type"
+		   || n == "pointee_type" || n == "unaliased_typ";
+	  };
+	  if (at (T_DOT) && !cur ().nl_before && peek_kind () == T_NAME
+	      && meta (peek ().val))
+	    {
+	      Expr *base = new_expr (E_TYPEOF, l);
+	      base->a = t->size;
+	      while (at (T_DOT) && peek_kind () == T_NAME
+		     && meta (peek ().val))
+		{
+		  next ();
+		  Expr *sel = new_expr (E_SELECTOR, loc ());
+		  sel->a = base;
+		  sel->name = take_name ();
+		  base = sel;
+		}
+	      t->size = base;
+	    }
 	  return t;
 	}
       return parse_type_name ();
@@ -4171,8 +4193,18 @@ Parser::parse_comptime_expr ()
 	  if (type_start () && !type_expr
 	      && (e->name == "zero" || e->name == "new"))
 	    {
-	      Expr *t = new_expr (E_TYPE, loc ());
+	      location_t tl = loc ();
+	      Expr *t = new_expr (E_TYPE, tl);
 	      t->type = parse_type ();
+	      /* `$zero([]T{})`: of the value of an initializer.  */
+	      if (at (T_LBRACE) && !cur ().nl_before
+		  && (t->type->kind == TR_ARRAY || t->type->kind == TR_MAP
+		      || t->type->kind == TR_FIXED))
+		{
+		  t = parse_struct_init (t->type, tl);
+		  if (t->type->kind == TR_ARRAY || t->type->kind == TR_FIXED)
+		    t->kind = E_ARRAY_INIT;
+		}
 	      e->args.push_back (t);
 	    }
 	  else
