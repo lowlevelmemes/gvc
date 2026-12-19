@@ -5456,9 +5456,13 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   std::vector<CaptureInfo> caps, tree env_type,
 		   std::vector<std::string> pnames, Expr *lambda_body,
 		   int unsafe_depth, std::map<std::string, LocalVar *> outer,
-		   std::vector<bool> pmut, std::vector<bool> plocal_mut)
+		   std::vector<bool> pmut, std::vector<bool> plocal_mut,
+		   std::map<std::string, FnCtx::ComptimeBinding> ct,
+		   std::map<std::string, VType *> local_types)
 {
   FnCtx fc;
+  fc.ct = ct;
+  fc.local_types = local_types;
   fc.mod = mod;
   fc.file = file;
   fc.subst = subst;
@@ -5661,6 +5665,23 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   DECL_SOURCE_LOCATION (decl) = loc;
   if (ft->param_names.empty () && fd)
     ft->param_names = pnames;
+  /* The variables of `$for` loops, which are known at compile time and
+     take no room in the closure: those that it captures, or those that a
+     lambda, which captures what it names, may.  */
+  std::map<std::string, FnCtx::ComptimeBinding> cts;
+  std::map<std::string, VType *> ct_types;
+  auto capture_ct = [&] (const std::string &n) {
+    FnCtx::ComptimeBinding b = fc.ct[n];
+    b.depth = 0;
+    if (b.attr)
+      b.attr = new Attr (*b.attr);
+    cts[n] = b;
+    if (fc.local_types.count (n))
+      ct_types[n] = fc.local_types[n];
+  };
+  if (lambda_body)
+    for (auto &c : fc.ct)
+      capture_ct (c.first);
   std::vector<CaptureInfo> caps;
   tree env_type = NULL_TREE;
   if (!captures.empty ())
@@ -5671,6 +5692,11 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
       for (auto &c : captures)
 	{
 	  LocalVar *lv = fc.lookup_var (c.name);
+	  if (!lv && fc.ct.count (c.name))
+	    {
+	      capture_ct (c.name);
+	      continue;
+	    }
 	  if (!lv)
 	    {
 	      error_at (c.loc, "captured variable %qs is not defined",
@@ -5760,6 +5786,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	}
       TYPE_FIELDS (env_type) = fields;
       layout_type (env_type);
+      if (!fields)
+	env_type = NULL_TREE;
     }
   Module *mod = fc.mod;
   FileUnit *file = fc.file;
@@ -5769,7 +5797,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   queue_job ([=] () {
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
 		       env_type, pnames, lambda_body, ud, outer, pmut,
-		       plocal_mut);
+		       plocal_mut, cts, ct_types);
   });
   tree fnaddr = build_fold_addr_expr (decl);
   if (!env_type)
