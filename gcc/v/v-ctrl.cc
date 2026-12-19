@@ -2498,7 +2498,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 		      build_empty_stmt (e->loc)));
       return payload;
     }
-  Value v = lower_expr (fc, x);
+  /* What is expected of the value gives a generic function the type
+     arguments that its arguments do not.  */
+  Value v = lower_expr (fc, x, generic_call_p (fc, x) ? expected : nullptr);
   if (!v.ok ())
     return v;
   VType *t = unalias (v.type);

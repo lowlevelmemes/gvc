@@ -2447,6 +2447,15 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 			  == TK_FN
 		       && !expr_type_quiet (fc, a))
 		v = Value ();
+	      /* A call of a generic function that its arguments do not give
+		 the type arguments, which the type that the parameter turns
+		 out to have does then, as with the official compiler.  */
+	      else if (generic_call_p (fc, a))
+		{
+		  VType *qt = expr_type_quiet (fc, a);
+		  if (qt)
+		    v = Value (integer_zero_node, qt);
+		}
 	      else
 		v = lower_expr (fc, a, want);
 	      fc.pop_stmts ();
@@ -2711,6 +2720,24 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
       vec_safe_push (av, c.t);
     }
   return finish_call (f, fndecl, av, loc);
+}
+
+/* Whether E is a call of a generic function, which may propagate what it
+   returns, without type arguments.  */
+
+bool
+generic_call_p (FnCtx &fc, Expr *e)
+{
+  e = strip_parens (e);
+  while (e && e->kind == E_OR)
+    e = strip_parens (e->a);
+  if (!e || e->kind != E_CALL || !e->a || !e->targs.empty ()
+      || !e->a->targs.empty () || e->a->kind != E_IDENT
+      || fc.lookup_var (e->a->name) || !fc.mod)
+    return false;
+  auto it = fc.mod->fns.find (e->a->name);
+  return it != fc.mod->fns.end () && it->second && it->second->is_generic
+	 && !it->second->generic_of;
 }
 
 /* Call a function value.  */
