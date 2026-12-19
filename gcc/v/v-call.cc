@@ -2959,8 +2959,19 @@ lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
       return Value (call, uf->ret);
     }
   fc.push_scope ();
-  tree v = fc.make_var (gcc_type (elem.type), name);
-  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, elem.t));
+  /* As with the official compiler, `it` is the element itself where it
+     has storage of the heap, so that `&it` is the element's address; an
+     element of a fixed array, which may be on the stack, is copied, so
+     that no reference to it outlives it.  */
+  tree v;
+  if (elem.lvalue && !TREE_SIDE_EFFECTS (elem.t)
+      && TREE_CODE (elem.t) != ARRAY_REF)
+    v = elem.t;
+  else
+    {
+      v = fc.make_var (gcc_type (elem.type), name);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, elem.t));
+    }
   fc.declare (name, elem.type, v, false, arg->loc)->implicit = true;
   Value r = lower_expr (fc, arg, expected);
   fc.pop_scope ();
