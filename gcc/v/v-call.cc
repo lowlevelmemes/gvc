@@ -1827,6 +1827,77 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      }
 	  for (auto *t : call->targs)
 	    targs.push_back (fc.resolve (t));
+	  /* The type arguments of a method's whole list, which repeats
+	     type parameters of its receiver, `pair[T, U]` of `Box[T]`, as
+	     with the official compiler: those of the receiver must be its
+	     own, and the others are the method's.  */
+	  if (f->decl && targs.size () > f->generic_params.size ()
+	      && targs.size () == f->decl->generic_params.size ()
+	      && !f->subst.empty ())
+	    {
+	      std::map<std::string, VType *> named;
+	      for (size_t k = 0; k < targs.size (); k++)
+		named[f->decl->generic_params[k]] = targs[k];
+	      bool ok = true;
+	      for (auto &nt : named)
+		{
+		  auto it = f->subst.find (nt.first);
+		  if (it != f->subst.end () && it->second && nt.second
+		      && unalias (it->second) != unalias (nt.second))
+		    {
+		      error_at (loc, "type argument %qs of %qs is not %qs, the "
+				"one of its receiver", nt.second->name.c_str (),
+				f->name.c_str (), it->second->name.c_str ());
+		      ok = false;
+		    }
+		}
+	      if (!ok)
+		return error_value ();
+	      std::vector<VType *> own;
+	      for (auto &g : f->generic_params)
+		{
+		  auto it = named.find (g);
+		  own.push_back (it != named.end () ? it->second : nullptr);
+		}
+	      if (std::find (own.begin (), own.end (), nullptr) == own.end ())
+		targs = own;
+	    }
+	  /* Or those of the receiver and then the method's own,
+	     `inner.next[f64, f32](x)` of `next[S]` of `Inner[T]`, as with
+	     the official compiler.  */
+	  VType *ru = f->recv ? unalias (f->recv) : nullptr;
+	  while (ru && ru->kind == TK_PTR)
+	    ru = unalias (ru->elem);
+	  /* The receiver's type arguments: those of an instance, or those
+	     that the method of a template has for its parameters.  */
+	  std::vector<VType *> rargs;
+	  if (ru && ru->generic_of)
+	    rargs = ru->elems;
+	  else if (ru && ru->is_generic_template)
+	    for (auto &gp : ru->generic_params)
+	      {
+		auto it = f->subst.find (gp);
+		if (it == f->subst.end () || !it->second)
+		  {
+		    rargs.clear ();
+		    break;
+		  }
+		rargs.push_back (it->second);
+	      }
+	  if (!rargs.empty ()
+	      && targs.size () == rargs.size () + f->generic_params.size ()
+	      && targs.size () > f->generic_params.size ())
+	    {
+	      for (size_t k = 0; k < rargs.size (); k++)
+		if (unalias (targs[k]) != unalias (rargs[k]))
+		  {
+		    error_at (loc, "type argument %qs of %qs is not %qs, the "
+			      "one of its receiver", targs[k]->name.c_str (),
+			      f->name.c_str (), rargs[k]->name.c_str ());
+		    return error_value ();
+		  }
+	      targs.erase (targs.begin (), targs.begin () + rargs.size ());
+	    }
 	  /* Receiver generic arguments come first for methods.  */
 	  if (targs.size () < f->generic_params.size () && !f->subst.empty ())
 	    {
