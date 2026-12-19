@@ -7022,6 +7022,10 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		      return c;
 		    return heap_box (fc, c);
 		  }
+		/* `&SS('hi')` of a string under an alias of string: a copy on
+		   the heap, as with the official compiler.  */
+		if (avu->kind == TK_STRING && unalias (t) == avu)
+		  return heap_box (fc, Value (v.t, t));
 		if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
 		  return error_value ();
 		/* &Variant(p) of a reference P to a sum refers to the value of
