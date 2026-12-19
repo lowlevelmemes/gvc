@@ -2552,6 +2552,47 @@ shared_field_name_p (const std::string &name)
   return names.count (name) > 0;
 }
 
+static bool find_struct_field (VType *t, const std::string &name,
+			       std::vector<const FieldInfo *> &path);
+
+/* As expr_path, with the embedded structs that the fields that X selects
+   are promoted from named, as in `app.Service.entries` for `app.entries`,
+   so that a shared field has one name however it is written.  */
+
+bool
+shared_path (FnCtx &fc, Expr *x, std::string &out)
+{
+  x = strip_parens (x);
+  if (!x || x->kind != E_SELECTOR)
+    return expr_path (x, out);
+  std::string base;
+  if (!shared_path (fc, x->a, base))
+    return false;
+  VType *ot = expr_static_type (fc, x->a);
+  while (ot && unalias (ot)->kind == TK_PTR)
+    ot = unalias (ot)->elem;
+  std::vector<const FieldInfo *> path;
+  if (ot && find_struct_field (ot, x->name, path))
+    for (size_t i = 0; i + 1 < path.size (); i++)
+      base += "." + path[i]->name;
+  out = base + "." + x->name;
+  return true;
+}
+
+/* Whether the selector X is of a field that an embedded struct promotes,
+   which the official compiler does not lock under that name.  */
+
+bool
+promoted_field_p (FnCtx &fc, Expr *x)
+{
+  x = strip_parens (x);
+  std::string plain, whole;
+  return x && x->kind == E_SELECTOR && expr_path (x, plain)
+	 && shared_path (fc, x, whole)
+	 && std::count (whole.begin (), whole.end (), '.')
+	    != std::count (plain.begin (), plain.end (), '.');
+}
+
 /* Whether X is a shared map, or array (see below), that nothing has
    locked: a variable, a global, or a field of one.  Sets *BLK to its
    shared block pointer and *NAME to how lock blocks name it.  */
@@ -2566,7 +2607,8 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       || (x->kind == E_SELECTOR && !shared_field_name_p (x->name)))
     return false;
   std::string path;
-  if (!expr_path (x, path) || path[0] == '*' || locked_shared (fc, path))
+  if (!shared_path (fc, x, path) || path[0] == '*'
+      || locked_shared (fc, path))
     return false;
   Expr *root = x;
   while (root->kind != E_IDENT)
@@ -2591,13 +2633,12 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       VType *ot = expr_static_type (fc, x->a);
       while (ot && unalias (ot)->kind == TK_PTR)
 	ot = unalias (ot)->elem;
-      VType *st = ot ? unalias (ot) : nullptr;
-      if (!st || st->kind != TK_STRUCT || !st->st)
+      /* Also one that an embedded struct promotes.  */
+      std::vector<const FieldInfo *> fp;
+      if (!ot || !find_struct_field (ot, x->name, fp)
+	  || unalias (fp.back ()->type)->kind != TK_SHARED)
 	return false;
-      resolve_struct (st);
-      for (auto &f : st->st->fields)
-	if (f.name == x->name && unalias (f.type)->kind == TK_SHARED)
-	  t = unalias (f.type)->elem;
+      t = unalias (fp.back ()->type)->elem;
     }
   /* As with the official compiler, single operations on a shared array
      lock it by themselves too, in the strictly conforming mode; V's
@@ -2624,7 +2665,7 @@ shared_field_value (FnCtx &fc, Expr *e, Value f)
     return f;
   VType *et = unalias (f.type)->elem;
   std::string path;
-  if (!expr_path (e, path))
+  if (!shared_path (fc, e, path))
     path = e->kind == E_INDEX ? expr_to_string (e) : e->name;
   if (tree p = locked_shared (fc, path))
     {

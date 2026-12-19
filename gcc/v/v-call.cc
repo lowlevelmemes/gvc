@@ -1158,7 +1158,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      /* Pass the shared block pointer.  */
 	      tree blk;
 	      std::string sname;
-	      if (shared_block (fc, a, &blk, &sname))
+	      if (shared_block (fc, a, &blk, &sname)
+		  && !promoted_field_p (fc, a))
 		{
 		  vec_safe_push (av, blk);
 		  continue;

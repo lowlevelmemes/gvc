@@ -2599,21 +2599,17 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 	return false;
       while (unalias (obj.type)->kind == TK_PTR)
 	obj = deref (obj);
-      VType *t = unalias (obj.type);
-      if (t->kind == TK_STRUCT)
+      if (unalias (obj.type)->kind == TK_STRUCT)
 	{
-	  resolve_struct (t);
-	  for (auto &f : t->st->fields)
-	    if (f.name == x->name && unalias (f.type)->kind == TK_SHARED)
-	      {
-		complete_struct (t);
-		*blk = build3 (COMPONENT_REF, TREE_TYPE (f.field), obj.t,
-			       f.field, NULL_TREE);
-		expr_path (x, *name);
-		if (type)
-		  *type = f.type;
-		return true;
-	      }
+	  Value f = field_access (fc, obj, x->name, x->loc, true);
+	  if (f.ok () && unalias (f.type)->kind == TK_SHARED)
+	    {
+	      *blk = f.t;
+	      shared_path (fc, x, *name);
+	      if (type)
+		*type = f.type;
+	      return true;
+	    }
 	}
     }
   /* A shared field that a reflection loop gives, `val.$(field.name)`.  */
@@ -2711,6 +2707,13 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
 	  {
 	    error_at (x->loc, "%qs is not a shared variable",
 		      expr_to_string (x).c_str ());
+	    continue;
+	  }
+	if (promoted_field_p (fc, x))
+	  {
+	    /* As with the official compiler.  */
+	    error_at (x->loc, "%qs is a field of an embedded struct; lock it "
+		      "as %qs", expr_to_string (x).c_str (), name.c_str ());
 	    continue;
 	  }
 	Locked l;
