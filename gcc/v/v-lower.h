@@ -696,6 +696,9 @@ bool zero_struct_null_field (VType *u, std::string *field, const char **kind);
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);
 
+/* The value of the local variable LV (v-expr.cc).  */
+Value local_value (FnCtx &fc, LocalVar *lv);
+
 /* The C rules of the scalars of translated files (v-ctrans.cc).  */
 bool translated_code (FnCtx &fc);
 bool c_scalar (VType *t);

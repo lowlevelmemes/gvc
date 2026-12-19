@@ -2623,7 +2623,7 @@ refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what)
   return true;
 }
 
-static Value
+Value
 local_value (FnCtx &fc, LocalVar *lv)
 {
   lv->used = true;
@@ -4072,8 +4072,15 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       if (is_type_expr (fc, a, &t) && t)
 	return lower_type_member (fc, t, e);
     }
-  /* `x.y.z` on values.  */
-  Value obj = lower_expr (fc, a);
+  /* `x.y.z` on values; a shared field that a lock block locks, `lock
+     x.f`, is reached through the shared struct X that holds it, as with
+     the official compiler.  */
+  Value obj;
+  LocalVar *slv = a->kind == E_IDENT ? fc.lookup_var (a->name) : nullptr;
+  if (slv && slv->is_shared && locked_shared (fc, a->name + "." + e->name))
+    obj = apply_smartcast (fc, a, local_value (fc, slv));
+  else
+    obj = lower_expr (fc, a);
   if (!obj.ok ())
     return obj;
   /* The subject of a match branch of several variants.  */
@@ -5113,7 +5120,17 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	  }
 	bool saved_fw = fc.field_write;
 	fc.field_write = !fc.lvalue_for_read;
-	Value obj = lower_lvalue (fc, e->a);
+	Value obj;
+	/* A shared field that a lock block locks, `lock x.f`, is reached
+	   through the shared struct X that holds it, as with the official
+	   compiler.  */
+	LocalVar *slv = e->a->kind == E_IDENT ? fc.lookup_var (e->a->name)
+			: nullptr;
+	if (slv && slv->is_shared
+	    && locked_shared (fc, e->a->name + "." + e->name))
+	  obj = apply_smartcast (fc, e->a, local_value (fc, slv));
+	else
+	  obj = lower_lvalue (fc, e->a);
 	fc.field_write = saved_fw;
 	if (!obj.ok ())
 	  return obj;

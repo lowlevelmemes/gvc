@@ -2565,7 +2565,12 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
     }
   if (x->kind == E_SELECTOR)
     {
-      Value obj = lower_lvalue (fc, x->a);
+      /* A shared field of a shared struct is reached to be locked
+	 without the struct's lock, as with the official compiler.  */
+      LocalVar *slv = x->a->kind == E_IDENT ? fc.lookup_var (x->a->name)
+		      : nullptr;
+      Value obj = slv && slv->is_shared ? local_value (fc, slv)
+		  : lower_lvalue (fc, x->a);
       if (!obj.ok ())
 	return false;
       while (unalias (obj.type)->kind == TK_PTR)
