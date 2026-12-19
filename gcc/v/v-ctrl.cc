@@ -3075,6 +3075,22 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
   v = default_literal (v);
   VType *t = v.type;
   VType *u = unalias (t);
+  /* The official compiler takes a reference to a struct variable within it
+     for circular where the variable itself prints.  */
+  FnInfo *own;
+  if (flag_v_strictly_conforming && v.lvalue && v.src && !fc.discard
+      && u->kind == TK_STRUCT && !has_custom_str (t, &own))
+    {
+      tree a = save_to_tmp (fc, str_guard_key (addr_of (fc, v), t));
+      fc.add (build_call_n (rt ("__v_str_enter"), 1, a));
+      Value w = v;
+      w.src = nullptr;
+      w = to_string (fc, w, loc, quote, indent);
+      if (w.ok ())
+	w.t = save_to_tmp (fc, w.t);
+      fc.add (build_call_n (rt ("__v_str_leave"), 1, a));
+      return w;
+    }
   /* In a branch of several variants of a sum, the value prints as the
      variant that it holds, as with the official compiler.  */
   std::string vpath;

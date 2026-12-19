@@ -1,0 +1,23 @@
+&Option(&nil)
+&Option(&nil)
+&Option(&nil)
+&Option(&nil)
+&Option(Pt{
+    x: 3
+})
+&Option(Pt{
+    x: 3
+})
+&Option(&nil)
+&Option(&nil)
+&Option(&nil)
+H{
+    p: &Option(none)
+}
+[&Option(&nil), &Option(Pt{
+    x: 4
+})]
+&Option(&nil)
+&Option(&nil)
+&Option(&nil)
+Option(none)

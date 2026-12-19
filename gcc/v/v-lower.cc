@@ -7258,6 +7258,9 @@ emit_pending ()
 	  j ();
 	  continue;
 	}
+      /* What may queue more.  */
+      if (emit_boxed_iface_str ())
+	continue;
       break;
     }
 }

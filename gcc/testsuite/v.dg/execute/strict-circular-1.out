@@ -1,0 +1,24 @@
+&Deep{
+    value: 0
+    next: &Deep{
+        value: 1
+        next: &<circular>
+    }
+}
+&Deep{
+    value: 0
+    next: &Deep{
+        value: 1
+        next: &<circular>
+    }
+}
+[Any(2), Any([Any(1)])]
+[Any(5), <circular>]
+Wrap{
+    v: Any(Wrap{
+        v: Any(3)
+        a: [Any(4)]
+    })
+    a: [Any([Any(6)])]
+}
+{'x': Any({'y': Any(7)})}

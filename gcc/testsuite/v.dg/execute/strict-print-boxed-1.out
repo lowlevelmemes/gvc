@@ -1,0 +1,110 @@
+Box{
+    a: Any(Inner{
+        x: 1
+        t: Text(q)
+    })
+    b: Any('hi')
+    n: Num(5)
+    t: Text(tt)
+    s: 'ss'
+    is: Ints([1, 2])
+    su: Sum('x')
+    h: Hue(green)
+    i: Inner{
+        x: 2
+        t: Text(w)
+    }
+    ia: InnerAlias(Inner{
+    x: 3
+    t: Text(e)
+})
+    r: &Inner{
+        x: 4
+        t: Text(r)
+    }
+    o: Option(7)
+    on: Option(none)
+    oa: Option(Num(8))
+    arr: [Any(1), Any('two')]
+    m: {'k': Any(3)}
+    ms: {'z': 9}
+    ss: [Sum(1), Sum('s')]
+    f: 1.5
+    c: c
+    fx: [1, 2]
+    fnn: fn (int) int
+}
+-----
+Box{
+    a: Inner{
+        x: 1
+        t: 'q'
+    }
+    b: hi
+    n: 5
+    t: 'tt'
+    s: 'ss'
+    is: [1, 2]
+    su: Sum(x)
+    h: green
+    i: Inner{
+        x: 2
+        t: 'w'
+    }
+    ia: Inner{
+        x: 3
+        t: 'e'
+    }
+    r: Inner{
+        x: 4
+        t: 'r'
+    }
+    o: Option(7)
+    on: Option(none)
+    oa: Option(8)
+    arr: [1, two]
+    m: {'k': 3}
+    ms: {'z': 9}
+    ss: [Sum(1), Sum(s)]
+    f: 1.5
+    c: `c`
+    fx: [1, 2]
+    fnn: fn (int) int
+}
+-----
+Any(Box{
+    a: Any(Inner{
+        x: 1
+        t: Text(q)
+    })
+    b: Any('hi')
+    n: Num(5)
+    t: Text(tt)
+    s: 'ss'
+    is: Ints([1, 2])
+    su: Sum('x')
+    h: Hue(green)
+    i: Inner{
+        x: 2
+        t: Text(w)
+    }
+    ia: InnerAlias(Inner{
+    x: 3
+    t: Text(e)
+})
+    r: &Inner{
+        x: 4
+        t: Text(r)
+    }
+    o: Option(7)
+    on: Option(none)
+    oa: Option(Num(8))
+    arr: [Any(1), Any('two')]
+    m: {'k': Any(3)}
+    ms: {'z': 9}
+    ss: [Sum(1), Sum('s')]
+    f: 1.5
+    c: c
+    fx: [1, 2]
+    fnn: fn (int) int
+})

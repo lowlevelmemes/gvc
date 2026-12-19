@@ -1,0 +1,8 @@
+Outer{
+    child: Child{
+        value: 7
+    }
+    ref: &Child{
+        value: 7
+    }
+}

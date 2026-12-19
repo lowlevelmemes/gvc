@@ -321,7 +321,14 @@ auto_str_thunk (VType *c)
     Value v (build_simple_mem_ref (fold_convert
 				   (build_pointer_type (gcc_type (c)), p)), c);
     v.lvalue = true;
-    Value s = to_string (fc, v, UNKNOWN_LOCATION, false, 0);
+    VType *u = unalias (c);
+    Value s = flag_v_strictly_conforming
+	      && (u->kind == TK_STRUCT || u->kind == TK_ARRAY
+		  || u->kind == TK_MAP || u->kind == TK_SUM
+		  || u->kind == TK_FIXED)
+	      ? Value (build_call_n (str_fn_decl (c, true), 2, v.t,
+				     integer_zero_node), bt.string)
+	      : to_string (fc, v, UNKNOWN_LOCATION, false, 0);
     if (s.ok ())
       fc.add (build_return (fc, s.t));
     tree body = fc.pop_stmts ();
@@ -999,6 +1006,29 @@ has_custom_str (VType *t, FnInfo **out)
 }
 
 static std::map<VType *, tree> str_fns;
+
+/* The strictly conforming mode's str() of what an interface that declares
+   it holds, for types without one, which prints as the official compiler
+   has it do, unlike values elsewhere: without the names of aliases and
+   interfaces, and without `&`.  */
+static std::map<VType *, tree> boxed_str_fns;
+
+/* The function that prints so what an interface holds.  */
+static tree boxed_iface_fn;
+static bool boxed_iface_emitted;
+
+static tree
+boxed_iface_str_decl ()
+{
+  if (!boxed_iface_fn)
+    boxed_iface_fn
+      = new_function ("__v_boxed_iface_str",
+		      build_function_type_list (gcc_string_type (),
+						ptr_type_node, ptr_type_node,
+						integer_type_node, NULL_TREE),
+		      false, false);
+  return boxed_iface_fn;
+}
 static std::map<VType *, tree> eq_fns;
 static std::map<VType *, tree> enum_fns;
 
@@ -1008,12 +1038,33 @@ cat (tree a, tree b)
   return build_call_n (rt ("__v_string_concat"), 2, a, b);
 }
 
+/* What stands for the reference P to a T among the references that are being
+   printed.  The official compiler tells a struct from its first field,
+   which has the same address, by the type.  */
+
+tree
+str_guard_key (tree p, VType *t)
+{
+  p = fold_convert (ptr_type_node, p);
+  if (!flag_v_strictly_conforming || POINTER_SIZE != 64)
+    return p;
+  unsigned HOST_WIDE_INT h = 0;
+  for (char c : unalias (t)->cname)
+    h = h * 31 + (unsigned char) c;
+  h = (h & 0x7fff) << 48;
+  tree it = long_long_unsigned_type_node;
+  return fold_convert (ptr_type_node,
+		       build2 (BIT_XOR_EXPR, it, fold_convert (it, p),
+			       build_int_cstu (it, h)));
+}
+
 /* Emit a function body generator for a function DECL with parameters
    (T x, int indent) returning string.  */
 
 static void
-gen_str_body (tree decl, VType *t)
+gen_str_body (tree decl, VType *t, bool boxed)
 {
+  bool strict = flag_v_strictly_conforming;
   current_function_decl = decl;
   allocate_struct_function (decl, false);
   tree px = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("x"),
@@ -1071,7 +1122,7 @@ gen_str_body (tree decl, VType *t)
     FnInfo *custom;
     if (nested && !has_custom_str (v.type, &custom))
       {
-	tree fn = str_fn_decl (v.type);
+	tree fn = str_fn_decl (v.type, boxed);
 	return build_call_n (fn, 2, v.t, ind);
       }
     /* A voidptr inside another value is its address without 0x.  */
@@ -1100,7 +1151,8 @@ gen_str_body (tree decl, VType *t)
 	return cat (cat (cat (cat (s, closed), build_v_string ("\n")), in0),
 		    build_v_string ("}"));
       }
-    bool q = eu->kind == TK_INT && eu->is_rune ? quote_rune : quote_string;
+    bool q = eu->kind == TK_INT && eu->is_rune ? quote_rune || boxed
+						 : quote_string;
     Value s = to_string (fc, v, UNKNOWN_LOCATION, q, 0);
     return s.ok () ? s.t : build_v_string ("?");
   };
@@ -1114,7 +1166,7 @@ gen_str_body (tree decl, VType *t)
     VType *pu = unalias (v.type);
     if (pu->kind == TK_IFACE && pu != unalias (bt.ierror)
 	&& iface_declares_str (pu))
-      return build_call_n (str_fn_decl (v.type), 2, v.t, pi);
+      return build_call_n (str_fn_decl (v.type, boxed), 2, v.t, pi);
     return elem_str (v, false, false);
   };
   /* An element of an array or a map, where, as with the official
@@ -1162,8 +1214,8 @@ gen_str_body (tree decl, VType *t)
     {
       Value b (px, u);
       b.lvalue = true;
-      tree inner = elem_str_at (b, pi, true, false);
-      set (alias_wraps (t) ? wrap (t->name, inner) : inner);
+      tree inner = elem_str_at (b, pi, true, boxed);
+      set (alias_wraps (t) && !boxed ? wrap (t->name, inner) : inner);
       fc.add (build_return (fc, res));
       tree body = fc.pop_stmts ();
       finish_function (decl, body, fc.vars);
@@ -1180,17 +1232,37 @@ gen_str_body (tree decl, VType *t)
 	std::string head = t->name == "struct" || t->name == "union"
 			   ? t->name + " {" : t->name + "{";
 	/* The members of a union are not read: which holds the value is
-	   not known.  */
-	if (u->st->fields.empty () || u->st->is_union)
+	   not known.  The official compiler reads them all.  */
+	if (u->st->fields.empty () || (u->st->is_union && !strict))
 	  {
 	    set (build_v_string (head + "}"));
 	    break;
 	  }
+	/* The official compiler prints a struct type within itself once, and
+	   further in as circular, also where it is not.  */
+	tree depth = NULL_TREE;
+	if (strict && !boxed)
+	  {
+	    depth = build_decl (UNKNOWN_LOCATION, VAR_DECL,
+				get_identifier ("depth"), integer_type_node);
+	    TREE_STATIC (depth) = 1;
+	    TREE_USED (depth) = 1;
+	    DECL_CONTEXT (depth) = decl;
+	    DECL_ARTIFICIAL (depth) = 1;
+	    set_decl_tls_model (depth, decl_default_tls_model (depth));
+	    fc.vars.push_back (depth);
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (GE_EXPR, boolean_type_node, depth,
+				    build_int_cst (integer_type_node, 2)),
+			    build_return (fc, build_v_string ("<circular>")),
+			    build_empty_stmt (UNKNOWN_LOCATION)));
+	    fc.add (build2 (MODIFY_EXPR, integer_type_node, depth,
+			    build2 (PLUS_EXPR, integer_type_node, depth,
+				    integer_one_node)));
+	  }
 	set (build_v_string (head + "\n"));
 	for (auto &fi : u->st->fields)
 	  {
-	    if (u->st->is_union)
-	      continue;
 	    /* Fields marked @[str: skip] are left out.  */
 	    bool skip = false;
 	    if (fi.attrs)
@@ -1243,6 +1315,42 @@ gen_str_body (tree decl, VType *t)
 	       and the value of such a field, also inside an option or a
 	       reference, is indented as the struct itself is.  */
 	    VType *ft = fi.type;
+	    /* An interface of a union that does not hold one.  */
+	    if (u->st->is_union && unalias (ft)->kind == TK_IFACE)
+	      {
+		append (build3 (COND_EXPR, gcc_string_type (),
+				build2 (EQ_EXPR, boolean_type_node,
+					component (fv.t, "_itab"),
+					null_pointer_node),
+				build_v_string (boxed ? ft->name + "{}"
+						: "unknown interface value"),
+				elem_str (fv, true, false)));
+		append (build_v_string ("\n"));
+		continue;
+	      }
+	    /* An option of a reference that is none: &Option(&nil) elsewhere
+	       with the official compiler.  */
+	    if (strict && unalias (ft)->kind == TK_OPTION
+		&& unalias (unalias (ft)->elem)->kind == TK_PTR)
+	      {
+		append (build3 (COND_EXPR, gcc_string_type (),
+				build2 (NE_EXPR, boolean_type_node,
+					component (fv.t, "state"),
+					build_zero_cst
+					  (unsigned_char_type_node)),
+				build_v_string ("&Option(none)"),
+				elem_str (fv, true, false)));
+		append (build_v_string ("\n"));
+		continue;
+	      }
+	    if (boxed)
+	      {
+		Value bv (fv.t, unalias (ft));
+		bv.lvalue = true;
+		append (elem_str (bv, unalias (ft)->kind != TK_FIXED));
+		append (build_v_string ("\n"));
+		continue;
+	      }
 	    VType *inner_t = ft;
 	    while (inner_t && (inner_t->kind == TK_PTR
 			       || inner_t->kind == TK_OPTION
@@ -1266,11 +1374,28 @@ gen_str_body (tree decl, VType *t)
 	  }
 	append (ind0);
 	append (build_v_string ("}"));
+	if (depth)
+	  fc.add (build2 (MODIFY_EXPR, integer_type_node, depth,
+			  build2 (MINUS_EXPR, integer_type_node, depth,
+				  integer_one_node)));
 	break;
       }
     case TK_ARRAY:
     case TK_FIXED:
       {
+	/* The official compiler prints an array of interfaces that is an
+	   element of its own as circular, though the element is the array as
+	   it was then (see TK_IFACE).  */
+	tree entered = NULL_TREE, edata = NULL_TREE;
+	if (strict && u->kind == TK_ARRAY
+	    && unalias (u->elem)->kind == TK_IFACE)
+	  {
+	    edata = save_to_tmp (fc, fold_convert (ptr_type_node,
+						   arr_field (px, "data")));
+	    entered = fc.tmp (integer_type_node);
+	    fc.add (build2 (MODIFY_EXPR, integer_type_node, entered,
+			    build_call_n (rt ("__v_str_enter"), 1, edata)));
+	  }
 	set (build_v_string ("["));
 	tree idx = fc.make_var (v_int_type (), "i");
 	fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
@@ -1315,6 +1440,12 @@ gen_str_body (tree decl, VType *t)
 	fc.add (build1 (GOTO_EXPR, void_type_node, top));
 	fc.add (build1 (LABEL_EXPR, void_type_node, brk));
 	append (build_v_string ("]"));
+	if (entered)
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node, entered,
+				  integer_zero_node),
+			  build_call_n (rt ("__v_str_leave"), 1, edata),
+			  build_empty_stmt (UNKNOWN_LOCATION)));
 	break;
       }
     case TK_MAP:
@@ -1387,10 +1518,10 @@ gen_str_body (tree decl, VType *t)
 	  /* What it refers to as an element: quoted strings, &42.  */
 	  inner = elem_str_at (d, pi);
 	/* A reference already being printed is a cycle.  */
-	tree vp = fold_convert (ptr_type_node, px);
+	tree vp = str_guard_key (px, e);
 	fc.push_stmts ();
 	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res,
-			cat (build_v_string ("&"), inner)));
+			boxed ? inner : cat (build_v_string ("&"), inner)));
 	fc.add (build_call_n (rt ("__v_str_leave"), 1, vp));
 	tree print = fc.pop_stmts ();
 	fc.add (build3 (COND_EXPR, void_type_node,
@@ -1435,7 +1566,9 @@ gen_str_body (tree decl, VType *t)
 		pv.lvalue = true;
 		tree inner;
 		VType *vb = unalias (vs[i]);
-		if (named || vs[i]->kind != TK_ALIAS)
+		if (boxed)
+		  inner = elem_str_at (pv, pi, true, false);
+		else if (named || vs[i]->kind != TK_ALIAS)
 		  inner = elem_str (pv);
 		else
 		  {
@@ -1477,7 +1610,11 @@ gen_str_body (tree decl, VType *t)
 	tree call = build_call_n (fold_convert (build_pointer_type (ft), sf), 2,
 				  component (px, "_object"), pi);
 	tree inner = call;
-	if (t != bt.ierror)
+	if (boxed)
+	  inner = build_call_n (boxed_iface_str_decl (), 3,
+				fold_convert (ptr_type_node, ti),
+				component (px, "_object"), pi);
+	else if (t != bt.ierror)
 	  inner = cat (cat (build_v_string (t->name + "("), call),
 		       build_v_string (")"));
 	/* An object already being printed is a cycle, which the official
@@ -1495,6 +1632,45 @@ gen_str_body (tree decl, VType *t)
 			       build2 (MODIFY_EXPR, TREE_TYPE (res), res,
 				       build_v_string ("<circular>")),
 			       print);
+	if (strict)
+	  {
+	    /* What holds an array that is being printed, by its elements.  */
+	    VType *self = array_of (t);
+	    tree sp = build_pointer_type (gcc_type (self));
+	    tree data = fold_convert
+			  (ptr_type_node,
+			   arr_field (build_simple_mem_ref
+					(fold_convert (sp, component
+							     (px, "_object"))),
+				      "data"));
+	    tree inside = fc.tmp (boolean_type_node);
+	    fc.push_stmts ();
+	    tree sd = save_to_tmp (fc, data);
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (NE_EXPR, boolean_type_node,
+				    build_call_n (rt ("__v_str_enter"), 1, sd),
+				    integer_zero_node),
+			    build2 (MODIFY_EXPR, boolean_type_node, inside,
+				    boolean_true_node),
+			    build_call_n (rt ("__v_str_leave"), 1, sd)));
+	    tree look = fc.pop_stmts ();
+	    tree print_it = guarded;
+	    fc.push_stmts ();
+	    fc.add (build2 (MODIFY_EXPR, boolean_type_node, inside,
+			    boolean_false_node));
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node,
+				    fold_convert (ptr_type_node, ti),
+				    fold_convert (ptr_type_node,
+						  build_fold_addr_expr
+						    (typeinfo_decl (self)))),
+			    look, build_empty_stmt (UNKNOWN_LOCATION)));
+	    fc.add (build3 (COND_EXPR, void_type_node, inside,
+			    build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				    build_v_string ("<circular>")),
+			    print_it));
+	    guarded = fc.pop_stmts ();
+	  }
 	fc.add (build3 (COND_EXPR, void_type_node,
 			build2 (EQ_EXPR, boolean_type_node, itab,
 				null_pointer_node),
@@ -1518,8 +1694,9 @@ gen_str_body (tree decl, VType *t)
 	       alias alone prints as its value.  */
 	    Value d (component (px, "data"), unalias (u->elem));
 	    d.lvalue = true;
-	    set (wrap (kind, wrap (u->elem->name,
-				   elem_str_at (d, pi, false, false))));
+	    set (wrap (kind, boxed ? elem_str_at (d, pi, false, true)
+			     : wrap (u->elem->name,
+				     elem_str_at (d, pi, false, false))));
 	  }
 	else if (u->kind == TK_OPTION && unalias (u->elem)->kind == TK_PTR)
 	  {
@@ -1528,7 +1705,7 @@ gen_str_body (tree decl, VType *t)
 	    Value d (build_simple_mem_ref (p), unalias (u->elem)->elem);
 	    d.lvalue = true;
 	    /* A reference already being printed is a cycle.  */
-	    tree vp = fold_convert (ptr_type_node, p);
+	    tree vp = str_guard_key (p, unalias (u->elem)->elem);
 	    fc.push_stmts ();
 	    set (cat (cat (build_v_string ("&Option("), payload_str (d)),
 		      build_v_string (")")));
@@ -1568,8 +1745,9 @@ gen_str_body (tree decl, VType *t)
 		      build_v_string (")")));
 	  }
 	else
-	  set (build_v_string (unalias (u->elem)->kind == TK_PTR
-			       ? "&Option(none)" : "Option(none)"));
+	  set (build_v_string (unalias (u->elem)->kind != TK_PTR
+			       ? "Option(none)"
+			       : strict ? "&Option(&nil)" : "&Option(none)"));
 	tree nob = fc.pop_stmts ();
 	fc.add (build3 (COND_EXPR, void_type_node, ok, okb, nob));
 	break;
@@ -1601,18 +1779,104 @@ gen_str_body (tree decl, VType *t)
   finish_function (decl, body, fc.vars);
 }
 
+/* The function that converts a T to a string, with BOXED as boxed_str_fns
+   has it.  The strictly conforming mode prints some values otherwise than
+   other modules of the program may, so its functions are local.  */
+
 tree
-str_fn_decl (VType *t)
+str_fn_decl (VType *t, bool boxed)
 {
-  auto it = str_fns.find (t);
-  if (it != str_fns.end ())
+  auto &fns = boxed ? boxed_str_fns : str_fns;
+  auto it = fns.find (t);
+  if (it != fns.end ())
     return it->second;
   tree ft = build_function_type_list (gcc_string_type (), gcc_type (t),
 				      integer_type_node, NULL_TREE);
-  tree decl = new_function ("__v_str_" + sanitize (t->cname), ft, true);
-  str_fns[t] = decl;
-  queue_job ([=] () { gen_str_body (decl, t); });
+  bool strict = flag_v_strictly_conforming;
+  tree decl = new_function ((boxed ? "__v_boxed_str_" : "__v_str_")
+			    + sanitize (t->cname), ft, !strict, !strict);
+  fns[t] = decl;
+  queue_job ([=] () { gen_str_body (decl, t, boxed); });
   return decl;
+}
+
+/* Once nothing else is left to emit, emit the function that prints what an
+   interface holds as boxed_str_fns has it, for the types that the module
+   puts in interfaces; others print as they do elsewhere.  Return whether
+   it did.  */
+
+bool
+emit_boxed_iface_str ()
+{
+  if (!boxed_iface_fn || boxed_iface_emitted)
+    return false;
+  boxed_iface_emitted = true;
+  tree decl = boxed_iface_fn;
+  current_function_decl = decl;
+  allocate_struct_function (decl, false);
+  tree parms[3];
+  static const char *const names[] = { "ti", "obj", "indent" };
+  for (int i = 0; i < 3; i++)
+    {
+      tree pt = i < 2 ? ptr_type_node : integer_type_node;
+      parms[i] = build_decl (UNKNOWN_LOCATION, PARM_DECL,
+			     get_identifier (names[i]), pt);
+      DECL_ARG_TYPE (parms[i]) = pt;
+      DECL_CONTEXT (parms[i]) = decl;
+      if (i)
+	DECL_CHAIN (parms[i - 1]) = parms[i];
+    }
+  DECL_ARGUMENTS (decl) = parms[0];
+  FnCtx fc;
+  fc.fndecl = decl;
+  fc.push_scope ();
+  fc.push_stmts ();
+  std::map<std::string, VType *> types;
+  for (auto &kv : typeinfos)
+    if (unalias (kv.first)->kind != TK_IFACE)
+      types[kv.first->cname] = kv.first;
+  for (auto &kv : types)
+    {
+      VType *t = kv.second, *u = unalias (t);
+      fc.push_stmts ();
+      Value v (build_simple_mem_ref (fold_convert
+				     (build_pointer_type (gcc_type (t)),
+				      parms[1])), t);
+      v.lvalue = true;
+      FnInfo *custom = nullptr;
+      bool has = has_custom_str (t, &custom);
+      if (has && custom && custom->decl
+	  && find_attr (custom->decl->attrs, "unsafe"))
+	has = false;
+      bool aggregate = u->kind == TK_STRUCT || u->kind == TK_ARRAY
+		       || u->kind == TK_MAP || u->kind == TK_SUM
+		       || u->kind == TK_FIXED || u->kind == TK_OPTION;
+      Value s = !has && aggregate
+		? Value (build_call_n (str_fn_decl (t, true), 2, v.t,
+				       parms[2]), bt.string)
+		: to_string (fc, v, UNKNOWN_LOCATION, false, 0);
+      if (s.ok ())
+	fc.add (build_return (fc, s.t));
+      tree body = fc.pop_stmts ();
+      if (s.ok ())
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (EQ_EXPR, boolean_type_node, parms[0],
+				fold_convert (ptr_type_node,
+					      build_fold_addr_expr
+						(typeinfo_decl (t)))),
+			body, build_empty_stmt (UNKNOWN_LOCATION)));
+    }
+  tree ti = fold_convert (build_pointer_type (typeinfo_type ()), parms[0]);
+  tree ft = build_function_type_list (gcc_string_type (), ptr_type_node,
+				      integer_type_node, NULL_TREE);
+  fc.add (build_return (fc, build_call_n
+			(fold_convert (build_pointer_type (ft),
+				       component (build_simple_mem_ref (ti),
+						  "str")), 2,
+			 parms[1], parms[2])));
+  tree body = fc.pop_stmts ();
+  finish_function (decl, body, fc.vars);
+  return true;
 }
 
 tree

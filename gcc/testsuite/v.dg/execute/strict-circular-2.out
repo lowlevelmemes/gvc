@@ -1,0 +1,9 @@
+Link{
+    next: &<circular>
+}
+Link{
+    next: &<circular>
+}
+&Link{
+    next: &nil
+}
