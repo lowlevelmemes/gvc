@@ -2496,7 +2496,12 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  Expr fake;
 	  fake.kind = E_STRUCT_INIT;
 	  fake.loc = e->loc;
+	  /* As V's documentation has it, also without the fields that are
+	     required.  */
+	  bool saved = fc.type_zero;
+	  fc.type_zero = true;
 	  z = lower_struct_init (fc, &fake, t);
+	  fc.type_zero = saved;
 	}
       else
 	z = zero_val (t);

@@ -4304,7 +4304,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  /* Not in the default that the compiler gives a value, of a
 	     missing map key say.  */
-	  if (f.attrs && find_attr (*f.attrs, "required") && !fc.implicit_zero)
+	  if (f.attrs && find_attr (*f.attrs, "required") && !fc.implicit_zero
+	      && !fc.type_zero)
 	    error_at (e->loc, "field %<%s.%s%> must be initialized",
 		      t->name.c_str (), f.name.c_str ());
 	  /* As with the official compiler, a union literal that gives no

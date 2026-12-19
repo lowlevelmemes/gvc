@@ -262,6 +262,9 @@ public:
   /* Lowering the zero value of an array element or a global, made without
      a struct literal, whose null fields are reported as such.  */
   bool implicit_zero = false;
+  /* Lowering the value of `$zero(T)` or `$new(T)`, whose required fields are
+     not checked.  */
+  bool type_zero = false;
   /* Closures.  */
   tree static_chain = NULL_TREE;
   /* In an anonymous function, the locals of the functions around it
