@@ -3906,6 +3906,11 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
       resolve_fn (m);
       bool by_ref = m->recv_ptr && !m->recv_mut;
       VType *ur = m->recv ? unalias (m->recv) : nullptr;
+      /* A method whose receiver is a value is bound to a copy of what a
+	 reference refers to now, as with the official compiler.  */
+      if (!m->recv_ptr && !m->recv_shared && ur && ur->kind != TK_PTR)
+	while (unalias (obj.type)->kind == TK_PTR)
+	  obj = deref (obj);
       /* The official compiler takes the method of an instance of a generic
 	 struct as a value even so, referring to the receiver: one that
 	 cannot change is then the same as a copy of it, which is what it
