@@ -901,7 +901,12 @@ a zero value, but with @option{-fv-issue-compatible}.
 @code{os}.  Other modules of the official V library are not provided;
 modules that need a C compiler (@code{json2}, @code{net.http},
 @code{db.sqlite}@dots{}) and the ORM's @code{sql} blocks are not
-supported.
+supported.  @command{gvc} fills the tables of @code{v.reflection} for a
+program that is given that module of the official library.
+
+There is no counterpart of the arenas of the official compiler's
+@option{-prealloc}: the @code{prealloc_*} functions of @code{builtin} do
+nothing, and tell that no arena owns any memory.
 
 @section Features of the official compiler that are tools
 @cindex unsupported features
