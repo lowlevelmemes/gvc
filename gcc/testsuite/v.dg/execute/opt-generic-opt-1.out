@@ -1,0 +1,12 @@
+true
+OptBox[?int]{
+    v: Option(none)
+}
+true
+5
+OptBox[?int]{
+    v: Option(5)
+}
+5
+[Option(1), Option(none)]
+2

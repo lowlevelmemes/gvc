@@ -2398,7 +2398,14 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	return map_of (k, v);
       }
     case TR_OPTION:
-      return option_of (t->elem ? resolve_type (t->elem, ctx) : bt.void_);
+      {
+	VType *e = t->elem ? resolve_type (t->elem, ctx) : bt.void_;
+	/* `?T` of a type parameter T that is an option is that option, as
+	   with the official compiler: there are no options of options.  */
+	if (e && e->kind == TK_OPTION)
+	  return e;
+	return option_of (e);
+      }
     case TR_RESULT:
       return result_of (t->elem ? resolve_type (t->elem, ctx) : bt.void_);
     case TR_CHAN:
