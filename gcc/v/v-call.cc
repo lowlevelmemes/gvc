@@ -362,8 +362,12 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 	  /* A reference to a value of the parameter's type is passed as it
 	     is, as to other functions.  */
 	  VType *at = unalias (args[i].type);
-	  if (at->kind == TK_PTR
-	      && unalias (at->elem) == unalias (m.params[i]))
+	  if (args[i].mut_opt)
+	    vec_safe_push (av, fold_convert (build_pointer_type
+					       (gcc_type (m.params[i])),
+					     args[i].mut_opt));
+	  else if (at->kind == TK_PTR
+		   && unalias (at->elem) == unalias (m.params[i]))
 	    vec_safe_push (av, args[i].t);
 	  else if (unalias (m.params[i])->kind == TK_IFACE
 		   && at->kind != TK_IFACE)
@@ -837,6 +841,91 @@ later_args_change_state (std::vector<Expr *> &args, size_t from)
   return false;
 }
 
+/* What to pass for the `mut` argument A to a parameter of the option type
+   PT, which the function may keep, as KEPT tells: as with the official
+   compiler, an option that refers to the value that A is, or is a reference
+   to, or that the option A holds.  Return null after an error.  */
+
+static tree
+mut_option_arg (FnCtx &fc, Expr *a, VType *pt, bool kept)
+{
+  VType *ot = unalias (pt), *et = ot->elem, *eu = unalias (et);
+  Expr *ax = strip_parens (a);
+  auto option_p = [&] (VType *t) {
+    VType *u = unalias (t);
+    return u == ot || (u->kind == TK_OPTION && u->elem
+		       && unalias (u->elem) == eu);
+  };
+  auto refer = [&] (tree value, tree home) {
+    return mut_opt_address (fc, pt, value, home, kept);
+  };
+  bool amp = ax->kind == E_PREFIX && ax->op == T_AMP;
+  bool temp = amp || ax->kind == E_ARRAY_LIT || ax->kind == E_ARRAY_INIT
+	      || ax->kind == E_MAP_LIT || ax->kind == E_STRUCT_INIT
+	      || ax->kind == E_UNSAFE
+	      || (ax->kind == E_CALL && !first_last_call (ax));
+  Value v;
+  if (temp)
+    v = lower_expr (fc, ax, amp ? et : pt);
+  else
+    {
+      /* The option itself, where a condition narrows it.  */
+      std::string path;
+      const SmartCast *sc = expr_path (a, path) ? fc.find_cast (path)
+						: nullptr;
+      std::string saved = fc.uncast_path;
+      if (sc && option_p (sc->from))
+	fc.uncast_path = path;
+      v = is_slice_expr (a) ? lower_slice_view (fc, a) : lower_lvalue (fc, a);
+      fc.uncast_path = saved;
+    }
+  if (!v.ok ())
+    return NULL_TREE;
+  /* A parameter of the kind passes on what it refers to.  */
+  if (v.mut_opt)
+    return fold_convert (build_pointer_type (gcc_type (pt)), v.mut_opt);
+  VType *vu = unalias (v.type);
+  if (vu->kind == TK_PTR && vu->elem && option_p (vu->elem))
+    return refer (NULL_TREE, v.t);
+  if (vu->kind == TK_PTR && vu->elem && unalias (vu->elem) == eu)
+    return refer (v.t, NULL_TREE);
+  if (temp)
+    {
+      if (option_p (v.type))
+	return refer (NULL_TREE, heap_box (fc, v).t);
+      Value c = convert_to (fc, v, et, a->loc, "argument");
+      return c.ok () ? refer (heap_box (fc, c).t, NULL_TREE) : NULL_TREE;
+    }
+  if (!v.lvalue)
+    {
+      error_at (a->loc, "%<mut%> arguments must be variables");
+      return NULL_TREE;
+    }
+  if (!v.is_mut)
+    error_at (a->loc, "%qs is immutable, it cannot be passed as a %<mut%> "
+	      "argument", expr_to_string (a).c_str ());
+  tree addr = save_to_tmp (fc, addr_of (fc, v));
+  if (option_p (v.type))
+    return refer (NULL_TREE, addr);
+  if (vu == eu)
+    return refer (addr, NULL_TREE);
+  /* A value for an option of a reference to one.  */
+  if (eu->kind == TK_PTR && eu->elem && unalias (eu->elem) == vu)
+    return refer (heap_box (fc, Value (fold_convert (gcc_type (et), addr),
+				       et)).t, NULL_TREE);
+  /* An interface value that refers to the argument.  */
+  if (eu->kind == TK_IFACE && vu->kind != TK_IFACE)
+    {
+      Value r = vu->kind == TK_PTR || vu->kind == TK_VOIDPTR ? v
+		: Value (addr, ptr_to (v.type));
+      Value c = convert_to (fc, r, et, a->loc, "argument");
+      return c.ok () ? refer (heap_box (fc, c).t, NULL_TREE) : NULL_TREE;
+    }
+  error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
+	    v.type->name.c_str (), pt->name.c_str ());
+  return NULL_TREE;
+}
+
 /* Lower the arguments of a call to F, appending them to AV.  */
 
 static bool
@@ -1238,6 +1327,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 			"%s{....}%>",
 			(pt->kind == TK_PTR ? pt->elem : pt)->name.c_str ());
 	      ok = false;
+	      continue;
+	    }
+	  if (mut_opt_param_p (pt) && !f->is_c)
+	    {
+	      tree d = mut_option_arg (fc, a, pt,
+				       v_fn_may_keep_param (f, (int) i));
+	      if (d)
+		vec_safe_push (av, d);
+	      else
+		ok = false;
 	      continue;
 	    }
 	  /* So is the value of an unsafe block, as with the official
@@ -2496,7 +2595,11 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
     {
       if (f->param_mut[i])
 	{
-	  vec_safe_push (av, addr_of (fc, args[i]));
+	  vec_safe_push (av, args[i].mut_opt
+			     ? fold_convert (build_pointer_type
+					       (gcc_type (f->params[i])),
+					     args[i].mut_opt)
+			     : addr_of (fc, args[i]));
 	  continue;
 	}
       Value c = convert_to (fc, args[i], f->params[i], loc, "argument");
@@ -2824,8 +2927,39 @@ lower_builtin_fn (FnCtx &fc, Expr *e, const std::string &name, bool *handled)
   return error_value ();
 }
 
+static Value lower_call_1 (FnCtx &fc, Expr *e, VType *expected);
+
+/* Lower the call E, and after it, what its `mut` arguments that are
+   options get (see mut_opt_address).  */
+
 Value
 lower_call (FnCtx &fc, Expr *e, VType *expected)
+{
+  size_t pending = fc.after_call.size ();
+  Value r = lower_call_1 (fc, e, expected);
+  if (fc.after_call.size () > pending)
+    {
+      if (r.ok () && !r.noreturn)
+	{
+	  if (VOID_TYPE_P (TREE_TYPE (r.t)))
+	    {
+	      fc.add (r.t);
+	      r.t = build_empty_stmt (e->loc);
+	    }
+	  else if (r.lvalue && !DECL_P (r.t))
+	    r.t = build_simple_mem_ref (save_to_tmp (fc, addr_of (fc, r)));
+	  else
+	    r.t = save_to_tmp (fc, r.t);
+	  for (size_t i = pending; i < fc.after_call.size (); i++)
+	    fc.add (fc.after_call[i]);
+	}
+      fc.after_call.resize (pending);
+    }
+  return r;
+}
+
+static Value
+lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *callee = e->a;
   location_t loc = e->loc;
@@ -3401,7 +3535,16 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		    break;
 		  VType *pt = i < im.params.size () ? im.params[i] : nullptr;
 		  Value v;
-		  if (i < im.param_mut.size () && im.param_mut[i])
+		  if (i < im.param_mut.size () && im.param_mut[i]
+		      && mut_opt_param_p (pt))
+		    {
+		      tree d = mut_option_arg (fc, e->args[i], pt, true);
+		      if (!d)
+			return error_value ();
+		      v = Value (build_simple_mem_ref (d), pt);
+		      v.mut_opt = d;
+		    }
+		  else if (i < im.param_mut.size () && im.param_mut[i])
 		    v = lower_lvalue (fc, e->args[i]);
 		  else
 		    v = lower_expr (fc, e->args[i], pt);
@@ -5515,8 +5658,10 @@ lower_spawn (FnCtx &fc, Expr *e)
 	 lowering in a discarded context.  */
       fc.last_instance = nullptr;
       fc.push_stmts ();
+      size_t pending = fc.after_call.size ();
       Value probe = call_fn (fc, f, have_recv ? &recv : nullptr, c->args,
 			     c->loc, nullptr, c);
+      fc.after_call.resize (pending);
       fc.pop_stmts ();
       if (!probe.ok ())
 	return error_value ();
@@ -5572,7 +5717,11 @@ lower_spawn (FnCtx &fc, Expr *e)
 	      vec_safe_push (av, ra);
 	    }
 	}
-      if (!lower_args (fc, f, c->args, c->loc, av))
+      bool saved = fc.spawn_args;
+      fc.spawn_args = true;
+      bool args_ok = lower_args (fc, f, c->args, c->loc, av);
+      fc.spawn_args = saved;
+      if (!args_ok)
 	return error_value ();
       ret = f->ret;
       fnaddr = build_fold_addr_expr (get_fn_decl (f));
@@ -5587,7 +5736,11 @@ lower_spawn (FnCtx &fc, Expr *e)
       tmp.ret = ft->ret;
       tmp.variadic = ft->variadic;
       tmp.resolved = true;
-      if (!lower_args (fc, &tmp, c->args, c->loc, av))
+      bool saved = fc.spawn_args;
+      fc.spawn_args = true;
+      bool args_ok = lower_args (fc, &tmp, c->args, c->loc, av);
+      fc.spawn_args = saved;
+      if (!args_ok)
 	return error_value ();
       ret = ft->ret;
       fnaddr = fval.t;

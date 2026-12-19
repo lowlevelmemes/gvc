@@ -243,6 +243,7 @@ tree field_decl (VType *t, const std::string &name);
 tree gcc_string_type ();
 tree gcc_array_type ();
 tree gcc_iface_type ();
+tree gcc_mut_opt_type ();
 tree option_state_field (tree opt_type);
 tree option_value_field (tree opt_type);
 tree result_err_field (tree res_type);

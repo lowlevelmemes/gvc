@@ -2457,12 +2457,14 @@ fn_keeps_param (FnInfo *f, int idx, bool whole = false)
   if (param_names_value (*p) && !whole)
     {
       /* But for an interface, whose copies refer to what it holds, the
-	 argument that a `mut` interface parameter refers to, and for what
-	 an interface may refer to.  */
+	 argument that a `mut` interface parameter refers to, for what an
+	 interface may refer to, and for a `mut a ?T`, which becomes a
+	 `?&T` that refers to the argument.  */
       VType *pt = idx < 0 ? f->recv
 		  : (size_t) idx < f->params.size () ? f->params[idx]
 		  : nullptr;
-      if (!pt || (unalias (pt)->kind != TK_IFACE && !may_back_iface (pt)))
+      if (!pt || (unalias (pt)->kind != TK_IFACE && !may_back_iface (pt)
+		  && !(p->is_mut && mut_opt_param_p (pt))))
 	sc.by_value.insert (p->name);
     }
   declared_names_block (d->body, sc.locals);
@@ -3151,6 +3153,7 @@ emit_fn_body (FnInfo *f)
 	  LocalVar *lv = fc.declare (pd.name, f->params[i], p, true, pd.loc);
 	  lv->is_ref = true;
 	  lv->is_mut_param = true;
+	  lv->opt_ref = mut_opt_param_p (f->params[i]);
 	  lv->is_generic_mut
 	    = pd.type && pd.type->kind == TR_NAME && pd.type->mod.empty ()
 	      && std::find (f->decl->generic_params.begin (),

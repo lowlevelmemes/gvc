@@ -841,7 +841,7 @@ guard_binds_ref (FnCtx &fc, IfBranch &br)
     if (fc.subst.empty () || unalias (sc->from)->kind != TK_OPTION)
       return false;
   LocalVar *lv = fc.lookup_var (x->name);
-  if (!lv || !lv->is_mut_param || !lv->is_ref)
+  if (!lv || !(lv->is_mut_param || lv->captured_ref) || !lv->is_ref)
     return false;
   VType *t = unalias (lv->type);
   return t->kind == TK_OPTION && unalias (t->elem)->kind != TK_VOID;
@@ -1421,6 +1421,15 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 			"map or array lookup or a channel receive, not %qs",
 		v.type->name.c_str ());
       return error_mark_node;
+    }
+  /* What the option refers to, when the binding refers to it.  */
+  if (by_ref && v.mut_opt)
+    {
+      tree p = mut_opt_payload (fc, v.mut_opt, v.type);
+      *payload = Value (build_simple_mem_ref (p), t->elem);
+      *payload_type = t->elem;
+      return build2 (NE_EXPR, boolean_type_node, p,
+		     build_zero_cst (TREE_TYPE (p)));
     }
   /* The option itself, when the binding refers to its payload.  */
   tree o = by_ref ? v.t : save_to_tmp (fc, v.t);
@@ -5279,6 +5288,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	{
 	  lv->is_ref = true;
 	  lv->is_mut_param = true;
+	  lv->opt_ref = mut_opt_param_p (ptypes[i]);
 	}
       /* An immutable reference parameter of a function literal compares
 	 by address, as that of a function does, but for one of a generic
@@ -5367,6 +5377,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	    {
 	      lv->loc = o->second->loc;
 	      lv->ref_param = o->second->ref_param;
+	      lv->opt_ref = c.by_ref && o->second->opt_ref;
 	    }
 	}
     }
@@ -5565,6 +5576,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  if (!v.ok ())
 	    continue;
 	}
+      else if (lv->opt_ref)
+	v = mut_opt_read (fc, lv->decl, lv->type);
       else if (lv->is_ref)
 	v = Value (build_simple_mem_ref (lv->decl), lv->type);
       else

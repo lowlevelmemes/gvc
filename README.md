@@ -168,8 +168,6 @@ stay, as they only change what programs with undefined behaviour do.
 - Zero values of structs with `shared` fields that would get no lock, from
   `len:` without `init:` and from globals without an initialiser, are
   refused.
-- A `mut ?T` parameter takes options only, not a plain `T` value, which
-  the official compiler passes as an option that refers to it.
 - The methods of a generic interface used without type arguments, as the
   values of a `map[string]Store` of `Store[A]` and `Store[B]`, cannot be
   called with arguments of its type parameters.

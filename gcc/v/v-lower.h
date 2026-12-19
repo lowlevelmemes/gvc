@@ -55,6 +55,9 @@ struct Value
   bool sum_payload = false;
   /* The expression that lower_expr lowered to this value.  */
   Expr *src = nullptr;
+  /* For the option that a `mut a ?T` parameter is, the address of what it
+     points to (see gcc_mut_opt_type); T is then a copy of the option.  */
+  tree mut_opt = NULL_TREE;
   Value () {}
   Value (tree t_, VType *ty) : t (t_), type (ty) {}
   bool ok () const
@@ -106,6 +109,9 @@ struct LocalVar
   bool is_mut_param = false;
   /* A `mut value T` parameter of a generic T.  */
   bool is_generic_mut = false;
+  /* A `mut a ?T` parameter, or the capture of one, which points to what
+     gcc_mut_opt_type describes.  */
+  bool opt_ref = false;
   bool used = false;
   location_t loc = UNKNOWN_LOCATION;
   /* The initializer of an immutable variable, for compile-time string
@@ -372,6 +378,11 @@ public:
   bool in_init = false;
   /* The expression that gives the value of the initializer.  */
   Expr *init_tail = nullptr;
+  /* What follows the call being lowered: giving the options that were
+     its `mut` arguments their new values.  */
+  std::vector<tree> after_call;
+  /* Lowering the arguments of a call that `spawn` makes.  */
+  bool spawn_args = false;
 
   TypeCtx tctx () const
   {
@@ -716,6 +727,15 @@ bool c_interop_code (FnCtx &fc);
 
 /* The value of the local variable LV (v-expr.cc).  */
 Value local_value (FnCtx &fc, LocalVar *lv);
+
+/* Options passed to `mut a ?T` parameters.  */
+bool mut_opt_param_p (VType *t);
+tree mut_opt_value (tree d, VType *opt);
+tree mut_opt_payload (FnCtx &fc, tree d, VType *opt);
+Value mut_opt_read (FnCtx &fc, tree d, VType *opt);
+void mut_opt_store (FnCtx &fc, tree d, VType *opt, tree v);
+tree mut_opt_address (FnCtx &fc, VType *opt, tree value, tree home,
+		      bool kept);
 
 /* The C rules of the scalars of translated files (v-ctrans.cc).  */
 bool translated_code (FnCtx &fc);

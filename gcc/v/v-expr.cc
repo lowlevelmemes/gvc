@@ -76,6 +76,174 @@ opt_data (tree opt)
   return component (opt, "data");
 }
 
+/* Whether a `mut` parameter of type T is an option that refers to the
+   value of the caller.  */
+
+bool
+mut_opt_param_p (VType *t)
+{
+  VType *u = unalias (t);
+  return u && u->kind == TK_OPTION && u->elem
+	 && unalias (u->elem)->kind != TK_VOID;
+}
+
+/* The field NAME of what the `mut a ?T` parameter D points to.  */
+
+static tree
+mut_opt_field (tree d, const char *name)
+{
+  tree pt = build_pointer_type (gcc_mut_opt_type ());
+  return component (build_simple_mem_ref (fold_convert (pt, d)), name);
+}
+
+/* The address of the value that the option of type OPT that D points to
+   refers to, null if it is none.  */
+
+tree
+mut_opt_value (tree d, VType *opt)
+{
+  return fold_convert (build_pointer_type (gcc_type (unalias (opt)->elem)),
+		       mut_opt_field (d, "value"));
+}
+
+/* The same, as it is now, in a temporary.  */
+
+tree
+mut_opt_payload (FnCtx &fc, tree d, VType *opt)
+{
+  tree v = mut_opt_value (d, opt);
+  tree p = fc.tmp (TREE_TYPE (v));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p, v));
+  return p;
+}
+
+/* A copy of the option of type OPT that D points to.  */
+
+Value
+mut_opt_read (FnCtx &fc, tree d, VType *opt)
+{
+  tree gt = gcc_type (opt), o = fc.tmp (gt);
+  tree p = mut_opt_payload (fc, d, opt);
+  fc.add (build2 (MODIFY_EXPR, gt, o, option_none (opt).t));
+  tree some = alloc_stmt_list ();
+  append_to_statement_list_force
+    (build2 (MODIFY_EXPR, TREE_TYPE (opt_data (o)), opt_data (o),
+	     build_simple_mem_ref (p)), &some);
+  append_to_statement_list_force
+    (build2 (MODIFY_EXPR, unsigned_char_type_node, opt_state (o),
+	     build_zero_cst (unsigned_char_type_node)), &some);
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (NE_EXPR, boolean_type_node, p,
+			  build_zero_cst (TREE_TYPE (p))),
+		  some, build_empty_stmt (UNKNOWN_LOCATION)));
+  Value r (o, opt);
+  r.lvalue = true;
+  r.mut_opt = d;
+  return r;
+}
+
+/* The address of the value of the option at H, of type OPT, or null if it
+   is none.  */
+
+static tree
+option_payload_address (tree h, VType *opt)
+{
+  tree o = build_simple_mem_ref (h);
+  return build3 (COND_EXPR, ptr_type_node,
+		 build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			 build_zero_cst (unsigned_char_type_node)),
+		 fold_convert (ptr_type_node,
+			       build_fold_addr_expr (component (o, "data"))),
+		 null_pointer_node);
+}
+
+/* Give the option of type OPT that D points to the value V.  As with the
+   official compiler, the value that it referred to stays as it is.  */
+
+void
+mut_opt_store (FnCtx &fc, tree d, VType *opt, tree v)
+{
+  tree gt = gcc_type (opt), r = fc.tmp (gt);
+  fc.add (build2 (MODIFY_EXPR, gt, r, v));
+  tree value = mut_opt_field (d, "value");
+  fc.push_stmts ();
+  tree box = heap_box (fc, Value (opt_data (r), unalias (opt)->elem)).t;
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, value,
+		  fold_convert (ptr_type_node, box)));
+  tree some = fc.pop_stmts ();
+  tree here = build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, opt_state (r),
+			      build_zero_cst (unsigned_char_type_node)),
+		      some, build2 (MODIFY_EXPR, ptr_type_node, value,
+				    null_pointer_node));
+  fc.push_stmts ();
+  tree h = fc.tmp (build_pointer_type (gt));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (h), h,
+		  fold_convert (TREE_TYPE (h), mut_opt_field (d, "home"))));
+  fc.add (build2 (MODIFY_EXPR, gt, build_simple_mem_ref (h), r));
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, value,
+		  option_payload_address (h, opt)));
+  tree home = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node, mut_opt_field (d, "now"), home,
+		  here));
+}
+
+/* What to pass to a `mut a ?T` parameter of the type OPT: the address of a
+   new option that refers to what VALUE points to, or with HOME, to the
+   value of the option that HOME points to, which gets what the call
+   assigns to the parameter.  It is on the heap if the function may keep
+   it, as KEPT tells, or runs in another thread.  */
+
+tree
+mut_opt_address (FnCtx &fc, VType *opt, tree value, tree home, bool kept)
+{
+  tree gt = gcc_type (opt), dt = gcc_mut_opt_type (), d;
+  if (kept || fc.spawn_args)
+    {
+      d = fc.tmp (build_pointer_type (dt));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (d), d,
+		      fold_convert (TREE_TYPE (d),
+				    build_alloc (TYPE_SIZE_UNIT (dt)))));
+    }
+  else
+    {
+      tree v = fc.tmp (dt);
+      v_mark_addressable (v);
+      d = build_fold_addr_expr (v);
+    }
+  tree h = NULL_TREE;
+  if (home)
+    {
+      h = fc.tmp (build_pointer_type (gt));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (h), h,
+		      fold_convert (TREE_TYPE (h), home)));
+      value = option_payload_address (h, opt);
+    }
+  tree was = fc.tmp (ptr_type_node);
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, was,
+		  fold_convert (ptr_type_node, value)));
+  tree f = mut_opt_field (d, "value");
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, f, was));
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, mut_opt_field (d, "home"),
+		  h ? fold_convert (ptr_type_node, h) : null_pointer_node));
+  bool now = h && fc.spawn_args;
+  fc.add (build2 (MODIFY_EXPR, boolean_type_node, mut_opt_field (d, "now"),
+		  now ? boolean_true_node : boolean_false_node));
+  if (h && !now)
+    {
+      /* Another value is that of the caller's option from then on.  */
+      fc.push_stmts ();
+      Value n = mut_opt_read (fc, d, opt);
+      fc.add (build2 (MODIFY_EXPR, gt, build_simple_mem_ref (h), n.t));
+      tree store = fc.pop_stmts ();
+      fc.after_call.push_back
+	(build3 (COND_EXPR, void_type_node,
+		 build2 (NE_EXPR, boolean_type_node, f, was), store,
+		 build_empty_stmt (UNKNOWN_LOCATION)));
+    }
+  return fold_convert (build_pointer_type (gt), d);
+}
+
 tree
 res_err (tree res)
 {
@@ -2066,6 +2234,22 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_OPTION:
       if (f->kind == TK_NONE)
 	return option_none (to);
+      /* As with the official compiler, the option that a `mut a ?T`
+	 parameter is, is a ?&T that refers to the value of the caller.  */
+      if (v.mut_opt && t->elem && unalias (t->elem)->kind == TK_PTR
+	  && unalias (t->elem)->elem
+	  && unalias (unalias (t->elem)->elem) == unalias (f->elem))
+	{
+	  tree p = mut_opt_payload (fc, v.mut_opt, v.type);
+	  tree sf = find_field (gt, "state"), df = find_field (gt, "data");
+	  vec<constructor_elt, va_gc> *ce = NULL;
+	  CONSTRUCTOR_APPEND_ELT (ce, sf, fold_convert
+				  (TREE_TYPE (sf),
+				   build2 (EQ_EXPR, boolean_type_node, p,
+					   build_zero_cst (TREE_TYPE (p)))));
+	  CONSTRUCTOR_APPEND_ELT (ce, df, fold_convert (TREE_TYPE (df), p));
+	  return Value (build_constructor (gt, ce), to);
+	}
       /* The official compiler takes 0 for an option of a reference, which
 	 then holds a null one.  */
       if (flag_v_strictly_conforming && t->elem
@@ -2464,6 +2648,19 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       r.mut_ref = true;
       return r;
     }
+  if (ut->kind == TK_OPTION && v.mut_opt)
+    {
+      tree p = mut_opt_payload (fc, v.mut_opt, v.type);
+      tree d = build_simple_mem_ref (p);
+      if (!fc.discard)
+	d = rechecked (d, build2 (NE_EXPR, boolean_type_node, p,
+				  build_zero_cst (TREE_TYPE (p))),
+		       "an option narrowed to a value is none now");
+      Value r (d, c.to);
+      r.lvalue = true;
+      r.is_mut = v.is_mut;
+      return r;
+    }
   if (ut->kind == TK_OPTION)
     {
       tree d = opt_data (v.lvalue ? v.t : save_to_tmp (fc, v.t));
@@ -2849,6 +3046,13 @@ local_value (FnCtx &fc, LocalVar *lv)
       Value r (component (blk, "val"), lv->type);
       r.lvalue = true;
       r.is_mut = true;
+      return r;
+    }
+  if (lv->opt_ref)
+    {
+      Value r = mut_opt_read (fc, lv->decl, lv->type);
+      r.is_mut = lv->is_mut;
+      r.mut_ref = lv->is_mut_param || lv->captured_ref;
       return r;
     }
   if (lv->is_ref)
@@ -5301,7 +5505,10 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 		Value chk = lower_expr (fc, e);
 		if (!chk.ok ())
 		  return chk;
-		Value d (component (o.t, "data"), unalias (o.type)->elem);
+		Value d (o.mut_opt
+			 ? build_simple_mem_ref (mut_opt_payload
+						   (fc, o.mut_opt, o.type))
+			 : component (o.t, "data"), unalias (o.type)->elem);
 		d.lvalue = true;
 		d.is_mut = o.is_mut;
 		return d;
@@ -5582,6 +5789,11 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
   Value v = convert_to (fc, rhs, lv.type, loc, "assignment");
   if (!v.ok ())
     return error_value ();
+  if (lv.mut_opt)
+    {
+      mut_opt_store (fc, lv.mut_opt, lv.type, v.t);
+      return Value (build_empty_stmt (loc), bt.void_);
+    }
   if (atomic_ref_p (lv.t))
     return Value (atomic_store (build_fold_addr_expr (lv.t),
 				TREE_TYPE (lv.t), v.t), bt.void_);
@@ -7984,9 +8196,28 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    LocalVar *lv = fc.lookup_var (x->name);
 	    /* Already heap or caller storage, unless a smart cast narrows
 	       it to what it holds.  */
-	    if (lv && lv->is_ref && !lv->is_shared && v.ok ()
+	    if (lv && lv->is_ref && !lv->is_shared && !lv->opt_ref && v.ok ()
 		&& unalias (v.type) == unalias (lv->type))
 	      return Value (lv->decl, ptr_to (lv->type));
+	  }
+	/* The option of the caller, or a copy of the one that a value was
+	   passed as.  */
+	if (v.mut_opt)
+	  {
+	    tree ht = build_pointer_type (gcc_type (v.type));
+	    tree h = fc.tmp (ht);
+	    fc.add (build2 (MODIFY_EXPR, ht, h,
+			    fold_convert (ht, mut_opt_field (v.mut_opt,
+							     "home"))));
+	    fc.push_stmts ();
+	    tree box = heap_box (fc, v).t;
+	    fc.add (build2 (MODIFY_EXPR, ht, h, fold_convert (ht, box)));
+	    tree copy = fc.pop_stmts ();
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (EQ_EXPR, boolean_type_node, h,
+				    build_zero_cst (ht)), copy,
+			    build_empty_stmt (e->loc)));
+	    return Value (h, ptr_to (v.type));
 	  }
 	if (!v.lvalue)
 	  {

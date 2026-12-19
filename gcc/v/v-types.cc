@@ -448,6 +448,7 @@ substitute (VType *t, const std::map<std::string, VType *> &subst)
 static tree string_type_node_v;
 static tree array_type_node_v;
 static tree iface_type_node_v;
+static tree mut_opt_type_node_v;
 
 static tree
 make_field (const char *name, tree type, tree context)
@@ -536,6 +537,29 @@ gcc_iface_type ()
       iface_type_node_v = rec;
     }
   return iface_type_node_v;
+}
+
+/* What a `mut a ?T` parameter points to.  As with the official compiler,
+   it is an option of a reference to a value of the caller: VALUE, null for
+   none.  HOME is the option of the caller that holds the value, if one
+   does, which gets the new option if the function assigns one to the
+   parameter, after the call, or with NOW, where nothing waits for the
+   call, at once.  */
+
+tree
+gcc_mut_opt_type ()
+{
+  if (!mut_opt_type_node_v)
+    {
+      tree rec = make_node (RECORD_TYPE);
+      std::vector<tree> f;
+      f.push_back (make_field ("value", ptr_type_node, rec));
+      f.push_back (make_field ("home", ptr_type_node, rec));
+      f.push_back (make_field ("now", boolean_type_node, rec));
+      finish_record (rec, f, "__v_mut_opt");
+      mut_opt_type_node_v = rec;
+    }
+  return mut_opt_type_node_v;
 }
 
 static tree
