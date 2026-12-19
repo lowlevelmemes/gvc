@@ -2669,6 +2669,10 @@ collect_pass2 (Module *m)
 /* ---------------------------------------------------------------------
    Type resolution.  */
 
+/* The official compiler does not check the names of type parameters that an
+   alias uses without declaring them: `type Maps = [4]map[T]string`.  */
+static bool undeclared_params_ok;
+
 static VType *
 primitive_type (const std::string &n)
 {
@@ -2824,6 +2828,9 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
 		       "directly.  Use %<[]int%>, %<[]Foo%> etc");
       return array_of (bt.void_);
     }
+  if (undeclared_params_ok && !quiet && name.size () == 1
+      && ISUPPER (name[0]))
+    return bt.int_;
   if (!quiet)
     error_at (loc, "unknown type %qs", name.c_str ());
   return quiet ? nullptr : bt.err;
@@ -3207,7 +3214,10 @@ resolve_alias (VType *t)
   if (!subst.empty ())
     ctx.subst = &subst;
   t->elem = bt.err;
+  bool saved = undeclared_params_ok;
+  undeclared_params_ok = flag_v_strictly_conforming;
   t->elem = resolve_type (td->variants[0], ctx);
+  undeclared_params_ok = saved;
   /* The official compiler takes an alias of a shared type for one of a
      reference, which nothing locks.  */
   if (flag_v_strictly_conforming && t->elem && t->elem->kind == TK_SHARED)
