@@ -49,6 +49,8 @@ struct Attr
   /* The arguments of a call-style attribute, in order.  */
   std::vector<AttrArg> args;
   bool call_style = false;
+  /* The file that declares it, whose module names its schema.  */
+  FileUnit *file = nullptr;
   bool has_arg = false;
   bool arg_is_string = false;
   bool name_is_string = false;	/* @['name'] */

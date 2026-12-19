@@ -1025,7 +1025,14 @@ attr_schema_type (FnCtx &fc, const Attr *a)
     }
   if (n.empty () || !ISUPPER (n[0]))
     return nullptr;
+  /* In the module of the file that declares the attribute.  */
   TypeCtx ctx = fc.tctx ();
+  if (a->file && a->file->mod)
+    {
+      ctx = TypeCtx ();
+      ctx.mod = a->file->mod;
+      ctx.file = a->file;
+    }
   VType *t = lookup_type_name (mod, n, ctx, a->loc, true);
   if (!t || is_error (t))
     return nullptr;

@@ -317,6 +317,7 @@ Parser::parse_attrs (Attrs &attrs)
     {
       Attr a;
       a.loc = loc ();
+      a.file = fu_;
       if (accept (K_IF))
 	{
 	  a.name = "if";
