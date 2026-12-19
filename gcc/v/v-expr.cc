@@ -6501,11 +6501,12 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
     return error_value ();
   /* A sum value that a match branch of several variants narrows: as with
      the official V compiler, the conversion of the variant that it
-     holds.  */
+     holds, also to another sum that has those variants.  */
   std::string vp;
   const std::vector<int> *vset = nullptr;
   if (unalias (v.type)->kind == TK_SUM && unalias (v.type) != ut
-      && ut->kind != TK_SUM && ut->kind != TK_IFACE && ut->kind != TK_OPTION
+      && (ut->kind != TK_SUM || sum_variant_index (ut, v.type) < 0)
+      && ut->kind != TK_IFACE && ut->kind != TK_OPTION
       && ut->kind != TK_RESULT && expr_path (arg, vp))
     vset = fc.find_variant_set (vp);
   if (vset)
