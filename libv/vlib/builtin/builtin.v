@@ -111,6 +111,11 @@ pub fn (e EmbedFileData) to_string() string {
 	return e.content
 }
 
+// to_bytes returns the bytes of the file in an array of their own.
+pub fn (e EmbedFileData) to_bytes() []u8 {
+	return e.content.bytes()
+}
+
 pub fn (e EmbedFileData) data() &u8 {
 	return e.content.str
 }
