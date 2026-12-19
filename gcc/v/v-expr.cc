@@ -6883,6 +6883,29 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		&& (unalias (t)->kind == TK_SUM
 		    || unalias (t)->kind == TK_IFACE))
 	      return Value (null_pointer_node, ptr_to (t));
+	    /* &Sum(p) of a voidptr P refers to the sum that P points at, as
+	       with the official compiler: a conversion of the pointer.  */
+	    if (is_type_expr (fc, x->a, &t) && t
+		&& unalias (t)->kind == TK_SUM)
+	      {
+		VType *at = expr_type_quiet (fc, x->args[0]);
+		if (at && unalias (at)->kind == TK_VOIDPTR
+		    && sum_variant_index (unalias (t), at) < 0)
+		  {
+		    Value v = lower_expr (fc, x->args[0]);
+		    if (!v.ok ())
+		      return v;
+		    if (fc.unsafe_depth == 0 && !v.unsafe_value
+			&& !c_interop_code (fc))
+		      {
+			error_at (e->loc, "cannot cast %<voidptr%> to %qs outside "
+				  "%<unsafe%>", ptr_to (t)->name.c_str ());
+			return error_value ();
+		      }
+		    return Value (fold_convert (gcc_type (ptr_to (t)), v.t),
+				  ptr_to (t));
+		  }
+	      }
 	    if (is_type_expr (fc, x->a, &t) && t
 		&& unalias (t)->kind != TK_SUM && unalias (t)->kind != TK_IFACE)
 	      {
