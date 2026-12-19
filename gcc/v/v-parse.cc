@@ -3085,8 +3085,9 @@ Parser::looks_like_generic_args () const
 	{
 	  if (t.kind == T_NAME)
 	    {
+	      /* `void` too, as a type argument: `f[void]`.  */
 	      if (!is_upper_name (t.val) && !is_builtin_type_name (t.val)
-		  && !(toks_[i + 1].kind == T_DOT))
+		  && t.val != "void" && !(toks_[i + 1].kind == T_DOT))
 		all_types = false;
 	      /* mod.name is a value, as types are capitalized: mod.Type;
 		 also x.type and the like, of a keyword.  */
@@ -3200,7 +3201,7 @@ Parser::looks_like_type_args_value () const
 	      i += 2;
 	    }
 	  else if (!is_upper_name (t.val) && !is_builtin_type_name (t.val)
-		   && t.val != "chan")
+		   && t.val != "chan" && t.val != "void")
 	    return false;
 	  any = true;
 	  break;
