@@ -250,6 +250,95 @@ cond_may_replace (FnCtx &fc, Expr *e, const std::string &path)
   return false;
 }
 
+/* Whether the block B ends by leaving the function: with a return, a call
+   of a function that does not return, or an if whose branches all do; not
+   with break or continue.  The official compiler also takes `assert false`
+   for one.  */
+
+static bool
+leaves_function (FnCtx &fc, Block *b)
+{
+  if (!b || b->stmts.empty ())
+    return false;
+  Stmt *s = b->stmts.back ();
+  if (s->kind == S_RETURN)
+    return true;
+  if (s->kind == S_ASSERT)
+    return flag_v_strictly_conforming && s->expr && s->expr->kind == E_BOOL
+	   && !s->expr->flag;
+  if (s->kind != S_EXPR || !s->expr)
+    return false;
+  Expr *x = strip_parens (s->expr);
+  if (x->kind == E_IF && !x->ifs.empty () && !x->ifs.back ().cond)
+    {
+      for (auto &br : x->ifs)
+	if (!leaves_function (fc, br.body))
+	  return false;
+      return true;
+    }
+  if (x->kind != E_CALL || !x->a || x->a->kind != E_IDENT
+      || fc.lookup_var (x->a->name))
+    return false;
+  if (x->a->name == "panic" || x->a->name == "exit")
+    return true;
+  FnInfo *f = find_fn_named (fc, x->a->name);
+  return f && f->decl && find_attr (f->decl->attrs, "noreturn");
+}
+
+/* Whether a statement of the block B may replace what PATH is, or what it
+   is a part of.  */
+
+static bool
+block_may_replace (FnCtx &fc, Block *b, const std::string &path)
+{
+  if (!b)
+    return false;
+  std::function<bool (Expr *)> ex;
+  std::function<bool (Stmt *)> st = [&] (Stmt *s) -> bool {
+    if (!s)
+      return false;
+    if (s->kind == S_ASSIGN)
+      for (Expr *l : s->lhs)
+	{
+	  std::string lp;
+	  if (expr_path (strip_parens (l), lp) && path_in (path, lp))
+	    return true;
+	}
+    for (Expr *x : s->lhs)
+      if (ex (x))
+	return true;
+    for (Expr *x : s->rhs)
+      if (ex (x))
+	return true;
+    return ex (s->expr) || ex (s->msg) || st (s->init) || st (s->post)
+	   || st (s->else_stmt) || block_may_replace (fc, s->body, path);
+  };
+  ex = [&] (Expr *e) -> bool {
+    if (!e || e->kind == E_FN_LIT || e->kind == E_LAMBDA)
+      return false;
+    if (cond_may_replace (fc, e, path) || ex (e->a) || ex (e->b) || ex (e->c)
+	|| block_may_replace (fc, e->block, path))
+      return true;
+    for (Expr *a : e->args)
+      if (ex (a))
+	return true;
+    for (auto &br : e->ifs)
+      if (ex (br.cond) || block_may_replace (fc, br.body, path))
+	return true;
+    for (auto &br : e->matches)
+      if (block_may_replace (fc, br.body, path))
+	return true;
+    for (auto &br : e->selects)
+      if (st (br.stmt) || block_may_replace (fc, br.body, path))
+	return true;
+    return false;
+  };
+  for (Stmt *s : b->stmts)
+    if (st (s))
+      return true;
+  return false;
+}
+
 /* The smart casts of the condition COND where it holds (WHEN) or where it
    does not, as with the official compiler: where it holds, `x is T`,
    `x != none` and both operands of &&; where it does not, `x !is T`,
@@ -1242,6 +1331,25 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 				   && x->b->kind == E_NONE);
 	  add_cond_casts (fc, e->ifs[0].cond, false, false);
 	  fc.fallthrough_casts = saved;
+	}
+      /* So does `if x is T { ... } else { return }`, as with the official
+	 compiler, where all other branches leave the function, unless the
+	 body may replace x.  */
+      bool others_leave = e->ifs.size () > 1 && !e->ifs.back ().cond;
+      for (size_t i = 1; i < e->ifs.size (); i++)
+	others_leave &= leaves_function (fc, e->ifs[i].body);
+      if (others_leave && !e->ifs[0].is_guard && e->ifs[0].cond
+	  && !block_exits (e->ifs[0].body) && !fc.scopes.empty ())
+	{
+	  auto &casts = fc.scopes.back ().casts;
+	  size_t n = casts.size ();
+	  bool saved = fc.fallthrough_casts;
+	  fc.fallthrough_casts = true;
+	  add_cond_casts (fc, e->ifs[0].cond, true, false);
+	  fc.fallthrough_casts = saved;
+	  for (size_t i = casts.size (); i-- > n;)
+	    if (block_may_replace (fc, e->ifs[0].body, casts[i].path))
+	      casts.erase (casts.begin () + i);
 	}
       return Value (build_empty_stmt (e->loc), bt.void_);
     }

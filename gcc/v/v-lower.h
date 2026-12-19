@@ -580,6 +580,9 @@ void push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
 		int variant);
 VType *expr_static_type (FnCtx &fc, Expr *e);
 bool first_last_call (Expr *e);
+
+/* The function that a call of NAME alone calls, or null.  */
+FnInfo *find_fn_named (FnCtx &fc, const std::string &name);
 bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);
 Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
 VType *expr_type_quiet (FnCtx &fc, Expr *e);

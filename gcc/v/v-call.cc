@@ -2764,7 +2764,7 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
 		bt.void_);
 }
 
-static FnInfo *
+FnInfo *
 find_fn_named (FnCtx &fc, const std::string &name)
 {
   if (fc.mod)
