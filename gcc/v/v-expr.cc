@@ -6496,7 +6496,21 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 		    && (strip_parens (arg)->kind == E_ARRAY_LIT
 			|| strip_parens (arg)->kind == E_MAP_LIT))))
     want = to;
-  Value v = lower_expr (fc, arg, want);
+  /* voidptr(p) of a reference P that a condition narrows to what it
+     refers to is the reference, as with the official compiler.  */
+  std::string ppath;
+  Value v;
+  if (ut->kind == TK_VOIDPTR && expr_path (arg, ppath) && fc.find_cast (ppath))
+    {
+      std::string saved_uncast = fc.uncast_path;
+      fc.uncast_path = ppath;
+      v = lower_expr (fc, arg, want);
+      fc.uncast_path = saved_uncast;
+      if (v.ok () && unalias (v.type)->kind != TK_PTR)
+	v = Value ();
+    }
+  if (!v.ok ())
+    v = lower_expr (fc, arg, want);
   if (!v.ok ())
     return error_value ();
   /* A sum value that a match branch of several variants narrows: as with
