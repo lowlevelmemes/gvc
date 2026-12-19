@@ -1215,6 +1215,28 @@ gen_str_body (tree decl, VType *t)
 		append (build_v_string ("\n"));
 		continue;
 	      }
+	    /* As with the official compiler, a charptr prints as the string
+	       that it refers to, C"text", and a byteptr as its address.  */
+	    if (fi.is_c_ptr && fi.type->kind == TK_PTR && fi.type->elem)
+	      {
+		tree p = save_to_tmp (fc, fold_convert (ptr_type_node, fv.t));
+		if (unalias (fi.type->elem) == unalias (bt.char_))
+		  {
+		    tree f = rt ("__v_string_from_cstr");
+		    tree at = TREE_VALUE (TYPE_ARG_TYPES (TREE_TYPE (f)));
+		    tree s = build3 (COND_EXPR, gcc_string_type (),
+				     build2 (EQ_EXPR, boolean_type_node, p,
+					     null_pointer_node),
+				     build_v_string (""),
+				     build_call_n (f, 1, fold_convert (at, p)));
+		    append (cat (cat (build_v_string ("C\""), s),
+				 build_v_string ("\"")));
+		  }
+		else
+		  append (build_call_n (rt ("__v_ptr_hex"), 1, p));
+		append (build_v_string ("\n"));
+		continue;
+	      }
 	    /* As with the official V compiler, a field of an alias prints
 	       as `Alias(value)`, an alias of a number included, unless the
 	       alias has a str() method of its own or names another alias;
