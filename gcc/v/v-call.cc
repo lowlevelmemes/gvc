@@ -468,6 +468,32 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
 	      unify (v, ua, out);
 	      break;
 	    }
+      /* Or a value of a variant that mentions type parameters, as a
+	 string or a `fn () string` given for a `Demo[T]` of `T | fn () T`:
+	 the arguments that the variant gives for it, as with the official
+	 compiler; that of the same kind first, then a bare `T`.  */
+      if (param->kind == TK_SUM && param->generic_of
+	  && ua->generic_of != param->generic_of
+	  && unalias (ua)->kind != TK_SUM)
+	{
+	  VType *pick = nullptr;
+	  for (VType *v : sum_variants (param))
+	    if (v && v->kind != TK_GENERIC && unalias (v)->kind == TK_FN
+		&& unalias (ua)->kind == TK_FN)
+	      {
+		pick = v;
+		break;
+	      }
+	  if (!pick)
+	    for (VType *v : sum_variants (param))
+	      if (v && v->kind == TK_GENERIC)
+		{
+		  pick = v;
+		  break;
+		}
+	  if (pick)
+	    unify (pick, ua, out);
+	}
       break;
     default:
       break;
@@ -2093,6 +2119,15 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      /* A function literal for a parameter of a type parameter: the
 		 type of the literal, which needs no other.  */
 	      if (pt->kind == TK_GENERIC && a->kind == E_FN_LIT
+		  && a->fn->generic_params.empty ())
+		{
+		  if (VType *at = fn_arg_type (fc, a, nullptr))
+		    unify (pt, at, inferred);
+		  continue;
+		}
+	      /* So is one for a generic sum with a variant of a function
+		 type, `T | fn () T`.  */
+	      if (pt->kind == TK_SUM && pt->generic_of && a->kind == E_FN_LIT
 		  && a->fn->generic_params.empty ())
 		{
 		  if (VType *at = fn_arg_type (fc, a, nullptr))
