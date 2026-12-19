@@ -1366,7 +1366,9 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       Value boxed = heap_box (fc, Value (v.t, decl_t));
       obj = fold_convert (ptr_type_node, boxed.t);
     }
-  tree itab = build_fold_addr_expr (itab_decl (decl_t, ui));
+  tree itab = build_fold_addr_expr (itab_decl (decl_t, ui,
+					       flag_v_strictly_conforming
+					       && is_ptr));
   tree gt = gcc_iface_type ();
   vec<constructor_elt, va_gc> *ce = NULL;
   CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_object"), obj);
@@ -2679,6 +2681,12 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       r.is_mut = true;
       /* The object that the interface refers to.  */
       r.mut_ref = true;
+      if (flag_v_strictly_conforming && !fc.discard)
+	r.held_itab = save_to_tmp (fc, fold_convert
+					 (ptr_type_node,
+					  component (v.lvalue ? v.t
+						     : save_to_tmp (fc, v.t),
+						     "_itab")));
       return r;
     }
   if (ut->kind == TK_OPTION && v.mut_opt)
@@ -9023,7 +9031,10 @@ lower_as (FnCtx &fc, Expr *e)
       SmartCast c;
       c.from = v.type;
       c.to = t;
-      return smartcast_value (fc, Value (o, v.type), c);
+      /* Not what `as' takes out, unlike what a condition does.  */
+      Value r = smartcast_value (fc, Value (o, v.type), c);
+      r.held_itab = NULL_TREE;
+      return r;
     }
   /* `opt as T` of an option of T: its value, as with the official
      compiler, which reads the zero value of a none; where that would be a

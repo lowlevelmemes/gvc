@@ -33,6 +33,10 @@ struct Value
   /* A mut parameter, receiver or loop variable, or an interface smartcast
      to its concrete type, which refers to a value elsewhere.  */
   bool mut_ref = false;
+  /* When conforming, the method table of the interface that a smart cast or
+     a cast took the value from, which says whether it was made of a
+     reference.  */
+  tree held_itab = NULL_TREE;
   /* A literal 0 outside unsafe code, which does not become a null
      reference.  */
   bool null_const = false;
@@ -675,7 +679,8 @@ tree iface_holds_type (tree ti, VType *ct);
    through an alias, or of a shared variable, prints whole.  */
 Value lower_print_operand (FnCtx &fc, Expr *e);
 bool iface_narrowed_p (FnCtx &fc, Expr *x);
-tree itab_decl (VType *concrete, VType *iface);
+tree itab_decl (VType *concrete, VType *iface, bool of_ref = false);
+tree itab_of_ref (tree itab);
 tree str_fn_decl (VType *t, bool boxed = false);
 bool emit_boxed_iface_str ();
 tree str_guard_key (tree p, VType *t);

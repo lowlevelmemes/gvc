@@ -886,14 +886,56 @@ find_field_offset (VType *t, const std::string &name, tree *off)
   return false;
 }
 
+/* The type information of what an interface that is made of a reference to a T
+   holds, when conforming: that of T, marked with a 2 in is_iface.  */
+
+static tree
+ref_typeinfo_decl (VType *t)
+{
+  static std::map<VType *, tree> known;
+  tree &var = known[t];
+  if (var)
+    return var;
+  tree plain = typeinfo_decl (t);
+  tree ti_t = typeinfo_type ();
+  var = comdat_var ("__v_typeinfo_" + sanitize (t->cname) + "__ref", ti_t);
+  VType *du = deep_unalias (t);
+  vec<constructor_elt, va_gc> *ce = NULL;
+  for (auto &elt : *CONSTRUCTOR_ELTS (DECL_INITIAL (plain)))
+    {
+      tree v = elt.value;
+      if (elt.index == find_field (ti_t, "is_iface"))
+	v = isize_cst (2);
+      else if (elt.index == find_field (ti_t, "base"))
+	v = fold_convert (ptr_type_node,
+			  build_fold_addr_expr (typeinfo_decl (du ? du : t)));
+      CONSTRUCTOR_APPEND_ELT (ce, elt.index, v);
+    }
+  DECL_INITIAL (var) = build_constructor (ti_t, ce);
+  add_global_decl (var);
+  return var;
+}
+
+/* Whether ITAB is the method table of an interface made of a reference.  */
+
+tree
+itab_of_ref (tree itab)
+{
+  tree tpp = build_pointer_type (build_pointer_type (typeinfo_type ()));
+  tree ti = build_simple_mem_ref (fold_convert (tpp, itab));
+  return build2 (EQ_EXPR, boolean_type_node,
+		 component (build_simple_mem_ref (ti), "is_iface"),
+		 isize_cst (2));
+}
+
 static std::map<std::string, tree> itabs;
 
 tree
-itab_decl (VType *concrete, VType *iface)
+itab_decl (VType *concrete, VType *iface, bool of_ref)
 {
   VType *ui = unalias (iface);
   std::string name = "__v_itab_" + sanitize (concrete->cname) + "__"
-		     + sanitize (ui->cname);
+		     + sanitize (ui->cname) + (of_ref ? "__ref" : "");
   auto it = itabs.find (name);
   if (it != itabs.end ())
     return it->second;
@@ -912,7 +954,8 @@ itab_decl (VType *concrete, VType *iface)
   CONSTRUCTOR_APPEND_ELT (ce, f_type,
 			  fold_convert (ptr_type_node,
 					build_fold_addr_expr
-					  (typeinfo_decl (held))));
+					  (of_ref ? ref_typeinfo_decl (held)
+					   : typeinfo_decl (held))));
   vec<constructor_elt, va_gc> *me = NULL;
   for (size_t i = 0; i < ui->iface->methods.size (); i++)
     {
@@ -2354,8 +2397,11 @@ gen_eq_body (tree decl, VType *t)
 	tree tpp = build_pointer_type (build_pointer_type (typeinfo_type ()));
 	tree ta = build_simple_mem_ref (fold_convert (tpp, ia));
 	tree tb = build_simple_mem_ref (fold_convert (tpp, ib));
-	require (build2 (EQ_EXPR, boolean_type_node, ta, tb));
+	/* Each type has an equality function of its own, which the type
+	   information of references to it has as well.  */
 	tree eqp = component (build_simple_mem_ref (ta), "eq");
+	require (build2 (EQ_EXPR, boolean_type_node, eqp,
+			 component (build_simple_mem_ref (tb), "eq")));
 	require (build2 (NE_EXPR, boolean_type_node, eqp, null_pointer_node));
 	tree eft = build_function_type_list (boolean_type_node, ptr_type_node,
 					     ptr_type_node, NULL_TREE);

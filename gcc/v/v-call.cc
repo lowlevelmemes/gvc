@@ -3669,6 +3669,22 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 			      call));
 	      return Value (res, bt.string);
 	    }
+	  /* The official compiler has the str() of what a condition or a
+	     cast takes out of an interface that was made of a reference
+	     give that of the reference.  */
+	  if (mname == "str" && e->args.empty () && recv.held_itab && m->decl)
+	    {
+	      tree itab = recv.held_itab;
+	      Value r = call_fn (fc, m, &recv, e->args, loc, expected, e);
+	      if (!r.ok () || unalias (r.type)->kind != TK_STRING)
+		return r;
+	      tree s = save_to_tmp (fc, r.t);
+	      return Value (build3 (COND_EXPR, TREE_TYPE (s),
+				    itab_of_ref (itab),
+				    build_call_n (rt ("__v_string_concat"), 2,
+						  build_v_string ("&"), s), s),
+			    bt.string);
+	    }
 	  return call_fn (fc, m, &recv, e->args, loc, expected, e);
 	}
       VType *u = unalias (rt0);
@@ -3802,7 +3818,22 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 		      args.push_back (make_array_from (fc, at, elems));
 		    }
 		}
-	      return call_iface_method (fc, obj, mname, args, loc);
+	      Value r = call_iface_method (fc, obj, mname, args, loc);
+	      /* The official compiler has `(x as Iface).str()` of an X that a
+		 condition narrows from an interface to a type give that of a
+		 reference.  */
+	      Expr *as = strip_parens (callee->a);
+	      std::string apath;
+	      const SmartCast *ac = as->kind == E_AS && as->a
+				    && expr_path (strip_parens (as->a), apath)
+				    ? fc.find_cast (apath) : nullptr;
+	      if (flag_v_strictly_conforming && mname == "str" && args.empty ()
+		  && r.ok () && unalias (r.type)->kind == TK_STRING && ac
+		  && ac->from && unalias (ac->from)->kind == TK_IFACE
+		  && ac->to && unalias (ac->to)->kind != TK_IFACE)
+		r = Value (build_call_n (rt ("__v_string_concat"), 2,
+					 build_v_string ("&"), r.t), bt.string);
+	      return r;
 	    }
 	  /* A method with a body of an embedded interface, which takes the
 	     value as that interface.  */

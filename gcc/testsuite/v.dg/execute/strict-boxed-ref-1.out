@@ -1,0 +1,14 @@
+&custom(pointer)
+&custom(pointer)
+&custom(pointer)
+custom(value)
+custom(value)
+&custom(value)
+true
+false
+record(pointer)
+true
+&record(pointer)
+record(value)
+true
+&record(value)
