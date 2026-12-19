@@ -2865,9 +2865,34 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  if (handled)
 	    return r;
 	}
+      /* Through references to what has the method.  An alias of a
+	 reference has methods of its own, as V's documentation has it, and,
+	 as with the official compiler, not those of what it refers to, but
+	 for the interfaces that it implements.  */
+      auto alias_method = [&] (VType *t) -> bool {
+	if (t->kind != TK_ALIAS)
+	  return false;
+	FnInfo *am = find_method (t, mname, nullptr);
+	if (!am)
+	  return false;
+	for (VType *a = t; a && a->kind == TK_ALIAS; a = a->elem)
+	  if (am->recv == a || (am->generic_of && am->generic_of->recv == a))
+	    return true;
+	return false;
+      };
       VType *rt0 = recv.type;
-      while (unalias (rt0)->kind == TK_PTR)
-	rt0 = unalias (rt0)->elem;
+      while (unalias (rt0)->kind == TK_PTR && !alias_method (rt0))
+	{
+	  if (rt0->kind == TK_ALIAS && mname != "str"
+	      && find_method (unalias (rt0)->elem, mname, nullptr))
+	    {
+	      error_at (loc, "type %qs has no method %qs, which the type "
+			"that it refers to has", rt0->name.c_str (),
+			mname.c_str ());
+	      return error_value ();
+	    }
+	  rt0 = unalias (rt0)->elem;
+	}
       /* In a branch of several variants of a sum, a method that each of
 	 them has is that of the variant held, as with the official
 	 compiler, rather than one of the sum.  */
