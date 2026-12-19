@@ -1157,6 +1157,20 @@ narrow_attr_schemas (FnCtx &fc, Expr *e,
       narrow_attr_schemas (fc, e->b, saved, truth);
       return;
     }
+  /* Where `a || b` holds, the side that held at compile time does, b
+     where a does not, as with the official compiler, which narrows
+     nothing where `a && b` does not hold.  */
+  if (e->kind == E_INFIX && e->op == T_OR && truth)
+    {
+      if (eval_comptime_cond (fc, e->a))
+	narrow_attr_schemas (fc, e->a, saved, true);
+      else
+	{
+	  narrow_attr_schemas (fc, e->a, saved, false);
+	  narrow_attr_schemas (fc, e->b, saved, true);
+	}
+      return;
+    }
   if (VType *sch = attr_is_schema (fc, e))
     if (e->flag != truth)
       {
@@ -1180,10 +1194,22 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	return !eval_comptime_cond (fc, e->a);
       break;
     case E_INFIX:
-      if (e->op == T_AND)
-	return eval_comptime_cond (fc, e->a) && eval_comptime_cond (fc, e->b);
-      if (e->op == T_OR)
-	return eval_comptime_cond (fc, e->a) || eval_comptime_cond (fc, e->b);
+      /* The right side of `a && b` is tested where a holds, and that of
+	 `a || b` where it does not, attributes narrowed to schemas by
+	 a.  */
+      if (e->op == T_AND || e->op == T_OR)
+	{
+	  bool a = eval_comptime_cond (fc, e->a);
+	  if (a == (e->op == T_OR))
+	    return a;
+	  std::vector<std::pair<std::string, VType *> > saved;
+	  narrow_attr_schemas (fc, e->a, saved, a);
+	  bool b = eval_comptime_cond (fc, e->b);
+	  for (size_t k = saved.size (); k-- > 0;)
+	    if (fc.ct.count (saved[k].first))
+	      fc.ct[saved[k].first].schema = saved[k].second;
+	  return b;
+	}
       if ((e->op == K_IN || e->op == T_NOT_IN) && e->b
 	  && e->b->kind == E_ARRAY_LIT)
 	return eval_comptime_in (fc, e) > 0;
