@@ -397,6 +397,7 @@ extern Compiler comp;
 
 /* v-module.cc */
 /* Load module PATH, imported in a file of directory IMPORTER, if any.  */
+bool nested_module_file_p (FileUnit *fu);
 Module *load_module (const std::string &path, location_t loc,
 		     const std::string &importer = "");
 Module *load_module_declaring_global (const std::string &name,

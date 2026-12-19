@@ -1139,6 +1139,17 @@ project_root_of (const std::string &dir)
     }
 }
 
+/* Whether the module of the program's own file FU is in another module's
+   directory in its project, and so has a longer path than its name.  */
+
+bool
+nested_module_file_p (FileUnit *fu)
+{
+  std::string dir = real_dir (dir_of (fu->path));
+  std::string root = project_root_of (dir);
+  return !root.empty () && dir != root && dir_of (dir) != root;
+}
+
 /* The name that the v.mod of directory ROOT gives its package, or "".  */
 
 static std::string

@@ -431,7 +431,8 @@ check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
 	error_at (loc, "duplicate of an import symbol %qs", name.c_str ());
     }
   else if (name == fc.mod->name
-	   && fc.mod->path.find ('.') == std::string::npos)
+	   && fc.mod->path.find ('.') == std::string::npos
+	   && (name == "main" || !file || !nested_module_file_p (file)))
     {
       if (reported.insert (loc).second)
 	stricter_rule (loc, name == "main" && file
