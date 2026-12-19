@@ -1644,6 +1644,41 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (c_conversion (fc, v, to, c))
 	return c;
     }
+  /* A reference to a result or an option of T, `&r`, is a result or an
+     option of a reference to T: to what it holds, or its error or none,
+     as with the official compiler.  */
+  if (f->kind == TK_PTR && f->elem
+      && (t->kind == TK_RESULT || t->kind == TK_OPTION)
+      && unalias (f->elem)->kind == t->kind && unalias (f->elem)->elem
+      && t->elem && unalias (t->elem)->kind == TK_PTR
+      && unalias (unalias (t->elem)->elem)
+	 == unalias (unalias (f->elem)->elem))
+    {
+      tree o = build_simple_mem_ref (save_to_tmp (fc, v.t));
+      tree res = fc.tmp (gt);
+      fc.push_stmts ();
+      Value w = wrap_option (fc, Value (fold_convert (gcc_type (t->elem),
+						     build_fold_addr_expr
+						       (opt_data (o))),
+					t->elem), to, loc);
+      if (w.ok ())
+	fc.add (build2 (MODIFY_EXPR, gt, res, w.t));
+      tree some = fc.pop_stmts ();
+      fc.push_stmts ();
+      Value n = t->kind == TK_RESULT
+		? result_error (fc, Value (res_err (o), bt.ierror), to, loc)
+		: option_none (to);
+      if (n.ok ())
+	fc.add (build2 (MODIFY_EXPR, gt, res, n.t));
+      tree none = fc.pop_stmts ();
+      if (!w.ok () || !n.ok ())
+	return error_value ();
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			      build_int_cst (TREE_TYPE (opt_state (o)), 0)),
+		      some, none));
+      return Value (res, to);
+    }
   /* A mut parameter or receiver refers to the caller's value: it passes
      where a reference to it, or a voidptr, is expected, as with the
      official V compiler.  */
