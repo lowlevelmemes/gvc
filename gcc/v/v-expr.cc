@@ -7439,9 +7439,12 @@ lower_is (FnCtx &fc, Expr *e)
     return v;
   /* A value that a smart cast narrows to the type tested, or to one that
      is neither a sum nor an interface, is tested again as it is
-     declared, as with the official compiler, as after an assert.  */
+     declared, as with the official compiler, as after an assert; so is a
+     sum narrowed to a variant that is a reference to a sum (see
+     lower_as).  */
   std::string ipath;
-  if (e->type && expr_path (e->a, ipath) && fc.find_cast (ipath))
+  const SmartCast *isc;
+  if (e->type && expr_path (e->a, ipath) && (isc = fc.find_cast (ipath)))
     {
       VType *nu = unalias (v.type);
       while (nu->kind == TK_PTR)
@@ -7450,7 +7453,9 @@ lower_is (FnCtx &fc, Expr *e)
 		 ? fc.resolve (e->type) : nullptr;
       if ((nu->kind != TK_SUM && nu->kind != TK_IFACE
 	   && nu->kind != TK_OPTION)
-	  || (t && !is_error (t) && unalias (t) == nu))
+	  || (t && !is_error (t) && unalias (t) == nu)
+	  || (unalias (v.type)->kind == TK_PTR && nu->kind == TK_SUM
+	      && isc->from && unalias (isc->from)->kind == TK_SUM))
 	{
 	  std::string saved = fc.uncast_path;
 	  fc.uncast_path = ipath;
@@ -7598,6 +7603,24 @@ lower_as (FnCtx &fc, Expr *e)
   Value v = lower_expr (fc, e->a);
   if (!v.ok ())
     return v;
+  /* A sum narrowed to a variant that is a reference to a sum, as `x` of
+     `type T = int | &T` after `x is &T`: `as` takes the sum that it is,
+     as with the official compiler, rather than what the reference refers
+     to.  */
+  std::string apath;
+  const SmartCast *asc;
+  if (unalias (v.type)->kind == TK_PTR && unalias (v.type)->elem
+      && unalias (unalias (v.type)->elem)->kind == TK_SUM
+      && expr_path (e->a, apath) && (asc = fc.find_cast (apath))
+      && asc->from && unalias (asc->from)->kind == TK_SUM)
+    {
+      std::string saved_uncast = fc.uncast_path;
+      fc.uncast_path = apath;
+      v = lower_expr (fc, e->a);
+      fc.uncast_path = saved_uncast;
+      if (!v.ok ())
+	return v;
+    }
   /* `o as Sum` and `o as Variant` of an option O of a sum or of a
      reference to one: of the sum that it holds, as with the official
      compiler; a none panics.  */
