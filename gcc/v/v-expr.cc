@@ -4895,6 +4895,34 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
   while (unalias (base.type)->kind == TK_PTR)
     {
       VType *pe = unalias (unalias (base.type)->elem);
+      /* As with the official compiler, only a parameter that refers to a
+	 fixed array is indexed as the array is: indexes of other
+	 references to one are those of pointers, for unsafe code, which
+	 gives the elements of the array all the same, but for a global that
+	 starts out as `&Alias{...}` of an alias of an alias, which gives the
+	 array.  */
+      if (pe->kind == TK_FIXED && !(e->b && e->b->kind == E_RANGE))
+	{
+	  Expr *bx = strip_parens (e->a);
+	  LocalVar *blv = bx->kind == E_IDENT ? fc.lookup_var (bx->name)
+			  : nullptr;
+	  if (fc.unsafe_depth == 0 && !c_interop_code (fc)
+	      && !(blv && (blv->is_param || blv->captured)))
+	    break;
+	  VType *ae = unalias (base.type)->elem;
+	  GlobalInfo *bg = flag_v_strictly_conforming && fc.unsafe_depth > 0
+			   && !blv && bx->kind == E_IDENT && fc.mod
+			   ? find_global (fc.mod, bx->name) : nullptr;
+	  Expr *bi = bg && bg->decl ? strip_parens (bg->decl->value) : nullptr;
+	  if (bi && bi->kind == E_PREFIX && bi->op == T_AMP && bi->a
+	      && bi->a->type && ae->kind == TK_ALIAS && ae->elem
+	      && ae->elem->kind == TK_ALIAS)
+	    {
+	      base = Value (fold_convert (gcc_type (ptr_to (ae->elem)),
+					  base.t), ptr_to (ae->elem));
+	      break;
+	    }
+	}
       if (pe->kind == TK_ARRAY || pe->kind == TK_MAP || pe->kind == TK_FIXED
 	  || pe->kind == TK_STRING || pe->kind == TK_PTR)
 	{
