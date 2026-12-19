@@ -2772,6 +2772,27 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	  }
       }
   }
+  /* The official compiler has a call of a name alone in a method of a
+     generic type call the method of its receiver that has the name.  */
+  if (flag_v_strictly_conforming && callee->kind == E_IDENT
+      && !fc.subst.empty () && fc.fn && fc.fn->decl && fc.fn->recv
+      && !fc.fn->is_static_method)
+    {
+      const std::string &rn = fc.fn->decl->receiver.name;
+      if (!rn.empty () && rn != "_" && !fc.lookup_var (callee->name)
+	  && fc.lookup_var (rn)
+	  && find_method (fc.fn->recv, callee->name, nullptr))
+	{
+	  Expr *r = new_expr (E_IDENT, callee->loc);
+	  r->name = rn;
+	  Expr *s = new Expr (*callee);
+	  s->kind = E_SELECTOR;
+	  s->a = r;
+	  Expr *c = new Expr (*e);
+	  c->a = s;
+	  return lower_call (fc, c, expected);
+	}
+    }
   if (!cast_call_p (fc, e))
     for (Expr *arg : e->args)
       mark_call_borrow (fc, arg);
