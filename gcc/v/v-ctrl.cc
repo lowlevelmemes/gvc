@@ -2338,7 +2338,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
      loop, some of which may.  */
   if (e->or_kind == OR_BLOCK && x->kind == E_CALL && x->a
       && x->a->kind == E_COMPTIME_SELECTOR && !x->a->b
-      && fc.ct.count (x->a->name) && fc.ct[x->a->name].kind == "method"
+      && (x->a->name == "method"
+	  || (fc.ct.count (x->a->name)
+	      && fc.ct[x->a->name].kind == "method"))
       && t->kind != TK_OPTION
       && t->kind != TK_RESULT)
     return v;

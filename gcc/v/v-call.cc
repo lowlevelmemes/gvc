@@ -1372,6 +1372,34 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 						     (gcc_type (pt)), v.t));
 		  continue;
 		}
+	      /* As with the official compiler, a reflected call passes the
+		 struct that its argument embeds where the method takes it.  */
+	      if (reflected && vu->kind == TK_STRUCT && pu->kind == TK_STRUCT)
+		{
+		  std::function<Value (Value)> embedded
+		    = [&] (Value s) -> Value {
+		    VType *su = unalias (s.type);
+		    resolve_struct (su);
+		    for (auto &fi : su->st->fields)
+		      if (fi.is_embed && unalias (fi.type) == pu)
+			return field_access (fc, s, fi.name, a->loc, true);
+		    for (auto &fi : su->st->fields)
+		      if (fi.is_embed && unalias (fi.type)->kind == TK_STRUCT)
+			{
+			  Value r = embedded (field_access (fc, s, fi.name,
+							    a->loc, true));
+			  if (r.ok ())
+			    return r;
+			}
+		    return error_value ();
+		  };
+		  Value ev = embedded (v);
+		  if (ev.ok ())
+		    {
+		      vec_safe_push (av, addr_of (fc, ev));
+		      continue;
+		    }
+		}
 	      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
 			v.type->name.c_str (), pt->name.c_str ());
 	      ok = false;
