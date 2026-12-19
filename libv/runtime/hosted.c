@@ -159,6 +159,14 @@ __v_os_errno (void)
   return errno;
 }
 
+/* C.stdin, C.stdout and C.stderr: 0, 1 and 2.  */
+
+void *
+__v_c_stream (v_int n)
+{
+  return n == 0 ? stdin : n == 1 ? stdout : stderr;
+}
+
 /* C.errno = E.  */
 
 void

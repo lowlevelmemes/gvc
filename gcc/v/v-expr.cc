@@ -4559,13 +4559,22 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	    return Value (isize_cst (-1), bt.int_);
 	  if (e->name == "errno")
 	    return Value (build_call_n (rt ("__v_os_errno"), 0), bt.int_);
+	  VType *xt = expected ? unalias (expected) : nullptr;
+	  /* The streams of stdio.h are macros in some C libraries.  */
+	  int stream = e->name == "stdin" ? 0 : e->name == "stdout" ? 1
+		       : e->name == "stderr" ? 2 : -1;
+	  if (stream >= 0 && xt
+	      && (xt->kind == TK_VOIDPTR || xt->kind == TK_PTR))
+	    return Value (fold_convert (gcc_type (expected),
+					build_call_n (rt ("__v_c_stream"), 1,
+						      isize_cst (stream))),
+			  expected);
 	  /* As V's documentation has it, a C global needs no declaration
 	     where the context gives its type: `[4]u8(C.buffer)`.  A name
 	     without lower case letters is one of a macro, as a rule.  */
 	  bool lower = false;
 	  for (char c : e->name)
 	    lower = lower || ISLOWER (c);
-	  VType *xt = expected ? unalias (expected) : nullptr;
 	  if (lower && xt && !is_error (xt) && xt->kind != TK_VOID
 	      && xt->kind != TK_INT_LIT && xt->kind != TK_FLOAT_LIT
 	      && xt->kind != TK_NIL && xt->kind != TK_NONE
@@ -8127,6 +8136,40 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Expr *x = e->a;
 	while (x->kind == E_PAREN)
 	  x = x->a;
+	/* &C.name(p).field: the field of what the cast &C.name(p) refers
+	   to, as &Name(p).field is.  */
+	if (x->kind == E_SELECTOR && x->a && e->a->kind != E_PAREN)
+	  {
+	    Expr *root = x->a;
+	    while ((root->kind == E_SELECTOR || root->kind == E_INDEX)
+		   && root->a)
+	      root = root->a;
+	    VType *ct = nullptr;
+	    if (root->kind == E_CALL && root->args.size () == 1 && root->a
+		&& root->a->kind == E_SELECTOR && root->a->a
+		&& root->a->a->kind == E_IDENT && root->a->a->name == "C"
+		&& is_type_expr (fc, root->a, &ct) && ct
+		&& unalias (ct)->kind == TK_STRUCT)
+	      {
+		Expr *cast = new_expr (E_PREFIX, root->loc);
+		cast->op = T_AMP;
+		cast->a = new_expr (E_CALL, root->loc);
+		*cast->a = *root;
+		/* A copy of the selectors, whose root is the cast.  */
+		std::vector<Expr *> chain;
+		for (Expr *y = x; y != root; y = y->a)
+		  chain.push_back (y);
+		Expr *at = cast;
+		for (size_t i = chain.size (); i-- > 0;)
+		  {
+		    Expr *c = new_expr (chain[i]->kind, chain[i]->loc);
+		    *c = *chain[i];
+		    c->a = at;
+		    at = c;
+		  }
+		return lower_expr (fc, at, expected);
+	      }
+	  }
 	/* &m[k] or { ... }: the address of the value in the map, or what
 	   the block gives when the key is missing, nil say, as with the
 	   official compiler.  */

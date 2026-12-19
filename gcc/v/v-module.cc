@@ -205,6 +205,10 @@ comptime_ident_true (const std::string &n, bool is_custom, bool *known)
       if (n == "new_int" && POINTER_SIZE == 64)
 	return true;
       auto it = opts.defines.find (n);
+      /* libv's builtin has no arenas, which the official one lacks with
+	 this option.  */
+      if (n == "no_builtin_arena" && it == opts.defines.end ())
+	return true;
       return it != opts.defines.end () && it->second != "false"
 	     && it->second != "0";
     }
