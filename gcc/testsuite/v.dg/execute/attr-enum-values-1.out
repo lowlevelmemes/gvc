@@ -1,0 +1,3 @@
+red: json|true|RED|true
+red: skip|false||false
+green: legacy|false||true

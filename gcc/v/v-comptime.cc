@@ -1451,7 +1451,9 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
      binds, as with the official compiler.  */
   if (what == "attributes" && src->a->kind == E_IDENT
       && fc.ct.count (src->a->name)
-      && (fc.ct[src->a->name].method || fc.ct[src->a->name].field))
+      && (fc.ct[src->a->name].method || fc.ct[src->a->name].field
+	  || (fc.ct[src->a->name].kind == "value"
+	      && fc.ct[src->a->name].owner)))
     {
       const FnCtx::ComptimeBinding &ob = fc.ct[src->a->name];
       const Attrs *as = nullptr;
@@ -1459,6 +1461,11 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	as = &ob.method->decl->attrs;
       else if (ob.field && ob.field->attrs)
 	as = ob.field->attrs;
+      /* Those of an enum value of `$for value in E.values`, as V's
+	 documentation has them.  */
+      else if (ob.kind == "value" && unalias (ob.owner)->en
+	       && (size_t) ob.index < unalias (ob.owner)->en->attrs.size ())
+	as = unalias (ob.owner)->en->attrs[ob.index];
       if (!as)
 	return;
       Attrs copy = *as;
@@ -2442,7 +2449,8 @@ reflected_attribute (FnCtx &fc, const Attr *a, location_t loc)
   int kind = 0;
   if (a->cond)
     kind = 4;
-  else if (a->has_arg && a->arg_is_string)
+  /* `@['x']` is of the string kind, as V's documentation has it.  */
+  else if (a->name_is_string || (a->has_arg && a->arg_is_string))
     kind = 1;
   else if (a->has_arg && (a->arg == "true" || a->arg == "false"))
     kind = 3;
