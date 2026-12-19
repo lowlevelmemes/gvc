@@ -3609,16 +3609,27 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
       resolve_fn (m);
       bool by_ref = m->recv_ptr && !m->recv_mut;
       VType *ur = m->recv ? unalias (m->recv) : nullptr;
-      if (by_ref && fc.unsafe_depth == 0
-	  && !(ur && ur->kind == TK_STRUCT && ur->st && ur->st->is_heap))
-	{
-	  error_at (e->loc, "method %<%s.%s%> cannot be used as a value "
-		    "outside %<unsafe%> blocks as its receiver might refer to "
-		    "an object stored on stack; consider declaring %qs as "
-		    "%<@[heap]%>", m->recv->name.c_str (), e->name.c_str (),
-		    m->recv->name.c_str ());
-	  return error_value ();
-	}
+      /* The official compiler takes the method of an instance of a generic
+	 struct as a value even so, referring to the receiver: one that
+	 cannot change is then the same as a copy of it, which is what it
+	 refers to here, and another one is refused but in the strictly
+	 conforming mode.  */
+      bool generic_recv = ur && ur->generic_of;
+      if (by_ref && fc.unsafe_depth == 0 && generic_recv
+	  && unalias (obj.type)->kind != TK_PTR
+	  && (!obj.lvalue || (!obj.is_mut && !obj.mut_ref && !obj.ref_param)))
+	by_ref = false;
+      else if (by_ref && fc.unsafe_depth == 0
+	       && !(ur && ur->kind == TK_STRUCT && ur->st && ur->st->is_heap)
+	       && stricter_rule (e->loc, generic_recv ? Upstream::none
+						      : Upstream::error,
+				 "method %<%s.%s%> cannot be used as a value "
+				 "outside %<unsafe%> blocks as its receiver "
+				 "might refer to an object stored on stack; "
+				 "consider declaring %qs as %<@[heap]%>",
+				 m->recv->name.c_str (), e->name.c_str (),
+				 m->recv->name.c_str ()))
+	return error_value ();
       /* A `mut` method of a variable, or of a field of one, given as an
 	 argument or that a local only calls, refers to it, as with the
 	 official compiler: the variable then lives on the heap, or a `mut`

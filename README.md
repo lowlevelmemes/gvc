@@ -76,6 +76,9 @@ them:
   globals that would start out null;
 - `asm` blocks, union reads, calls of `@[unsafe]` functions and `++` and
   `--` of pointers outside `unsafe`;
+- the methods with a reference receiver of instances of generic structs
+  that can change, taken as values outside `unsafe`, which the official
+  compiler refuses for other structs;
 - the addresses of the payloads of mutable sum types and of the fields of
   the elements of mutable arrays, which move;
 - writes to the fields of arrays, increments and in-place changes through

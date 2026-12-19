@@ -733,6 +733,11 @@ Reading a member of a union, and calling a function that
 @code{@@[unsafe]} marks, which V's documentation only allows in
 @code{unsafe} code and the official compiler warns about.
 @item
+Taking as a value, outside @code{unsafe}, the method with a reference
+receiver of an instance of a generic struct that can change, which then
+refers to a variable that may be on the stack: the official compiler
+refuses it for other structs only.
+@item
 Writing to the fields of an array, which V's documentation has
 read-only: the official compiler checks only @code{a.len = n} and
 @code{a.len += n}.
