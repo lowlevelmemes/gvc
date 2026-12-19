@@ -2031,6 +2031,15 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 		return error_value ();
 	      return Value (fold_convert (gt, v.t), to);
 	    }
+	  /* The official compiler takes a method that has no parameters,
+	     bound to a value, for a function of a voidptr, which the
+	     method does not get.  */
+	  if (flag_v_strictly_conforming && f->params.empty ()
+	      && t->params.size () == 1 && !t->variadic
+	      && unalias (t->params[0])->kind == TK_VOIDPTR
+	      && unalias (f->ret) == unalias (t->ret) && v.src
+	      && strip_parens (v.src)->kind == E_SELECTOR)
+	    return Value (fold_convert (gt, v.t), to);
 	}
       break;
     case TK_MAP:
@@ -5461,6 +5470,26 @@ writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 Value
 lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 {
+  /* The official compiler lets a reflection loop assign integers to fields
+     of enums, and the address of a reference to a @[heap] struct to a field
+     that is one, which then is that reference.  */
+  if (flag_v_strictly_conforming && lhs->kind == E_COMPTIME_SELECTOR
+      && lhs->b && rhs.ok ())
+    {
+      VType *lt = expr_type_quiet (fc, lhs);
+      VType *lu = lt ? unalias (lt) : nullptr, *ru = unalias (rhs.type);
+      if (lu && lu->kind == TK_ENUM
+	  && (is_integer (rhs.type) || ru->kind == TK_INT_LIT))
+	rhs = Value (fold_convert (gcc_type (lt), rhs.t), lt);
+      else if (lu && lu->kind == TK_PTR && lu->elem && ru->kind == TK_PTR
+	       && ru->elem && unalias (ru->elem) == lu
+	       && unalias (lu->elem)->kind == TK_STRUCT
+	       && unalias (lu->elem)->st && unalias (lu->elem)->st->is_heap)
+	{
+	  rhs = deref (rhs);
+	  rhs.lvalue = false;
+	}
+    }
   /* Map element assignment: m[k] = v  */
   if (lhs->kind == E_INDEX && !(lhs->b && lhs->b->kind == E_RANGE))
     {
@@ -7678,6 +7707,12 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	      if (!v.ok ())
 		return v;
 	      v = array_cast_source (fc, ptr_to (t), v, y->args[0]);
+	      /* The official compiler takes a fixed array for the address
+		 of its elements there, which V's documentation does
+		 not.  */
+	      if (flag_v_strictly_conforming && fc.unsafe_depth > 0
+		  && unalias (v.type)->kind == TK_FIXED)
+		v = Value (heap_box (fc, v).t, ptr_to (unalias (v.type)->elem));
 	      if (is_ptr_like (v.type) || is_integer (v.type)
 		  || v.type->kind == TK_NIL)
 		{
