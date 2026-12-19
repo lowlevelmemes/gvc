@@ -1568,8 +1568,9 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	}
       return;
     }
-  /* `$for attr in f.attributes` of a function, a static method, or an
-     immutable variable given one, as with the official compiler.  */
+  /* `$for attr in f.attributes` of a function, one of an imported module
+   too, a static method, or an immutable variable given one, as with the
+   official compiler.  */
   if (what == "attributes")
     {
       std::function<const Attrs *(Expr *, int)> fn_attrs
@@ -1586,6 +1587,19 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 		    && fc.mod->fns[x->name]->decl)
 		  return &fc.mod->fns[x->name]->decl->attrs;
 		return nullptr;
+	      }
+	    /* `mod.fn` of an imported module.  */
+	    if (x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT
+		&& !fc.lookup_var (x->a->name) && fc.file)
+	      {
+		FileScope &fs = file_scope (fc.file);
+		auto it = fs.aliases.find (x->a->name);
+		if (it != fs.aliases.end ())
+		  {
+		    auto ft = it->second->fns.find (x->name);
+		    return ft != it->second->fns.end () && ft->second->decl
+			   ? &ft->second->decl->attrs : nullptr;
+		  }
 	      }
 	    /* A static method only through a variable given it.  */
 	    if (x->kind == E_SELECTOR && depth > 0 && x->a
