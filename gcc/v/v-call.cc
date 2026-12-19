@@ -1783,14 +1783,19 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  fc.null_ok.push_back (x);
 	}
       /* The value of an unsafe block, an if or a match passed to a
-	 reference to a struct gets its type from its branches, so that a
-	 value is passed by reference as it would be by itself.  */
+	 reference gets its type from its branches, so that a value is passed
+	 by reference as it would be by itself.  */
       VType *want = pt;
       Expr *sa = strip_parens (a);
       if (unalias (pt)->kind == TK_PTR && unalias (pt)->elem
-	  && unalias (unalias (pt)->elem)->kind == TK_STRUCT
 	  && (sa->kind == E_UNSAFE || sa->kind == E_IF || sa->kind == E_MATCH))
-	want = nullptr;
+	{
+	  VType *el = unalias (unalias (pt)->elem);
+	  VType *given = el->kind == TK_STRUCT ? el
+			 : f->is_c ? nullptr : expr_type_quiet (fc, sa);
+	  if (given && unalias (given) == el)
+	    want = nullptr;
+	}
       /* A range of a fixed array passed to a reference to an array
 	 borrows its elements, as V's documentation has it.  */
       bool view = false;
