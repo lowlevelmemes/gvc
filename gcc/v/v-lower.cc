@@ -161,6 +161,7 @@ FnCtx::declare (const std::string &name, VType *type, tree decl,
   lv->decl = decl;
   lv->is_mut = is_mut;
   lv->loc = loc;
+  lv->unsafe_level = unsafe_depth;
   if (scopes.empty ())
     push_scope ();
   scopes.back ().vars[name] = lv;
@@ -328,6 +329,10 @@ check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
 	   of select, which the documentation does not except.  */
 	reported_p = stricter_rule (loc, Upstream::none,
 				    "redefinition of %qs", n);
+      else if (flag_v_strictly_conforming && prev->unsafe_level > 0
+	       && fc.unsafe_depth > prev->unsafe_level)
+	/* Nor that of an unsafe block in another.  */
+	reported_p = false;
       else
 	{
 	  error_at (loc, "redefinition of %qs", n);

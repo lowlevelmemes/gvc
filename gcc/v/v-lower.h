@@ -116,6 +116,7 @@ struct LocalVar
   bool aliases_immutable = false;
   bool is_param = false;	/* A parameter or a receiver.  */
   bool is_range = false;	/* The variable of a loop over a range.  */
+  int unsafe_level = 0;		/* The unsafe blocks that it is in.  */
   /* The reference of `for mut x in &coll`, through which assignments and
      increments change the element, as with the official compiler.  */
   bool auto_deref = false;
