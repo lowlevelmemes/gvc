@@ -459,6 +459,28 @@ unify (VType *param, VType *arg, std::map<std::string, VType *> &out)
 	for (size_t i = 0; i < param->elems.size () && i < ua->elems.size ();
 	     i++)
 	  unify (param->elems[i], ua->elems[i], out);
+      /* A value of a type that implements a generic interface, as an
+	 `Animal[int]` with `get() int` given for a `Gettable[T]` of
+	 `get() T`: what the signatures of its methods give, as with the
+	 official compiler.  */
+      else if (param->kind == TK_IFACE && param->generic_of && param->iface
+	       && unalias (ua)->kind != TK_IFACE)
+	{
+	  VType *ut = unalias (ua);
+	  while (ut->kind == TK_PTR)
+	    ut = unalias (ut->elem);
+	  resolve_iface (param);
+	  for (const IfaceMethod &im : param->iface->methods)
+	    if (FnInfo *m = find_method (ut, im.name, nullptr))
+	      {
+		resolve_fn (m);
+		for (size_t i = 0; i < im.params.size () && i < m->params.size ();
+		     i++)
+		  unify (im.params[i], m->params[i], out);
+		if (im.ret && m->ret)
+		  unify (im.ret, m->ret, out);
+	      }
+	}
       /* A variant of a generic sum, as `Node[f64]` given for a `Chain[T]`
 	 of `Node[T] | Empty`, gives the arguments of its own.  */
       else if (param->kind == TK_SUM && param->generic_of && ua->generic_of)
