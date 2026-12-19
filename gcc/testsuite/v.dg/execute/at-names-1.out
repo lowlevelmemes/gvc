@@ -1,0 +1,5 @@
+make Aa.make Aa main.Aa.make (static)
+get Bx[T].get Bx[T] main.Bx[T]{}.get
+of Bx.of Bx
+byref Aa.byref Aa main.Aa{}.byref
+plain plain "" plain plain  main.plain

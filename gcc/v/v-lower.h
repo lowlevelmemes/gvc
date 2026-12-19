@@ -210,6 +210,8 @@ public:
   FnCtx &operator= (const FnCtx &) = delete;
 
   FnInfo *fn = nullptr;
+  /* In a function literal, the function that it is in.  */
+  FnInfo *enclosing_fn = nullptr;
   /* The body of the function or function literal being lowered.  */
   Block *body = nullptr;
   /* Lowering the place whose field a write changes: the maps of maps on

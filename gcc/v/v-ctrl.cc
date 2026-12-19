@@ -5652,9 +5652,11 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   int unsafe_depth, std::map<std::string, LocalVar *> outer,
 		   std::vector<bool> pmut, std::vector<bool> plocal_mut,
 		   std::map<std::string, FnCtx::ComptimeBinding> ct,
-		   std::map<std::string, VType *> local_types)
+		   std::map<std::string, VType *> local_types,
+		   FnInfo *enclosing_fn)
 {
   FnCtx fc;
+  fc.enclosing_fn = enclosing_fn;
   fc.ct = ct;
   fc.local_types = local_types;
   fc.mod = mod;
@@ -5988,10 +5990,11 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   std::map<std::string, VType *> subst = fc.subst;
   int ud = fc.unsafe_depth;
   std::map<std::string, LocalVar *> outer = visible_locals (fc);
+  FnInfo *around = fc.fn ? fc.fn : fc.enclosing_fn;
   queue_job ([=] () {
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
 		       env_type, pnames, lambda_body, ud, outer, pmut,
-		       plocal_mut, cts, ct_types);
+		       plocal_mut, cts, ct_types, around);
   });
   tree fnaddr = build_fold_addr_expr (decl);
   if (!env_type)

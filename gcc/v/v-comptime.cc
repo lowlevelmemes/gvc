@@ -129,22 +129,49 @@ expand_at_path (FnCtx &fc, Expr *e, std::string &path)
       path.replace (p, strlen (n.first), n.second);
 }
 
+/* The type that the function F is of, as its declaration writes it: `Box[T]`
+   of `fn (b &Box[T]) get ()`, or `Box` of `fn Box.new ()`.  */
+
+static std::string
+function_owner (FnInfo *f)
+{
+  if (f && f->generic_of)
+    f = f->generic_of;
+  if (!f || !f->decl)
+    return "";
+  if (!f->decl->is_method)
+    return f->decl->static_type;
+  const TypeRef *t = f->decl->receiver.type;
+  while (t && t->kind != TR_NAME && t->elem)
+    t = t->elem;
+  if (!t || t->kind != TR_NAME)
+    return f->recv ? f->recv->name : "";
+  std::string s = t->name;
+  for (size_t i = 0; i < t->args.size (); i++)
+    s += (i ? ", " : "[") + t->args[i]->name;
+  return t->args.empty () ? s : s + "]";
+}
+
 Value
 lower_at_ident (FnCtx &fc, Expr *e)
 {
   const std::string &n = e->name;
   std::string s;
+  /* As with the official compiler, a function literal is of the function
+     that it is in.  */
+  FnInfo *fn = fc.fn ? fc.fn : fc.enclosing_fn;
+  std::string owner = function_owner (fn);
+  std::string fn_name = !fn ? "" : fn->decl ? fn->decl->name : fn->name;
   expanded_location x = expand_location (e->loc);
   std::string file = x.file ? x.file : "";
   if (n == "FN")
-    s = fc.fn ? fc.fn->name : "";
+    s = fn_name;
   else if (n == "METHOD")
-    s = fc.fn ? (fc.fn->recv ? fc.fn->recv->name + "." + fc.fn->name
-			     : fc.fn->name) : "";
+    s = owner.empty () ? fn_name : owner + "." + fn_name;
   else if (n == "MOD")
     s = fc.mod ? fc.mod->path : "main";
   else if (n == "STRUCT")
-    s = fc.fn && fc.fn->recv ? fc.fn->recv->name : "";
+    s = owner;
   /* The file that a `#line` directive names, as it names it, as with the
      official compiler; @DIR stays that of the file of the source, as V's
      documentation has it.  */
@@ -161,19 +188,24 @@ lower_at_ident (FnCtx &fc, Expr *e)
   else if (n == "COLUMN")
     s = std::to_string (x.column);
   else if (n == "FILE_LINE")
-    s = file + ":" + std::to_string (x.line);
+    {
+      size_t sl = file.rfind ('/');
+      s = (sl == std::string::npos ? file : file.substr (sl + 1)) + ":"
+	  + std::to_string (x.line);
+    }
   else if (n == "LOCATION")
     {
       /* As the official compiler writes the functions of types.  */
       s = file + ":" + std::to_string (x.line) + ", ";
-      if (fc.fn && fc.fn->is_static_method && fc.fn->decl)
-	s += (fc.mod ? fc.mod->path : "main") + "." + fc.fn->decl->static_type
-	     + "." + fc.fn->decl->name + " (static)";
-      else if (fc.fn && fc.fn->recv)
-	s += (fc.mod ? fc.mod->path : "main") + "." + fc.fn->recv->name + "{}."
-	     + fc.fn->name;
-      else
+      if (!fn)
 	s += fn_display_name (fc);
+      else
+	{
+	  s += (fc.mod ? fc.mod->path : "main") + ".";
+	  if (!owner.empty ())
+	    s += owner + (fn->is_static_method ? "." : "{}.");
+	  s += fn_name + (fn->is_static_method ? " (static)" : "");
+	}
     }
   else if (n == "VEXE")
     s = "gvc";
@@ -221,8 +253,10 @@ lower_at_ident (FnCtx &fc, Expr *e)
     s = target_os_name ();
   else if (n == "CCOMPILER")
     s = "gcc";
+  /* That of the official compiler whose files (`.c.v`) and conditions gvc
+     takes.  */
   else if (n == "BACKEND")
-    s = "gcc";
+    s = "c";
   else if (n == "PLATFORM")
     {
       s = comptime_ident_true ("amd64", false) ? "amd64"
