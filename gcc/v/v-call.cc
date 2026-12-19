@@ -4792,6 +4792,18 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  });
 	  return Value (res, bt.int_);
 	}
+      /* As with the official compiler, a.equals(b) is a == b, though not
+	 for arrays under an alias.  */
+      if (name == "equals" && args.size () == 1 && !is_fixed
+	  && recv.type->kind == TK_ARRAY)
+	{
+	  Value a = r.lvalue ? r : Value (save_to_tmp (fc, r.t), r.type);
+	  Value b = lower_expr (fc, args[0], recv.type);
+	  b = convert_to (fc, b, recv.type, args[0]->loc, "argument");
+	  if (!b.ok ())
+	    return error_value ();
+	  return build_eq (fc, a, b, loc, false);
+	}
       /* As with the official compiler, a.get(i) is the element i, or none
 	 where there is none, as an option of the element, or the element
 	 itself where it is an option; it is a private method of builtin,
