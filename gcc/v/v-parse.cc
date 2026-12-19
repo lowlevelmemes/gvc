@@ -2004,6 +2004,10 @@ Parser::definitely_type_at (size_t i) const
 	      return false;
 	    j++;
 	  }
+	/* `[a]!` is a fixed array literal: no type has the elements of a
+	   bare `!`.  */
+	if (j < toks_.size () && toks_[j].kind == T_NOT && ends_type (j + 1))
+	  return false;
 	return definitely_type_at (j);
       }
     case T_NAME:
