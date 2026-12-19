@@ -1760,6 +1760,15 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	break;
       if (f->kind == TK_NONE)
 	{
+	  /* As with the official compiler, none assigned to a result, of a
+	     global, makes it fail with the error that none is.  */
+	  if (ctx && strcmp (ctx, "assignment") == 0 && bt.ierror)
+	    {
+	      Value e = to_iface (fc, v, bt.ierror, loc);
+	      if (!e.ok ())
+		return e;
+	      return result_error (fc, e, to, loc);
+	    }
 	  /* `return none` in a result function: an empty error.  */
 	  error_at (loc, "cannot return %<none%> from a function returning "
 			 "a result; use %<error(...)%>");
@@ -4774,7 +4783,9 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   if (tb->kind == TK_PTR && unalias (tb->elem)->kind == TK_OPTION
       && ta->kind == TK_NONE)
     return build_eq (fc, a, deref (b), loc, ne);
-  if (ta->kind == TK_OPTION && tb->kind == TK_NONE)
+  /* A result is none, as with the official compiler, when it fails.  */
+  if ((ta->kind == TK_OPTION || ta->kind == TK_RESULT)
+      && tb->kind == TK_NONE)
     {
       tree o = save_to_tmp (fc, a.t);
       return Value (build2 (ne ? EQ_EXPR : NE_EXPR, boolean_type_node,
@@ -4782,7 +4793,8 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 			    build_int_cst (unsigned_char_type_node, 0)),
 		    bt.bool_);
     }
-  if (tb->kind == TK_OPTION && ta->kind == TK_NONE)
+  if ((tb->kind == TK_OPTION || tb->kind == TK_RESULT)
+      && ta->kind == TK_NONE)
     return build_eq (fc, b, a, loc, ne);
   if (ta->kind == TK_NIL || tb->kind == TK_NIL)
     {
