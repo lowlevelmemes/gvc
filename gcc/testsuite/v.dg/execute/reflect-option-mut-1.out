@@ -1,0 +1,17 @@
+Option(none)
+Opt{
+    v: Option(none)
+    s: Option(none)
+    n: 0
+}
+Opt{
+    v: Option(42)
+    s: Option('x')
+    n: 0
+}
+Option(1)
+Opt{
+    v: Option(84)
+    s: Option('xx')
+    n: 0
+}

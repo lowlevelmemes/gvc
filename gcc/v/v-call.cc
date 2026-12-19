@@ -1387,6 +1387,32 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      vec_safe_push (av, heap_box (fc, tv).t);
 	      continue;
 	    }
+	  /* As with the official compiler, `mut obj.$(field.name)?' gives an
+	     option that is none a value first, which the callee then
+	     changes, in a function that has no none to return.  */
+	  if (ax->kind == E_OR && ax->or_kind == OR_PROPAGATE_OPT
+	      && strip_parens (ax->a)->kind == E_COMPTIME_SELECTOR
+	      && !(fc.ret && unalias (fc.ret)->kind == TK_OPTION))
+	    {
+	      Value o = lower_lvalue (fc, ax->a);
+	      VType *ou = o.ok () && o.lvalue && !o.mut_opt
+			  ? unalias (o.type) : nullptr;
+	      if (ou && ou->kind == TK_OPTION)
+		{
+		  tree none = build2 (NE_EXPR, boolean_type_node,
+				      component (o.t, "state"),
+				      build_zero_cst (unsigned_char_type_node));
+		  fc.push_stmts ();
+		  Value d = flag_v_strictly_conforming ? zero_val (ou->elem)
+			    : default_value (fc, ou->elem, a->loc);
+		  d = d.ok () ? wrap_option (fc, d, o.type, a->loc) : d;
+		  if (d.ok ())
+		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (o.t), o.t, d.t));
+		  tree fill = fc.pop_stmts ();
+		  fc.add (build3 (COND_EXPR, void_type_node, none, fill,
+				  build_empty_stmt (a->loc)));
+		}
+	    }
 	  /* A smart cast of what is passed is not what a parameter of its
 	     declared type takes, as with the official compiler: the
 	     callee may replace the whole value.  */
