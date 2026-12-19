@@ -1,0 +1,11 @@
+one|true|a|true|false|false
+two|false||false|false|false
+two_x|true|b|true|false|false
+three|true|7|false|true|false
+four|true|c|true|false|false
+four_y|true|1|false|true|false
+five|true|d|true|false|false
+five_y|true|1|false|true|false
+six|true|true|false|false|true
+seven|false||false|false|false
+eight|true|.e|false|false|false

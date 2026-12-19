@@ -460,6 +460,7 @@ Parser::parse_attrs (Attrs &attrs)
 	  Attr &d = attrs.back ();
 	  if (d.named.count ("msg"))
 	    d.arg = d.named["msg"];
+	  d.call_style = false;
 	  Attr after;
 	  after.name = "deprecated_after";
 	  after.arg = a.named.at ("after");

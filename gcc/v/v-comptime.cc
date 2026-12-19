@@ -1057,6 +1057,53 @@ attr_is_schema (FnCtx &fc, Expr *e)
 	 && find_attr (t->decl->attrs, "attribute") ? t : nullptr;
 }
 
+/* The attributes AS as a loop over attributes has them, as with the
+   official compiler: a call-style attribute that is no use of a schema is
+   one of its first positional argument, if any, and one more of each of
+   its named arguments, `name_key`.  */
+
+static Attrs
+legacy_attrs (FnCtx &fc, const Attrs &as, bool schemas = false)
+{
+  Attrs out;
+  for (auto &a : as)
+    {
+      if (!a.call_style)
+	{
+	  out.push_back (a);
+	  continue;
+	}
+      /* A use of a schema is one attribute, of its first positional
+	 argument, where `$if attr is Schema` can narrow it.  */
+      bool schema = !schemas && attr_schema_type (fc, &a);
+      Attr base = a;
+      base.has_arg = false;
+      base.arg_is_string = false;
+      base.arg.clear ();
+      for (auto &x : a.args)
+	if (x.key.empty ())
+	  {
+	    base.has_arg = true;
+	    base.arg_is_string = x.kind == 's';
+	    base.arg = x.kind == 'e' ? "." + x.text : x.text;
+	    break;
+	  }
+      out.push_back (base);
+      for (auto &x : a.args)
+	if (!x.key.empty () && !schema)
+	  {
+	    Attr n;
+	    n.name = a.name + "_" + x.key;
+	    n.has_arg = true;
+	    n.arg_is_string = x.kind == 's';
+	    n.arg = x.kind == 'e' ? "." + x.text : x.text;
+	    n.loc = x.loc;
+	    out.push_back (n);
+	  }
+    }
+  return out;
+}
+
 void
 narrow_attr_schemas (FnCtx &fc, Expr *e,
 		     std::vector<std::pair<std::string, VType *> > &saved,
@@ -1474,7 +1521,7 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	as = unalias (ob.owner)->en->attrs[ob.index];
       if (!as)
 	return;
-      Attrs copy = *as;
+      Attrs copy = legacy_attrs (fc, *as);
       for (auto &a : copy)
 	{
 	  FnCtx::ComptimeBinding b;
@@ -1529,7 +1576,7 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	}
       if (const Attrs *as = fn_attrs (src->a, 0))
 	{
-	  Attrs copy = *as;
+	  Attrs copy = legacy_attrs (fc, *as);
 	  for (auto &a : copy)
 	    {
 	      FnCtx::ComptimeBinding b;
@@ -1675,7 +1722,8 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
     {
       if (!u->decl)
 	return;
-      for (auto &a : u->decl->attrs)
+      Attrs copy = legacy_attrs (fc, u->decl->attrs);
+      for (auto &a : copy)
 	{
 	  FnCtx::ComptimeBinding b;
 	  b.kind = "attr";
@@ -1770,9 +1818,11 @@ attribute_array (FnCtx &fc, const std::vector<Attr> *attrs, location_t loc)
   VType *vt = builtin_struct ("VAttribute");
   if (!vt)
     return error_value ();
+  /* As with the official compiler, the run-time view has uses of schemas
+     as the other call-style attributes too.  */
   std::vector<tree> elems;
   if (attrs)
-    for (auto &a : *attrs)
+    for (auto &a : legacy_attrs (fc, *attrs, true))
       elems.push_back (reflected_attribute (fc, &a, loc).t);
   return make_array_from (fc, array_of (vt), elems);
 }

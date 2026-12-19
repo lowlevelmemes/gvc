@@ -1,0 +1,9 @@
+f ct: field 3
+f ct other: json|true|f
+f rt: Route|true|field
+f rt: Route_count|true|3
+f rt: json|true|f
+g ct: named 4
+g rt: Route|false|
+g rt: Route_path|true|named
+g rt: Route_count|true|4
