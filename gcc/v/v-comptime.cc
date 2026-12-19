@@ -52,6 +52,83 @@ build_time ()
   return time (nullptr);
 }
 
+static bool read_whole_file (const std::string &path, std::string &out);
+
+/* The directory of the source file that E is in.  */
+
+static std::string
+source_dir (FnCtx &fc, Expr *e)
+{
+  std::string a = abs_path (fc.file ? fc.file->path : loc_file (e->loc));
+  size_t sl = a.rfind ('/');
+  return sl == std::string::npos ? "." : sl ? a.substr (0, sl) : "/";
+}
+
+/* What @VMODROOT is there: the directory of the nearest v.mod, or without
+   one, as with the official compiler, that of the source file.  */
+
+static std::string
+vmod_root (FnCtx &fc, Expr *e)
+{
+  std::string dir = source_dir (fc, e), root = project_root_of (dir);
+  return root.empty () ? dir : root;
+}
+
+/* The first seven digits of the hash of the commit that the git repository
+   ROOT has checked out, or "".  */
+
+static std::string
+git_hash (const std::string &root)
+{
+  auto line = [] (const std::string &path) {
+    std::string s;
+    if (!read_whole_file (path, s))
+      s.clear ();
+    return s.substr (0, s.find_first_of ("\r\n"));
+  };
+  std::string git = root + "/.git", dir = line (git);
+  /* A worktree names its directory, whose references are elsewhere.  */
+  if (dir.compare (0, 8, "gitdir: ") == 0)
+    git = dir[8] == '/' ? dir.substr (8) : root + "/" + dir.substr (8);
+  std::string common = line (git + "/commondir");
+  common = common.empty () ? git
+	   : common[0] == '/' ? common : git + "/" + common;
+  std::string h = line (git + "/HEAD");
+  for (int i = 0; i < 8 && h.compare (0, 5, "ref: ") == 0; i++)
+    {
+      std::string ref = h.substr (5);
+      h = line (git + "/" + ref);
+      if (h.empty ())
+	h = line (common + "/" + ref);
+      std::string packed;
+      if (h.empty () && read_whole_file (common + "/packed-refs", packed))
+	{
+	  size_t at = packed.find (" " + ref + "\n");
+	  size_t nl = at == std::string::npos ? at : packed.rfind ('\n', at);
+	  if (at != std::string::npos)
+	    {
+	      nl = nl == std::string::npos ? 0 : nl + 1;
+	      h = packed.substr (nl, at - nl);
+	    }
+	}
+    }
+  return h.size () < 7 || h.compare (0, 5, "ref: ") == 0
+	 ? std::string () : h.substr (0, 7);
+}
+
+/* Replace @DIR and @VMODROOT in PATH, that of a file that E names.  */
+
+static void
+expand_at_path (FnCtx &fc, Expr *e, std::string &path)
+{
+  const std::pair<const char *, std::string> names[]
+    = { { "@VMODROOT", vmod_root (fc, e) }, { "@DIR", source_dir (fc, e) } };
+  for (auto &n : names)
+    for (size_t p = path.find (n.first); p != std::string::npos;
+	 p = path.find (n.first, p + n.second.size ()))
+      path.replace (p, strlen (n.first), n.second);
+}
+
 Value
 lower_at_ident (FnCtx &fc, Expr *e)
 {
@@ -91,12 +168,28 @@ lower_at_ident (FnCtx &fc, Expr *e)
     s = "gvc";
   else if (n == "VEXEROOT" || n == "VROOT")
     s = "";
-  else if (n == "VHASH" || n == "VCURRENTHASH" || n == "VMODHASH")
+  else if (n == "VHASH" || n == "VCURRENTHASH")
     s = "gcc";
-  else if (n == "VMOD_FILE")
-    s = "";
   else if (n == "VMODROOT")
-    s = fc.mod ? fc.mod->dir : ".";
+    s = vmod_root (fc, e);
+  else if (n == "VMOD_FILE" || n == "VMODHASH")
+    {
+      std::string root = vmod_root (fc, e);
+      if (!read_whole_file (root + "/v.mod", s))
+	{
+	  error_at (e->loc, "%<@%s%> can only be used in projects that have a "
+		    "%<v.mod%> file", n.c_str ());
+	  return error_value ();
+	}
+      if (n == "VMODHASH" && (s = git_hash (root)).empty ())
+	{
+	  error_at (e->loc, "%<@VMODHASH%> needs the directory of the "
+		    "%<v.mod%> file to be a git repository");
+	  return error_value ();
+	}
+      for (size_t p; (p = s.find ("\r\n")) != std::string::npos;)
+	s.erase (p, 1);
+    }
   else if (n == "VMODULE")
     s = fc.mod ? fc.mod->path : "main";
   else if (n == "BUILD_DATE" || n == "BUILD_TIME" || n == "BUILD_TIMESTAMP")
@@ -2420,16 +2513,7 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 			    "path");
 	  return error_value ();
 	}
-      /* @DIR: the directory of the source file.  */
-      {
-	std::string f = loc_file (e->loc);
-	size_t sl = f.rfind ('/');
-	std::string dir = sl == std::string::npos ? std::string (".")
-						 : f.substr (0, sl);
-	for (size_t p = path.find ("@DIR"); p != std::string::npos;
-	     p = path.find ("@DIR", p + dir.size ()))
-	  path.replace (p, 4, dir);
-      }
+      expand_at_path (fc, e, path);
       std::string full = path;
       if (path.empty () || path[0] != '/')
 	{

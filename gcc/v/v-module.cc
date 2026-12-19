@@ -1156,7 +1156,7 @@ module_has_sources (const std::string &dir)
    with a v.mod, or "".  As with the official compiler, a .v.mod.stop file
    or a .git, .hg or .svn entry ends the search.  */
 
-static std::string
+std::string
 project_root_of (const std::string &dir)
 {
   std::string cur = real_dir (dir);

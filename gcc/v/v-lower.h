@@ -748,6 +748,7 @@ void before_vinit_check_global (FnCtx &fc, GlobalInfo *g, location_t loc);
 void before_vinit_check_rt (const char *name);
 
 /* Null zero values (v-ctrl.cc).  */
+std::string project_root_of (const std::string &dir);
 const char *null_zero_kind (VType *t);
 bool refuse_bare_iface (VType *t, location_t loc);
 bool zero_struct_null_field (VType *u, std::string *field, const char **kind,
