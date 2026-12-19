@@ -636,7 +636,7 @@ init_search_dirs (const std::string &root_dir)
   add_unique (comp.search_dirs, root_dir);
   for (auto &d : opts.import_paths)
     add_unique (comp.search_dirs, d);
-  size_t n_user = comp.search_dirs.size ();
+  size_t n_user = comp.n_user_dirs = comp.search_dirs.size ();
   if (!opts.nostdinc)
     {
       if (opts.iprefix)
@@ -651,6 +651,24 @@ init_search_dirs (const std::string &root_dir)
   for (size_t i = 0; i < comp.search_dirs.size (); i++)
     comp.lib_dirs.push_back (i >= n_user
 			     || is_dir (comp.search_dirs[i] + "/builtin"));
+}
+
+/* Whether M is a module that programs get by linking with libv, rather than
+   one of another library with V's builtin modules, as those of a checkout
+   of V are.  */
+
+bool
+module_in_libv (Module *m)
+{
+  if (!m->is_vlib || opts.nostdinc)
+    return m->is_vlib;
+  std::string rel;
+  for (char c : m->path)
+    rel += c == '.' ? '/' : c;
+  for (size_t i = comp.n_user_dirs; i < comp.search_dirs.size (); i++)
+    if (is_dir (comp.search_dirs[i] + "/" + rel))
+      return true;
+  return false;
 }
 
 static std::string find_module_dir (const std::string &path,

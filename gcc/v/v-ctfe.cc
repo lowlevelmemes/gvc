@@ -1593,7 +1593,11 @@ helper_options (bool for_dep)
 	  || starts (full, "-fv-ctfe-time-limit=")
 	  || full == "-fbounds-check" || full == "-fno-bounds-check"
 	  || full == "-fassert" || full == "-fno-assert"
-	  || full == "-fv-test" || full == "-nostdinc" || full == "-nolibv"
+	  || (full == "-fv-test" && !for_dep)
+	  || full == "-nostdinc" || full == "-nolibv"
+	  || full == "-fv-issue-compatible"
+	  || full == "-fv-unscoped-globals"
+	  || full == "-fno-v-unscoped-globals" || full == "-fv-import-cycles"
 	  || full == "-static-libv" || full == "-shared-libv"
 	  || starts (full, "-m") || starts (full, "--sysroot")
 	  || starts (full, "-fcf-protection")
@@ -1604,6 +1608,18 @@ helper_options (bool for_dep)
   out.push_back ("-w");
   out.push_back ("-fno-v-main");
   return out;
+}
+
+/* What the helper program wrote as it stopped, ERRS, without its process and
+   its stack, which say nothing about the program being compiled.  */
+
+static std::string
+what_stopped (const std::string &errs)
+{
+  std::string e = errs.substr (0, errs.find ("\n    pid: "));
+  while (!e.empty () && (e.back () == '\n' || e.back () == ' '))
+    e.pop_back ();
+  return e;
 }
 
 struct HelperRun
@@ -1621,7 +1637,7 @@ run_cmd (const std::vector<std::string> &args, std::string &errs,
     argv.push_back (a.c_str ());
   argv.push_back (nullptr);
   char *errfile = make_temp_file (".err");
-  *errmsg = pex_one (PEX_SEARCH | PEX_STDERR_TO_STDOUT, argv[0],
+  *errmsg = pex_one (PEX_LAST | PEX_SEARCH | PEX_STDERR_TO_STDOUT, argv[0],
 		     const_cast<char *const *> (argv.data ()), "gvc", errfile,
 		     NULL, status, err);
   read_file (errfile, errs);
@@ -1658,7 +1674,7 @@ build_deps (Module *m, const char *gcc, location_t loc)
   std::string root = m->dir;
   for (auto *d : comp.module_order)
     {
-      if (d == m || d->is_vlib || d == comp.builtin)
+      if (d == m || module_in_libv (d) || d == comp.builtin)
 	continue;
       char *obj = make_temp_file (".o");
       temp_files.push_back (obj);
@@ -1839,9 +1855,7 @@ evaluate (Module *m, const std::vector<CtfeReq *> &subset, bool report)
 	/* It panicked, failed an assertion, or the like.  */
 	cur->val = nullptr;
 	cur->failed = true;
-	std::string e = errs;
-	while (!e.empty () && (e.back () == '\n' || e.back () == ' '))
-	  e.pop_back ();
+	std::string e = what_stopped (errs);
 	error_at (cur->loc, "compile-time evaluation failed");
 	if (!e.empty ())
 	  inform (cur->loc, "the evaluation stopped with:\n%s", e.c_str ());
@@ -1858,9 +1872,7 @@ evaluate (Module *m, const std::vector<CtfeReq *> &subset, bool report)
       {
 	/* The program stopped before evaluating anything: in the
 	   initialization of the constants.  */
-	std::string e = errs;
-	while (!e.empty () && (e.back () == '\n' || e.back () == ' '))
-	  e.pop_back ();
+	std::string e = what_stopped (errs);
 	error_at (loc, "compile-time evaluation failed");
 	if (!e.empty ())
 	  inform (loc, "the evaluation stopped with:\n%s", e.c_str ());

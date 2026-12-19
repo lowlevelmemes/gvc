@@ -402,6 +402,9 @@ struct Compiler
      compiled into libv: a default directory, or one that provides the
      builtin module (-nostdinc -I DIR).  */
   std::vector<bool> lib_dirs;
+  /* How many of search_dirs the command line or the program gives: the
+     others are the default ones, which hold libv.  */
+  size_t n_user_dirs = 0;
   /* Work lists.  */
   std::vector<FnInfo *> pending_bodies;
   std::vector<tree> init_stmts;
@@ -413,6 +416,7 @@ extern Compiler comp;
 /* v-module.cc */
 /* Load module PATH, imported in a file of directory IMPORTER, if any.  */
 bool nested_module_file_p (FileUnit *fu);
+bool module_in_libv (Module *m);
 Module *load_module (const std::string &path, location_t loc,
 		     const std::string &importer = "");
 Module *load_module_declaring_global (const std::string &name,
