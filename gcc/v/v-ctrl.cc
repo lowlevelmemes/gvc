@@ -2562,8 +2562,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	}
       /* The official compiler does not check it in a type in a generic
 	 function, `!typeof(f()! * 2)`, where nothing is evaluated.  */
-      if (flag_v_issue_compatible && (fc.type_only || fc.discard)
-	  && !fc.subst.empty ())
+      if ((fc.type_only || fc.discard) && !fc.subst.empty ())
 	return Value (opt_data (save_to_tmp (fc, v.t)), t->elem);
       VType *ret = fc.ret ? unalias (fc.ret) : bt.void_;
       bool in_main = (fc.fn && fc.fn->mod && fc.fn->mod->path == "main"

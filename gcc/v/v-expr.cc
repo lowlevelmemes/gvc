@@ -8032,7 +8032,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
   /* `&typeof(obj.$(field.name)).idx {}' in a generic function: the official
      compiler makes a default value of what the field refers to, whose braces
      the parser takes for a block.  */
-  if (flag_v_issue_compatible && e->op == T_AMP && !fc.subst.empty ()
+  if (e->op == T_AMP && !fc.subst.empty ()
       && expected && unalias (expected)->kind == TK_PTR
       && e->a && e->a->kind == E_SELECTOR && e->a->name == "idx"
       && e->a->a && e->a->a->kind == E_TYPEOF)

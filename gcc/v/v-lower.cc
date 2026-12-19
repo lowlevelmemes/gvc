@@ -437,13 +437,12 @@ check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
     }
   else if (name == fc.mod->name
 	   && fc.mod->path.find ('.') == std::string::npos
-	   && (name == "main" || !file || !nested_module_file_p (file)))
+	   && (name == "main"
+	       ? !file || file->module_loc != UNKNOWN_LOCATION
+	       : !file || !nested_module_file_p (file)))
     {
       if (reported.insert (loc).second)
-	stricter_rule (loc, name == "main" && file
-			    && file->module_loc == UNKNOWN_LOCATION
-			    ? Upstream::none : Upstream::error,
-		       "duplicate of a module name %qs", name.c_str ());
+	error_at (loc, "duplicate of a module name %qs", name.c_str ());
     }
 }
 

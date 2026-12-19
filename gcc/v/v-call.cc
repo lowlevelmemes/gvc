@@ -1739,7 +1739,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    }
 	}
       /* The official compiler passes a raw string literal as a C string.  */
-      if (flag_v_issue_compatible && strip_parens (a)->kind == E_STRING
+      if (strip_parens (a)->kind == E_STRING
 	  && strip_parens (a)->str_kind == 'r'
 	  && unalias (v.type)->kind == TK_STRING
 	  && unalias (pt)->kind == TK_PTR && unalias (pt)->elem
@@ -3187,8 +3187,8 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
   }
   /* The official compiler takes a C string literal that is called for the
      string.  */
-  if (flag_v_issue_compatible && callee->kind == E_STRING
-      && callee->str_kind == 'c' && e->args.empty ())
+  if (callee->kind == E_STRING && callee->str_kind == 'c'
+      && e->args.empty ())
     {
       Expr *s = new Expr (*callee);
       s->str_kind = 0;
