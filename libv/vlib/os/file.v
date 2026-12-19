@@ -184,7 +184,7 @@ pub fn (mut f File) write(buf []u8) !int {
 	if buf.len == 0 {
 		return 0
 	}
-	f.write_full_buffer(buf.data, uint(buf.len))!
+	unsafe { f.write_full_buffer(buf.data, uint(buf.len))! }
 	return buf.len
 }
 

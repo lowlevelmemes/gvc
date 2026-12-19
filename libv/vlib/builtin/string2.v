@@ -205,10 +205,10 @@ pub fn (s string) substr_with_check(start int, end int) !string {
 	return s[start..e]
 }
 
-// substr_unsafe returns s[start..end], which shares the bytes of `s`.
-@[unsafe]
+// substr_unsafe returns s[start..end], which shares the bytes of `s`, or
+// s[start..] where `end` is the largest 32-bit integer.
 pub fn (s string) substr_unsafe(start int, end int) string {
-	return s[start..end]
+	return if end == 2147483647 { s[start..] } else { s[start..end] }
 }
 
 // replace_char returns `s` with each byte `rep` replaced by `repeat` bytes

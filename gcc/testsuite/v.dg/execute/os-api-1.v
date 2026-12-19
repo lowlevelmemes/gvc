@@ -104,7 +104,8 @@ fn files(base string) {
 	os.open_file(q, 'x') or { println('x alone: ${err}') }
 	os.open_file(q, 'wx') or { println('wx exists: ${err.code() == os.error_code_exist}') }
 	mut w := os.open_file(q, 'w+') or { panic(err) }
-	println('write_ptr ${w.write_ptr('abc'.str, 3)} at ${w.write_ptr_at('Z'.str, 1, 1)}')
+	written := unsafe { w.write_ptr('abc'.str, 3) }
+	println('write_ptr ${written} at ${unsafe { w.write_ptr_at('Z'.str, 1, 1) }}')
 	w.close()
 	println(os.read_file(q) or { '' })
 	mut ro := os.open(q) or { panic(err) }
@@ -280,7 +281,7 @@ fn exec_part() {
 	r5 := os.execute('kill -9 $$')
 	println('execute killed ${r5.exit_code}')
 	os.exec_opt(['false']) or { println('exec_opt: `${err}`') }
-	println(os.raw_execute('echo raw').output.trim_space())
+	println(unsafe { os.raw_execute('echo raw') }.output.trim_space())
 	println('system ${os.system('exit 7')}')
 	println('exists_in_system_path ${os.exists_in_system_path('sh')} ${os.exists_in_system_path('no_such_program_xyz')}')
 	os.find_abs_path_of_executable('no_such_program_xyz') or { println(err) }

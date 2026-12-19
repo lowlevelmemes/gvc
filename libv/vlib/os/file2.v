@@ -4,6 +4,7 @@
 module os
 
 // write_full_buffer writes the `buffer_len` bytes at `buffer`.
+@[unsafe]
 pub fn (mut f File) write_full_buffer(buffer voidptr, buffer_len uint) ! {
 	if buffer_len == 0 {
 		return
@@ -31,23 +32,29 @@ pub fn (mut f File) write_to(pos u64, buf []u8) !int {
 		return error_file_not_opened()
 	}
 	f.seek(i64(pos), .start) or {}
-	f.write_full_buffer(buf.data, uint(buf.len))!
+	unsafe { f.write_full_buffer(buf.data, uint(buf.len))! }
 	f.seek(0, .end) or {}
 	return buf.len
 }
 
 // write_ptr writes the `size` bytes at `data`, and returns `size`, or 0 if
 // it failed.
+@[unsafe]
 pub fn (mut f File) write_ptr(data voidptr, size int) int {
-	f.write_full_buffer(data, uint(size)) or { return 0 }
+	unsafe {
+		f.write_full_buffer(data, uint(size)) or { return 0 }
+	}
 	return size
 }
 
 // write_ptr_at is write_ptr at the position `pos`, after which it moves
 // to the end of the file.
+@[unsafe]
 pub fn (mut f File) write_ptr_at(data voidptr, size int, pos u64) int {
 	f.seek(i64(pos), .start) or {}
-	f.write_full_buffer(data, uint(size)) or { return 0 }
+	unsafe {
+		f.write_full_buffer(data, uint(size)) or { return 0 }
+	}
 	f.seek(0, .end) or {}
 	return size
 }
@@ -246,7 +253,7 @@ pub fn (mut f File) write_struct[T](t &T) ! {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
-	f.write_full_buffer(t, uint(tsize))!
+	unsafe { f.write_full_buffer(t, uint(tsize))! }
 }
 
 // write_struct_at writes the T at `t` at the position `pos`, and then
@@ -260,7 +267,7 @@ pub fn (mut f File) write_struct_at[T](t &T, pos u64) ! {
 		return error_size_of_type_0()
 	}
 	f.seek(i64(pos), .start) or {}
-	f.write_full_buffer(t, tsize)!
+	unsafe { f.write_full_buffer(t, tsize)! }
 	f.seek(0, .end) or {}
 }
 
@@ -273,7 +280,7 @@ pub fn (mut f File) write_raw[T](t &T) ! {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
-	f.write_full_buffer(t, tsize)!
+	unsafe { f.write_full_buffer(t, tsize)! }
 }
 
 // write_raw_at writes the T at `t` at the position `pos`, and then moves
@@ -287,7 +294,7 @@ pub fn (mut f File) write_raw_at[T](t &T, pos u64) ! {
 		return error_size_of_type_0()
 	}
 	f.seek(i64(pos), .start)!
-	f.write_full_buffer(t, tsize)!
+	unsafe { f.write_full_buffer(t, tsize)! }
 	f.seek(0, .end)!
 }
 

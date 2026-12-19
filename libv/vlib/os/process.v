@@ -495,6 +495,7 @@ pub fn exec_or_exit(args []string) Result {
 }
 
 // raw_execute is execute.
+@[unsafe]
 pub fn raw_execute(cmd string) Result {
 	return execute(cmd)
 }

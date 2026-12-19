@@ -94,14 +94,12 @@ pub fn malloc_noscan(n int) &u8 {
 	return &u8(C.__v_alloc_noscan(n))
 }
 
-@[unsafe]
 pub fn vcalloc(n int) &u8 {
-	return &u8(C.__v_alloc(n))
+	return unsafe { &u8(C.__v_alloc(n)) }
 }
 
-@[unsafe]
 pub fn vcalloc_noscan(n int) &u8 {
-	return &u8(C.__v_alloc_noscan(n))
+	return unsafe { &u8(C.__v_alloc_noscan(n)) }
 }
 
 @[unsafe]
