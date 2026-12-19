@@ -1354,6 +1354,24 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		  vec_safe_push (av, build_fold_addr_expr (hdr));
 		  continue;
 		}
+	      /* As V's documentation has it, a voidptr is passed as the
+		 reference that the parameter is, which needs unsafe as other
+		 conversions of one do.  */
+	      if (vu->kind == TK_VOIDPTR && pu->kind != TK_PTR && !f->is_c)
+		{
+		  if (fc.unsafe_depth == 0 && !c_interop_code (fc)
+		      && stricter_rule (a->loc, Upstream::none, "cannot use "
+					"%qs as %<mut %s%> argument outside "
+					"%<unsafe%>", v.type->name.c_str (),
+					pt->name.c_str ()))
+		    {
+		      ok = false;
+		      continue;
+		    }
+		  vec_safe_push (av, fold_convert (build_pointer_type
+						     (gcc_type (pt)), v.t));
+		  continue;
+		}
 	      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
 			v.type->name.c_str (), pt->name.c_str ());
 	      ok = false;
