@@ -310,6 +310,9 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
   tree slot = iface_method_slot (it, name, &idx);
   if (!slot || idx < 0)
     {
+      /* As for the other types without one.  */
+      if (name == "free" && args.empty ())
+	return Value (build_empty_stmt (loc), bt.void_);
       error_at (loc, "interface %qs has no method %qs", obj.type->name.c_str (),
 		name.c_str ());
       return error_value ();
@@ -3895,15 +3898,20 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
       /* Generic str() for any type.  */
       if (mname == "str" && e->args.empty ())
 	return to_string (fc, recv, loc);
-      /* free() of a struct without a free() method of its own does
-	 nothing, as with the official V compiler.  */
+      /* free() of a value of a type without a free() method of its own
+	 does nothing, as with the official V compiler.  */
       if (mname == "free" && e->args.empty ())
 	{
 	  VType *ft = unalias (recv.type);
-	  while (ft->kind == TK_PTR)
-	    ft = unalias (ft->elem);
-	  if (ft->kind == TK_STRUCT)
-	    return Value (build_empty_stmt (loc), bt.void_);
+	  /* Generic functions name it only where the type has it.  */
+	  if (ft->kind != TK_OPTION && ft->kind != TK_RESULT
+	      && ft->kind != TK_VOID && ft->kind != TK_TUPLE
+	      && fc.subst.empty ())
+	    {
+	      if (recv.t && TREE_SIDE_EFFECTS (recv.t) && !fc.discard)
+		fc.add (recv.t);
+	      return Value (build_empty_stmt (loc), bt.void_);
+	    }
 	}
       error_at (loc, "type %qs has no method %qs", recv.type->name.c_str (),
 		mname.c_str ());
