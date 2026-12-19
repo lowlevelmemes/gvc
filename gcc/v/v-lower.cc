@@ -3766,6 +3766,16 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	     official compiler, a reference to a struct, an array or a map
 	     shares a copy of what it refers to.  */
 	  VType *vu = unalias (v.type);
+	  /* A shared value, as a function returning one gives, is shared,
+	     with its lock.  */
+	  if (vu->kind == TK_SHARED && vu->elem)
+	    {
+	      tree p = fc.make_var (TREE_TYPE (v.t), l->name.c_str ());
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (p), p, v.t));
+	      LocalVar *lv = fc.declare (l->name, vu->elem, p, true, l->loc);
+	      lv->is_shared = true;
+	      continue;
+	    }
 	  bool from_ref = false;
 	  if (vu->kind == TK_PTR)
 	    {

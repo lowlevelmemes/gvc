@@ -2459,6 +2459,18 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
   const std::string &n = e->name;
   if (LocalVar *lv = fc.lookup_var (n))
     {
+      /* A shared variable where a shared value is expected, as returned
+	 from a function returning one, is its shared block, as with the
+	 official compiler.  */
+      if (lv->is_shared && expected)
+	{
+	  VType *w = unalias (expected);
+	  if ((w->kind == TK_OPTION || w->kind == TK_RESULT) && w->elem)
+	    w = unalias (w->elem);
+	  if (w->kind == TK_SHARED && w->elem
+	      && unalias (w->elem) == unalias (lv->type))
+	    return Value (lv->decl, w);
+	}
       if (lv->is_shared && !shared_use_ok (fc, n, lv->type, e->loc, false))
 	return error_value ();
       return apply_smartcast (fc, e, local_value (fc, lv));
