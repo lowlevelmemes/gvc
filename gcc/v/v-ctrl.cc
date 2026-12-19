@@ -3118,10 +3118,14 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
   /* The official compiler takes a reference to a struct variable within it
      for circular where the variable itself prints.  */
   FnInfo *own;
+  bool ref = u->kind == TK_PTR && u->elem
+	     && unalias (u->elem)->kind == TK_STRUCT;
   if (flag_v_issue_compatible && v.lvalue && v.src && !fc.discard
-      && u->kind == TK_STRUCT && !has_custom_str (t, &own))
+      && (ref || u->kind == TK_STRUCT)
+      && !has_custom_str (ref ? u->elem : t, &own))
     {
-      tree a = save_to_tmp (fc, str_guard_key (addr_of (fc, v), t));
+      tree a = save_to_tmp (fc, ref ? fold_convert (ptr_type_node, v.t)
+				: str_guard_key (addr_of (fc, v), t));
       fc.add (build_call_n (rt ("__v_str_enter"), 1, a));
       Value w = v;
       w.src = nullptr;

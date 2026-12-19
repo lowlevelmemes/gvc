@@ -1,0 +1,27 @@
+&S{
+    n: 1
+    peer: Named(Empty{})
+}
+&S{
+    n: 1
+    peer: <circular>
+}
+&S{
+    n: 1
+    peer: <circular>
+}
+&S{
+    n: 2
+    peer: Named(S{
+        n: 1
+        peer: <circular>
+    })
+}
+&Leaf{
+    k: 3
+}
+[&Leaf{
+    k: 3
+}, &Leaf{
+    k: 3
+}]
