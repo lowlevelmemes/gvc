@@ -322,6 +322,7 @@ public:
     c.file = file;
     c.subst = subst.empty () ? nullptr : &subst;
     c.locals = local_types.empty () ? nullptr : &local_types;
+    c.fc = const_cast<FnCtx *> (this);
     return c;
   }
 

@@ -5145,7 +5145,32 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
       pnames.push_back (p.name);
       check_shadowing (fc, p.name, p.loc, ShadowKind::lambda, t);
     }
+  /* `typeof(x)` in the result type names the type of the parameter X,
+     as with the official compiler, rather than that of an X outside.  */
+  std::function<bool (TypeRef *)> has_typeof = [&] (TypeRef *t) {
+    if (!t)
+      return false;
+    if (t->kind == TR_TYPEOF)
+      return true;
+    for (TypeRef *a : t->args)
+      if (has_typeof (a))
+	return true;
+    return has_typeof (t->elem) || has_typeof (t->elem2);
+  };
+  bool param_scope = fd->sig.ret && has_typeof (fd->sig.ret);
+  if (param_scope)
+    {
+      fc.push_scope ();
+      for (size_t i = 0; i < ptypes.size (); i++)
+	if (ptypes[i] && !is_error (ptypes[i]))
+	  fc.declare (pnames[i], ptypes[i],
+		      build_decl (fd->sig.params[i].loc, VAR_DECL, NULL_TREE,
+				  gcc_type (ptypes[i])),
+		      pmut[i], fd->sig.params[i].loc);
+    }
   VType *ret = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
+  if (param_scope)
+    fc.pop_scope ();
   /* As with the official compiler, a function literal given as an
      argument where a function of more parameters is expected may leave
      out the last ones, which it then takes and ignores.  */

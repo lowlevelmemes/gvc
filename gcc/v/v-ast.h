@@ -66,7 +66,8 @@ enum TypeRefKind
   TR_TUPLE,		/* (a, b, ...) in return position */
   TR_ANON_STRUCT,	/* struct { ... } */
   TR_ANON_UNION,	/* union { ... } */
-  TR_VARIADIC		/* ...elem (parameters only) */
+  TR_VARIADIC,		/* ...elem (parameters only) */
+  TR_TYPEOF		/* typeof(size): the type of the expression SIZE */
 };
 
 struct FnSig;

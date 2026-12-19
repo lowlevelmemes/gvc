@@ -2343,6 +2343,16 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	  return e;
 	return ptr_to (e);
       }
+    case TR_TYPEOF:
+      {
+	if (!ctx.fc)
+	  {
+	    error_at (t->loc, "%<typeof%> names a type only in functions");
+	    return bt.err;
+	  }
+	VType *e = typeof_type (*ctx.fc, t->size, t->loc);
+	return e ? e : bt.err;
+      }
     case TR_ARRAY:
       {
 	VType *e = resolve_type (t->elem, ctx);

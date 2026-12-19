@@ -409,6 +409,8 @@ std::string target_os_name ();
 bool closure_thunks_p ();
 
 /* Type resolution in a context.  */
+struct FnCtx;
+
 struct TypeCtx
 {
   Module *mod = nullptr;
@@ -416,7 +418,12 @@ struct TypeCtx
   const std::map<std::string, VType *> *subst = nullptr;
   /* The structs declared in the function.  */
   const std::map<std::string, VType *> *locals = nullptr;
+  /* The function whose expressions `typeof(expr)` types name.  */
+  FnCtx *fc = nullptr;
 };
+
+/* The type that `typeof(E)`, written as a type at LOC, names in FC.  */
+VType *typeof_type (FnCtx &fc, Expr *e, location_t loc);
 
 VType *resolve_type (TypeRef *t, const TypeCtx &ctx);
 VType *lookup_type_name (const std::string &mod_alias,

@@ -56,6 +56,7 @@ typeref_to_string (TypeRef *t)
     case TR_SHARED: return "shared " + typeref_to_string (t->elem);
     case TR_ATOMIC: return "atomic " + typeref_to_string (t->elem);
     case TR_VARIADIC: return "..." + typeref_to_string (t->elem);
+    case TR_TYPEOF: return "typeof(" + expr_to_string (t->size) + ")";
     case TR_TUPLE:
       {
 	std::string s = "(";

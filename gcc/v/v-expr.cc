@@ -3791,6 +3791,30 @@ expr_static_type (FnCtx &fc, Expr *e)
   return v.ok () ? v.type : nullptr;
 }
 
+/* The type that `typeof(E)`, written as a type at LOC, names in FC, as
+   with the official compiler: that of E, which is not evaluated, an
+   integer or a float literal being an int or an f64; null on errors.  */
+
+VType *
+typeof_type (FnCtx &fc, Expr *e, location_t loc)
+{
+  fc.type_only++;
+  fc.push_stmts ();
+  Value v = lower_expr (fc, e);
+  fc.pop_stmts ();
+  fc.type_only--;
+  if (!v.ok ())
+    return nullptr;
+  VType *t = default_literal (v).type;
+  if (unalias (t)->kind == TK_VOID)
+    {
+      error_at (loc, "%<typeof%> of an expression without a value names "
+		"no type");
+      return nullptr;
+    }
+  return t;
+}
+
 /* The type of E, lowered quietly and thrown away, or null.  */
 
 VType *

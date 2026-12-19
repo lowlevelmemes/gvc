@@ -1673,6 +1673,23 @@ Parser::type_start () const
     case T_NOT: case K_FN: case K_SHARED: case K_ATOMIC: case T_LPAREN:
     case K_STRUCT: case K_UNION: case T_ELLIPSIS: case K_NONE:
       return true;
+    case K_TYPEOF:
+      {
+	/* `typeof(x)`, but not `typeof(x).payload_type` and the like.  */
+	if (peek_kind () != T_LPAREN)
+	  return false;
+	size_t j = pos_ + 2;
+	int depth = 1;
+	while (j < toks_.size () && depth > 0 && toks_[j].kind != T_EOF)
+	  {
+	    if (toks_[j].kind == T_LPAREN)
+	      depth++;
+	    else if (toks_[j].kind == T_RPAREN)
+	      depth--;
+	    j++;
+	  }
+	return depth == 0 && !(j < toks_.size () && toks_[j].kind == T_DOT);
+      }
     default:
       return false;
     }
@@ -1746,6 +1763,22 @@ Parser::parse_type ()
   location_t l = loc ();
   switch (kind ())
     {
+    case K_TYPEOF:
+      if (peek_kind () == T_LPAREN)
+	{
+	  /* `typeof(expr)`: the type of the expression, as with the
+	     official compiler.  */
+	  next ();
+	  next ();
+	  TypeRef *t = new_typeref (TR_TYPEOF, l);
+	  int saved = no_struct_init_;
+	  no_struct_init_ = 0;
+	  t->size = parse_expr ();
+	  no_struct_init_ = saved;
+	  expect (T_RPAREN);
+	  return t;
+	}
+      return parse_type_name ();
     case T_AMP:
       {
 	next ();
@@ -4251,7 +4284,9 @@ Parser::parse_primary ()
 		     || peek_kind (2) == T_AND || peek_kind (2) == T_LBRACKET
 		     || peek_kind (2) == T_QUESTION || peek_kind (2) == K_FN
 		     || peek_kind (2) == K_SHARED || peek_kind (2) == T_LPAREN
-		     || peek_kind (2) == T_NOT)))
+		     || peek_kind (2) == T_NOT
+		     || (peek_kind (2) == K_TYPEOF
+			 && peek_kind (3) == T_LPAREN))))
 	  {
 	    /* `[]`: an empty array literal.  */
 	    next ();
