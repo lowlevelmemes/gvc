@@ -2923,12 +2923,38 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
    Builtin methods of arrays, maps, strings, channels, threads, enums and
    sum types.  */
 
+/* Whether E names the identifier NAME anywhere.  */
+
+static bool
+mentions_ident (Expr *e, const char *name)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_IDENT && e->name == name)
+    return true;
+  if (mentions_ident (e->a, name) || mentions_ident (e->b, name)
+      || mentions_ident (e->c, name))
+    return true;
+  for (Expr *x : e->args)
+    if (mentions_ident (x, name))
+      return true;
+  return false;
+}
+
 static Value
 lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
 	       const char *name = "it")
 {
+  /* A selector that names a function, as `Type.from` or `mod.f`, without
+     the element in it: a function to call with the element.  */
+  bool fn_selector = false;
+  if (arg->kind == E_SELECTOR && !mentions_ident (arg, name))
+    {
+      VType *at = expr_type_quiet (fc, arg);
+      fn_selector = at && unalias (at)->kind == TK_FN;
+    }
   /* A function value or a lambda: call it with the element.  */
-  if (arg->kind == E_FN_LIT || arg->kind == E_LAMBDA
+  if (arg->kind == E_FN_LIT || arg->kind == E_LAMBDA || fn_selector
       || (arg->kind == E_IDENT && !fc.lookup_var (arg->name)
 	  && find_fn_named (fc, arg->name)))
     {

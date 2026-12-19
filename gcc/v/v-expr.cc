@@ -2668,9 +2668,18 @@ lower_type_member (FnCtx &fc, VType *t, Expr *e)
 	if (u->en->names[i] == e->name)
 	  return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
     }
-  auto sm = t->methods.find ("static:" + e->name);
-  if (sm != t->methods.end ())
-    return fn_value (fc, sm->second, e);
+  /* As with the official compiler, an alias has the static methods of
+     the type that it names too, but not those of one that that type
+     names.  */
+  if (t->kind == TK_ALIAS && !t->elem)
+    resolve_alias (t);
+  for (VType *st = t; st;
+       st = st == t && st->kind == TK_ALIAS ? st->elem : nullptr)
+    {
+      auto sm = st->methods.find ("static:" + e->name);
+      if (sm != st->methods.end ())
+	return fn_value (fc, sm->second, e);
+    }
   FnInfo *m = find_method (t, e->name, nullptr);
   if (m)
     return fn_value (fc, m, e);
