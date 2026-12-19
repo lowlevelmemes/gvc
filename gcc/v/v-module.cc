@@ -723,6 +723,9 @@ load_imports (Module *m)
     for (auto &imp : fu->imports)
       {
 	Module *dep = load_module (imp.path, imp.loc, dir_of (fu->path));
+	/* A module that the import is an alias of.  */
+	if (dep)
+	  imp.path = dep->path;
 	if (!dep)
 	  continue;
 	bool have = false;
@@ -779,7 +782,7 @@ file_scope (FileUnit *fu)
 static std::string find_module_dir (const std::string &path,
 				    const std::string &rel,
 				    const std::string &importer,
-				    bool *from_vlib);
+				    bool *from_vlib, std::string *canonical);
 
 /* The module that the V file PATH declares, read quickly from its first
    lines: "main" without a module clause.  */
@@ -853,10 +856,15 @@ dir_declares_module (const std::string &dir, const std::string &name)
   return found;
 }
 
+/* Load the module that PATH imports at LOC in a file of the directory
+   IMPORTER.  A module that another is an alias of has the path that it is
+   at, whichever path imports it.  */
+
 Module *
-load_module (const std::string &path, location_t loc,
+load_module (const std::string &imported, location_t loc,
 	     const std::string &importer)
 {
+  std::string path = imported;
   auto it = comp.modules.find (path);
   if (it != comp.modules.end ())
     {
@@ -889,8 +897,19 @@ load_module (const std::string &path, location_t loc,
      folder.  */
   bool in_project_folder = path.find ('.') == std::string::npos
 			   && dir_declares_module (comp.search_dirs[0], path);
+  std::string canonical;
   std::string found = in_project_folder ? comp.search_dirs[0]
-		      : find_module_dir (path, rel, importer, &from_vlib);
+		      : find_module_dir (path, rel, importer, &from_vlib,
+					 &canonical);
+  if (!canonical.empty () && canonical != path)
+    {
+      path = canonical;
+      auto ct = comp.modules.find (path);
+      if (ct != comp.modules.end () && !ct->second->loading)
+	return ct->second;
+      if (ct != comp.modules.end ())
+	return load_module (path, loc, importer);
+    }
   if (found.empty ())
     {
       error_at (loc, "cannot find module %qs", path.c_str ());
@@ -1084,6 +1103,93 @@ module_of_other_project (const std::string &cand, const std::string &root,
 	 || !(name == mod || mod.compare (0, name.size () + 1, name + ".") == 0);
 }
 
+/* The directory that the alias.v file of the directory DIR, if it has one,
+   gives as the module that DIR is an alias of, `@[alias: 'dir'] module x`,
+   as the official compiler reads it: from DIR, and with @VMODROOT for the
+   directory of the v.mod that DIR is under; or "".  */
+
+static std::string
+alias_target (const std::string &dir)
+{
+  std::string buf;
+  if (!path_exists (dir + "/alias.v") || !read_file (dir + "/alias.v", buf))
+    return "";
+  auto skip = [&] (size_t i) {
+    while (i < buf.size () && ISSPACE (buf[i]))
+      i++;
+    return i;
+  };
+  size_t i = buf.find ("@[alias");
+  if (i == std::string::npos)
+    return "";
+  i = skip (i + 7);
+  if (i >= buf.size () || buf[i] != ':')
+    return "";
+  i = skip (i + 1);
+  if (i >= buf.size () || (buf[i] != '\'' && buf[i] != '"'))
+    return "";
+  size_t e = buf.find (buf[i], i + 1);
+  if (e == std::string::npos || e == i + 1)
+    return "";
+  std::string target = buf.substr (i + 1, e - i - 1);
+  i = skip (e + 1);
+  if (i >= buf.size () || buf[i] != ']'
+      || buf.compare (skip (i + 1), 7, "module ") != 0)
+    return "";
+  size_t at = target.find ("@VMODROOT");
+  if (at != std::string::npos)
+    {
+      std::string root = project_root_of (dir);
+      if (root.empty ())
+	return "";
+      target.replace (at, 9, root);
+    }
+  return target[0] == '/' ? target : dir + "/" + target;
+}
+
+/* The directory of the module that PATH is an alias of under the lookup
+   root ROOT: what the alias.v of the directory of PATH, or of a module that
+   it is a submodule of, gives; or "".  */
+
+static std::string
+aliased_module_dir (const std::string &root, const std::string &path)
+{
+  for (size_t end = path.size (); end != std::string::npos && end > 0;
+       end = path.rfind ('.', end - 1))
+    {
+      std::string dir = root + "/", rest;
+      for (size_t i = 0; i < path.size (); i++)
+	(i < end ? dir : rest) += path[i] == '.' ? '/' : path[i];
+      std::string target = alias_target (dir);
+      if (!target.empty () && module_has_sources (target + rest))
+	return real_dir (target + rest);
+    }
+  return "";
+}
+
+/* The path that imports the module in the directory DIR from one of ROOTS:
+   the shortest; or "".  */
+
+static std::string
+module_path_of (const std::string &dir, const std::vector<std::string> &roots)
+{
+  for (size_t s = dir.rfind ('/'); s != std::string::npos;
+       s = s ? dir.rfind ('/', s - 1) : std::string::npos)
+    {
+      std::string rel = dir.substr (s + 1);
+      for (auto &r : roots)
+	if (!r.empty () && path_exists (r + "/" + rel)
+	    && real_dir (r + "/" + rel) == dir)
+	  {
+	    for (char &c : rel)
+	      if (c == '/')
+		c = '.';
+	    return rel;
+	  }
+    }
+  return "";
+}
+
 /* The directory of module PATH, whose directory path under a lookup root
    is REL, for an import in a file of directory IMPORTER (or "" for the
    program's own imports), as the official compiler finds it: beside the
@@ -1091,11 +1197,13 @@ module_of_other_project (const std::string &cand, const std::string &root,
    V library, and then in the directories above the importing file, up to
    one with a .v.mod.stop file.  Only a directory with V files for this
    build is a module.  *FROM_VLIB tells whether it is in a library
-   directory.  */
+   directory, and *CANONICAL is the path of the module that PATH is an alias
+   of, if it is one.  */
 
 static std::string
 find_module_dir (const std::string &path, const std::string &rel,
-		 const std::string &importer, bool *from_vlib)
+		 const std::string &importer, bool *from_vlib,
+		 std::string *canonical)
 {
   auto in_lib = [] (const std::string &d) {
     std::string rd = real_dir (d);
@@ -1105,15 +1213,32 @@ find_module_dir (const std::string &path, const std::string &rel,
     return false;
   };
   std::string from = importer.empty () ? comp.search_dirs[0] : importer;
-  std::string cand = from + "/" + rel;
+  static std::string project = project_root_of (comp.search_dirs[0]);
+  /* Whether PATH is an alias of another module under ROOT, in CAND.  */
+  std::string cand;
+  auto aliased = [&] (const std::string &root) {
+    cand = aliased_module_dir (root, path);
+    if (cand.empty ())
+      return false;
+    std::vector<std::string> roots = comp.search_dirs;
+    roots.insert (roots.begin (), project);
+    roots.push_back (root);
+    *canonical = module_path_of (cand, roots);
+    *from_vlib = in_lib (cand);
+    return true;
+  };
+  if (aliased (from))
+    return cand;
+  cand = from + "/" + rel;
   if (module_has_sources (cand))
     {
       *from_vlib = in_lib (cand);
       return cand;
     }
-  static std::string project = project_root_of (comp.search_dirs[0]);
   if (!project.empty () && !in_lib (from))
     {
+      if (aliased (project))
+	return cand;
       cand = project + "/" + rel;
       if (module_has_sources (cand))
 	{
@@ -1123,6 +1248,8 @@ find_module_dir (const std::string &path, const std::string &rel,
     }
   for (size_t di = 0; di < comp.search_dirs.size (); di++)
     {
+      if (aliased (comp.search_dirs[di]))
+	return cand;
       cand = comp.search_dirs[di] + "/" + rel;
       if (module_has_sources (cand))
 	{
@@ -1133,6 +1260,8 @@ find_module_dir (const std::string &path, const std::string &rel,
   std::string own = project_root_of (from);
   for (std::string cur = real_dir (from);;)
     {
+      if (aliased (cur))
+	return cand;
       cand = cur + "/" + rel;
       if (module_has_sources (cand)
 	  && !module_of_other_project (cand, own, path))

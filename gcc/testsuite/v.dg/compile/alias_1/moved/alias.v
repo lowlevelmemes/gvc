@@ -1,0 +1,2 @@
+@[alias: '../boxes']
+module moved
