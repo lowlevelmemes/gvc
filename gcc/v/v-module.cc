@@ -1284,15 +1284,48 @@ module_path_of (const std::string &dir, const std::vector<std::string> &roots)
   return "";
 }
 
+/* Whether DIR is a directory `modules' that a project used to keep its
+   modules in, which V no longer looks modules up in: one of the program's
+   project, whose root is ROOT, or of another, but not one that the program
+   itself is in.  */
+
+static bool
+retired_modules_dir (const std::string &dir, const std::string &root)
+{
+  size_t s = dir.rfind ('/');
+  if (s == std::string::npos || dir.compare (s + 1, dir.size (), "modules")
+      || path_exists (dir + "/v.mod") || inside (root, dir))
+    return false;
+  return inside (root, dir_of (dir)) || path_exists (dir_of (dir) + "/v.mod");
+}
+
+/* Whether the V files in DIR are programs, rather than a module.  */
+
+static bool
+only_programs_in (const std::string &dir)
+{
+  DIR *d = opendir (dir.c_str ());
+  if (!d)
+    return false;
+  bool only = true;
+  while (struct dirent *de = readdir (d))
+    if (ends_with (de->d_name, ".v")
+	&& quick_module_name (dir + "/" + de->d_name) != "main")
+      only = false;
+  closedir (d);
+  return only;
+}
+
 /* The directory of module PATH, whose directory path under a lookup root
    is REL, for an import in a file of directory IMPORTER (or "" for the
-   program's own imports), as the official compiler finds it: beside the
-   importing file, in the program's project, in the -I directories and the
-   V library, and then in the directories above the importing file, up to
-   one with a .v.mod.stop file.  Only a directory with V files for this
-   build is a module.  *FROM_VLIB tells whether it is in a library
-   directory, and *CANONICAL is the path of the module that PATH is an alias
-   of, if it is one.  */
+   program's own imports), as the official compiler finds it: in the
+   program's project and beside the importing file and its module, but not
+   for the library's own imports, in the -I directories and the V library,
+   and then in the directories above the importing file, up to one with a
+   .v.mod.stop file.  Only a directory with V files for this build is a
+   module.  *FROM_VLIB tells whether it is in a library directory, and
+   *CANONICAL is the path of the module that PATH is an alias of, if it is
+   one.  */
 
 static std::string
 find_module_dir (const std::string &path, const std::string &rel,
@@ -1323,24 +1356,46 @@ find_module_dir (const std::string &path, const std::string &rel,
   };
   if (aliased (from))
     return cand;
-  cand = from + "/" + rel;
-  if (module_has_sources (cand))
+  /* Without a v.mod, the project is the program's directory.  */
+  std::string root = project.empty () ? real_dir (comp.search_dirs[0])
+		     : project;
+  std::string dir = real_dir (from);
+  bool own = inside (dir, root) && !in_lib (from);
+  if (own)
     {
-      *from_vlib = in_lib (cand);
-      return cand;
-    }
-  if (!project.empty () && !in_lib (from))
-    {
-      if (aliased (project))
+      if (aliased (root))
 	return cand;
-      cand = project + "/" + rel;
+      cand = root + "/" + rel;
       if (module_has_sources (cand))
 	{
 	  *from_vlib = false;
 	  return cand;
 	}
     }
-  for (size_t di = 0; di < comp.search_dirs.size (); di++)
+  cand = from + "/" + rel;
+  if (module_has_sources (cand))
+    {
+      *from_vlib = in_lib (cand);
+      return cand;
+    }
+  /* A module beside the importing one, unless that is in another project,
+     or a directory of programs.  */
+  std::string up = dir_of (dir);
+  if (own && up != dir && !path_exists (dir + "/.v.mod.stop")
+      && !retired_modules_dir (up, root)
+      && (inside (up, root)
+	  || !(path_exists (root + "/v.mod") || path_exists (dir + "/.git")
+	       || path_exists (dir + "/.hg") || path_exists (dir + "/.svn"))))
+    {
+      cand = up + "/" + rel;
+      if (real_dir (cand) != dir && module_has_sources (cand)
+	  && !only_programs_in (cand))
+	{
+	  *from_vlib = false;
+	  return cand;
+	}
+    }
+  for (size_t di = 1; di < comp.search_dirs.size (); di++)
     {
       if (aliased (comp.search_dirs[di]))
 	return cand;
@@ -1351,24 +1406,32 @@ find_module_dir (const std::string &path, const std::string &rel,
 	  return cand;
 	}
     }
-  std::string own = project_root_of (from);
-  for (std::string cur = real_dir (from);;)
+  std::string from_root = project_root_of (from);
+  for (std::string cur = dir;;)
     {
-      if (aliased (cur))
+      bool retired = retired_modules_dir (cur, root);
+      if (!retired && aliased (cur))
 	return cand;
       cand = cur + "/" + rel;
-      if (module_has_sources (cand)
-	  && !module_of_other_project (cand, own, path))
+      if (!retired && module_has_sources (cand)
+	  && !module_of_other_project (cand, from_root, path))
 	{
 	  *from_vlib = in_lib (cand);
 	  return cand;
 	}
       if (path_exists (cur + "/.v.mod.stop"))
 	break;
-      std::string up = dir_of (cur);
-      if (up == cur)
+      std::string above = dir_of (cur);
+      if (above == cur)
 	break;
-      cur = up;
+      cur = above;
+    }
+  /* A module of another project may use one that the program supplies.  */
+  cand = root + "/" + rel;
+  if (!own && !in_lib (from) && module_has_sources (cand))
+    {
+      *from_vlib = false;
+      return cand;
     }
   return "";
 }
