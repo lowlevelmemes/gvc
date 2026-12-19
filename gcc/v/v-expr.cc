@@ -6074,6 +6074,18 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 	  return error_value ();
 	}
     }
+  /* As V's documentation has it, an integer cast of a mutable struct
+     parameter, which refers to the caller's struct, is that struct's
+     address.  */
+  if (ut->kind == TK_INT && strip_parens (arg)->kind == E_IDENT)
+    if (LocalVar *lv = fc.lookup_var (strip_parens (arg)->name))
+      if (lv->is_ref && lv->decl && lv->type
+	  && unalias (lv->type)->kind == TK_STRUCT
+	  && ((lv->is_param && lv->is_mut_param) || lv->captured_ref))
+	{
+	  lv->used = true;
+	  return Value (fold_convert (gcc_type (to), lv->decl), to);
+	}
   /* Sum(v) of the variable of `$for v in Sum.variants`: the sum holding
      the default of that variant, as with the official compiler.  */
   if (arg->kind == E_IDENT && fc.ct.count (arg->name)
