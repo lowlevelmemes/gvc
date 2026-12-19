@@ -1,0 +1,20 @@
+42 [none] [0]
+42 [none] [0]
+42 [x] [0]
+42 [none] []
+x none -1 k 7 slow
+x none -1  7 fast
+x a -1 k 7 slow
+x a 5 k 7 slow
+x a -1 k 3 fast
+x none 5 k 3 fast
+x a -1 -1.5 k 3 fast
+x none 5 -1.5 k 3 fast
+none ref
+1 1 gen
+s s gen
+r -1 k 7
+r 3 k 7
+r a -1 k 3 fast
+r none 5 -1.5 k 3 fast
+42 [none] [0]

@@ -800,6 +800,31 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
   for (Expr *a : args)
     if (refuse_shared_array_arg (fc, a, "passed as non-mut argument"))
       ok = false;
+  /* As V's documentation has it, the fields of the struct of the last
+     parameter may be given by name after leaving out options before it,
+     `configure(value: 1)` of `fn configure(opt ?int, config Config)`:
+     those are none.  */
+  VType *last_pt = np ? unalias (f->params[np - 1]) : nullptr;
+  if (last_pt && last_pt->kind == TK_PTR)
+    last_pt = unalias (last_pt->elem);
+  if (!f->variadic && na >= 1 && na < np
+      && args[na - 1]->kind == E_STRUCT_INIT && !args[na - 1]->type
+      && last_pt->kind == TK_STRUCT
+      && unalias (f->params[na - 1])->kind == TK_OPTION)
+    {
+      bool all_options = true;
+      for (size_t k = na - 1; k + 1 < np; k++)
+	if (unalias (f->params[k])->kind != TK_OPTION)
+	  all_options = false;
+      if (all_options)
+	{
+	  std::vector<Expr *> ex (args.begin (), args.end () - 1);
+	  for (size_t k = na - 1; k + 1 < np; k++)
+	    ex.push_back (new_expr (E_NONE, args[na - 1]->loc));
+	  ex.push_back (args[na - 1]);
+	  return lower_args (fc, f, ex, loc, av);
+	}
+    }
   /* As with the official compiler, an array decomposed with `...` as the
      last argument of a function that is not variadic supplies the rest of
      its parameters, from its first elements, and panics when it has too
@@ -1957,6 +1982,11 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      /* The fields given to a struct of type parameters, `f(value:
 		 42)` of `fn f[U](box Box[U])`, give them their types, as V's
 		 documentation has it.  */
+	      /* Fields given by name after left out options, which go to
+		 the struct of the last parameter (see lower_args).  */
+	      if (a->kind == E_STRUCT_INIT && !a->type
+		  && unalias (ps[i])->kind == TK_OPTION)
+		continue;
 	      if (a->kind == E_STRUCT_INIT && !a->type
 		  && unalias (ps[i])->kind == TK_STRUCT)
 		{
