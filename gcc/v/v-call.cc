@@ -2613,6 +2613,20 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		    return call_fn (fc, sm->second, nullptr, e->args, loc,
 				    expected, e);
 		}
+	      /* mod.Enum.from(...), mod.Enum.zero() and
+		 mod.Enum.from_string(...), as without the module.  */
+	      if (unalias (t)->kind == TK_ENUM
+		  && (mname == "from" || mname == "zero"
+		      || mname == "from_string"))
+		{
+		  bool handled;
+		  std::vector<Expr *> args = e->args;
+		  Value dummy (NULL_TREE, t);
+		  Value r = builtin_method (fc, dummy, e, "static:" + mname,
+					    args, expected, &handled);
+		  if (handled)
+		    return r;
+		}
 	      if (unalias (t)->kind == TK_SUM)
 		{
 		  bool handled = false;
