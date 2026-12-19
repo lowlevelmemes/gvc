@@ -1259,12 +1259,23 @@ lower_print_operand (FnCtx &fc, Expr *e)
      zero; elsewhere, it reads what is there.  */
   LocalVar *rv = strip_parens (e)->kind == E_IDENT
 		 ? fc.lookup_var (strip_parens (e)->name) : nullptr;
-  VType *rt_ = rv && rv->type && !is_error (rv->type) && !rv->is_mut
+  VType *rt_ = rv && rv->type && !is_error (rv->type)
 	       ? unalias (rv->type) : nullptr;
   if (flag_v_issue_compatible && rt_ && !fc.discard
       && rt_->kind == TK_PTR && rt_->elem->kind == TK_ALIAS
       && unalias (rt_->elem)->kind == TK_SUM)
     {
+      /* The variable of a loop that changes the elements prints whole.  */
+      if (rv->is_mut_param && !rv->is_param)
+	{
+	  std::string saved = fc.uncast_path;
+	  fc.uncast_path = p;
+	  Value whole = lower_expr (fc, e);
+	  fc.uncast_path = saved;
+	  while (whole.ok () && unalias (whole.type)->kind == TK_PTR)
+	    whole = deref (whole);
+	  return whole;
+	}
       Value v = lower_expr (fc, e);
       if (!v.ok () || (unalias (v.type)->kind != TK_INT
 		       && unalias (v.type)->kind != TK_BOOL))

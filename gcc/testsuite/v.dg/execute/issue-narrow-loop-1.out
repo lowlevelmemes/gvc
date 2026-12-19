@@ -1,0 +1,5 @@
+Named(Value(5))
+Named(Value(5))
+Named(Value('x'))
+&nil
+&nil
