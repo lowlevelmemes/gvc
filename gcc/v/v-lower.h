@@ -718,6 +718,7 @@ Value c_wide_literal (const std::string &text, Value v);
 /* Aliases of immutable data (v-lower.cc).  */
 void check_alias_write (FnCtx &fc, Expr *lhs, bool increment);
 void invalidate_casts (FnCtx &fc, Expr *x, bool self);
+bool narrowed_from_other (FnCtx &fc, Expr *x, VType *t);
 void end_casts_here (FnCtx &fc, Expr *x, bool self);
 void end_casts_path (FnCtx &fc, const std::string &path, bool self);
 void check_alias_elements (FnCtx &fc, Expr *recv);

@@ -1144,7 +1144,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    invalidate_casts (fc, a, !flag_v_strictly_conforming
 				     && (upt->kind == TK_SUM
 					 || upt->kind == TK_IFACE
-					 || upt->kind == TK_OPTION));
+					 || upt->kind == TK_OPTION)
+				     && !narrowed_from_other (fc, a, pt));
 	  /* Also in unsafe code, as with the official V compiler.  */
 	  if (!a->is_mut && !a->is_shared && !f->is_c)
 	    error_at (a->loc, "function %qs takes a %<mut%> argument here; "

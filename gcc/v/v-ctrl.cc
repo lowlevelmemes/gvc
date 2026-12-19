@@ -177,6 +177,30 @@ invalidate_casts (FnCtx &fc, Expr *x, bool self)
       }
 }
 
+/* Whether X is narrowed, of a type other than T to T itself: what takes a
+   T, `mut`, then replaces what the sum, the interface or the option that X
+   is holds, by a value of the same variant.  */
+
+bool
+narrowed_from_other (FnCtx &fc, Expr *x, VType *t)
+{
+  x = strip_parens (x);
+  std::string path;
+  if (!x || !expr_path (x, path))
+    return false;
+  const SmartCast *first = nullptr, *last = nullptr;
+  for (auto &sc : fc.scopes)
+    for (auto &c : sc.casts)
+      if (c.path == path)
+	{
+	  if (!first)
+	    first = &c;
+	  last = &c;
+	}
+  return last && unalias (first->from) != unalias (t)
+	 && unalias (last->to) == unalias (t);
+}
+
 /* Whether the place PATH is HOLDER or in it.  */
 
 static bool

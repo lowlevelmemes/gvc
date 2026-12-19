@@ -1,0 +1,8 @@
+replaced
+Outer(Inner(B{
+    s: 'replaced'
+}))
+3
+Inner(A{
+    n: 3
+})
