@@ -3518,6 +3518,14 @@ resolve_enum (VType *t)
 	    if (et && et->kind == TK_ENUM)
 	      return x;
 	  }
+	if (x->kind == E_SELECTOR && x->a && x->a->kind == E_SELECTOR
+	    && x->a->a && x->a->a->kind == E_IDENT)
+	  {
+	    VType *et = lookup_type_name (x->a->a->name, x->a->name, ctx,
+					  x->loc, true);
+	    if (et && unalias (et)->kind == TK_ENUM)
+	      return x;
+	  }
 	return nullptr;
       };
       if (f.value)
@@ -3525,7 +3533,8 @@ resolve_enum (VType *t)
 	  {
 	    error_at (x->loc, "the value of a field of an enum must be an "
 		      "integer, not a value of %qs; use %<.%s%> or "
-		      "%<int(%s)%>", x->a->name.c_str (), x->name.c_str (),
+		      "%<int(%s)%>", expr_to_string (x->a).c_str (),
+		      x->name.c_str (),
 		      expr_to_string (x).c_str ());
 	    f.value = nullptr;
 	  }
@@ -4247,18 +4256,29 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 		    return v;
 		  }
 	      }
-	    VType *t = lookup_type_name ("", e->a->name, ctx, e->loc, true);
-	    if (t && t->kind == TK_ENUM)
-	      {
-		resolve_enum (t);
-		for (size_t i = 0; i < t->en->names.size (); i++)
-		  if (t->en->names[i] == e->name)
-		    {
-		      if (t->en->unknown[i])
-			*ok = false;
-		      return t->en->values[i];
-		    }
-	      }
+	  }
+	/* Of an enum of another module too, `mod.Enum.value`.  */
+	bool qual = e->a && e->a->kind == E_SELECTOR && e->a->a
+		    && e->a->a->kind == E_IDENT;
+	VType *t = qual ? lookup_type_name (e->a->a->name, e->a->name, ctx,
+					    e->loc, true)
+		   : e->a && e->a->kind == E_IDENT
+		   ? lookup_type_name ("", e->a->name, ctx, e->loc, true)
+		   : nullptr;
+	if (t && unalias (t)->kind == TK_ENUM)
+	  {
+	    if (qual && t->mod != ctx.mod && t->decl && !t->decl->is_pub)
+	      error_at (e->loc, "enum %<%s.%s%> is private",
+			e->a->a->name.c_str (), e->a->name.c_str ());
+	    t = unalias (t);
+	    resolve_enum (t);
+	    for (size_t i = 0; i < t->en->names.size (); i++)
+	      if (t->en->names[i] == e->name)
+		{
+		  if (t->en->unknown[i])
+		    *ok = false;
+		  return t->en->values[i];
+		}
 	  }
 	*ok = false;
 	return 0;
