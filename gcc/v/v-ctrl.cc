@@ -2539,6 +2539,23 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       if (unalias (c->from)->kind == TK_OPTION
 	  || unalias (c->from)->kind == TK_RESULT)
 	return v;
+  /* Nor of `!` and `?` after anything but a call of a function, as in
+     `int(f()!)!', which is no error, but says what is not so.  */
+  if (t->kind != TK_OPTION && t->kind != TK_RESULT && t->kind != TK_VOID
+      && e->or_kind != OR_BLOCK)
+    {
+      Expr *y = strip_parens (x);
+      VType *cast = nullptr;
+      if (y->kind != E_CALL
+	  || (y->args.size () == 1 && is_type_expr (fc, y->a, &cast)))
+	{
+	  if (!flag_v_issue_compatible && !fc.discard)
+	    warning_at (e->loc, 0, "%qs has no effect on a value of type %qs",
+			e->or_kind == OR_PROPAGATE_OPT ? "?" : "!",
+			v.type->name.c_str ());
+	  return v;
+	}
+    }
   if (t->kind != TK_OPTION && t->kind != TK_RESULT)
     {
       if (e->or_kind == OR_BLOCK)
