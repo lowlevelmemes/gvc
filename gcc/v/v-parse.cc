@@ -944,6 +944,10 @@ Parser::parse_params (FnSig &sig, bool allow_unnamed)
       else if (name_like () && peek_kind () != T_DOT
 	       && peek_kind () != T_COMMA && peek_kind () != T_RPAREN
 	       && !(peek_kind () == T_LBRACKET && is_upper_name (cur ().val))
+	       /* `chan T` and `thread T` are types, as with the official
+		  compiler, not parameters `chan` and `thread`.  */
+	       && !(at (T_NAME) && (cur ().val == "chan"
+				    || cur ().val == "thread"))
 	       /* `map[K]V`, written together, is a map type, as with the
 		  official compiler, not a parameter `map` of `[K]V`.  */
 	       && !(at (T_NAME) && cur ().val == "map"
