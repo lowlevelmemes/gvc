@@ -391,6 +391,9 @@ struct IfResult
   /* Whether a branch's value is `none`, which makes an option of the
      value of the others where nothing else gives the type.  */
   bool none_arm = false;
+  /* The branches whose value never completes, as a nested if or match
+     whose branches all exit.  */
+  std::set<Block *> noreturn_bodies;
 };
 
 /* The option that an if or a match expression of the branches BODIES
@@ -519,7 +522,10 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
     want = res.enum_hint;
   Value v = lower_block_value (fc, body, want, false);
   if (v.noreturn)
-    return;
+    {
+      res.noreturn_bodies.insert (body);
+      return;
+    }
   if (v.ok () && !res.enum_hint && unalias (v.type)->kind == TK_ENUM)
     res.enum_hint = v.type;
   if (!v.ok () || v.type->kind == TK_VOID)
@@ -853,7 +859,7 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       Value v (build_empty_stmt (e->loc), bt.void_);
       bool all_exit = true;
       for (auto &br : e->ifs)
-	if (!block_exits (br.body))
+	if (!block_exits (br.body) && !res.noreturn_bodies.count (br.body))
 	  all_exit = false;
       v.noreturn = all_exit && e->ifs.back ().cond == nullptr;
       return v;
@@ -1537,7 +1543,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       Value v (build_empty_stmt (e->loc), bt.void_);
       bool all_exit = true;
       for (auto &br : e->matches)
-	if (!block_exits (br.body))
+	if (!block_exits (br.body) && !res.noreturn_bodies.count (br.body))
 	  all_exit = false;
       v.noreturn = all_exit;
       return v;
