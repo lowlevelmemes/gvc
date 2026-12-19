@@ -1877,6 +1877,38 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		 T is, as with the official V compiler.  */
 	      bool mut_generic = i < f->param_mut.size () && f->param_mut[i]
 				 && ps[i]->kind == TK_GENERIC && a->is_mut;
+	      /* The fields given to a struct of type parameters, `f(value:
+		 42)` of `fn f[U](box Box[U])`, give them their types, as V's
+		 documentation has it.  */
+	      if (a->kind == E_STRUCT_INIT && !a->type
+		  && unalias (ps[i])->kind == TK_STRUCT)
+		{
+		  VType *st = unalias (ps[i]);
+		  resolve_struct (st);
+		  for (size_t k = 0; k < a->names.size () && k < a->args.size ();
+		       k++)
+		    for (auto &fi : st->st->fields)
+		      {
+			if (fi.name != a->names[k] || !type_has_generic (fi.type))
+			  continue;
+			fc.push_stmts ();
+			Value fv = lower_expr (fc, a->args[k], nullptr);
+			fc.pop_stmts ();
+			if (!fv.ok ())
+			  continue;
+			if (fi.type->kind == TK_GENERIC
+			    && (fv.type->kind == TK_INT_LIT
+				|| fv.type->kind == TK_FLOAT_LIT))
+			  {
+			    VType *&l = lits[fi.type->name];
+			    if (!l || fv.type->kind == TK_FLOAT_LIT)
+			      l = fv.type;
+			  }
+			else
+			  unify (fi.type, fv.type, inferred);
+		      }
+		  continue;
+		}
 	      fc.push_stmts ();
 	      Value v;
 	      if (a->kind == E_FN_LIT || a->kind == E_LAMBDA)

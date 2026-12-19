@@ -1,0 +1,5 @@
+Box[int]
+42
+Box[f64]
+obj: a string
+string []int
