@@ -1344,6 +1344,19 @@ Parser::parse_struct_body (StructDecl *sd)
 	  sd->fields.push_back (f);
 	  continue;
 	}
+      /* An embedded reference to a struct, `&Type` alone on its line,
+	 which is named as the struct, as with the official compiler.  */
+      if (at (T_AMP) && peek_kind () == T_NAME && is_upper_name (peek ().val)
+	  && !peek ().nl_before && ends_embed (pos_ + 2))
+	{
+	  f.type = parse_type ();
+	  f.is_embed = true;
+	  f.name = f.type->elem ? f.type->elem->name : f.type->name;
+	  f.is_pub = true;
+	  f.is_mut = true;
+	  sd->fields.push_back (f);
+	  continue;
+	}
       /* Embedded struct: a type name alone on its line, or with a default
 	 value, `Type = Type{...}`.  */
       if (at (T_NAME) && is_upper_name (cur ().val)

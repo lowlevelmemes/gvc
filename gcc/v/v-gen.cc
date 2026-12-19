@@ -1204,6 +1204,17 @@ gen_str_body (tree decl, VType *t)
 	    Value fv (build3 (COMPONENT_REF, TREE_TYPE (fi.field), px, fi.field,
 			      NULL_TREE), fi.type);
 	    fv.lvalue = true;
+	    /* An embedded reference, `&Inner`, prints as the struct, as with
+	       the official compiler.  */
+	    if (fi.is_embed && fi.type->kind == TK_PTR && fi.type->elem
+		&& unalias (fi.type->elem)->kind == TK_STRUCT)
+	      {
+		Value dv (build_simple_mem_ref (fv.t), fi.type->elem);
+		dv.lvalue = true;
+		append (elem_str (dv, true, false));
+		append (build_v_string ("\n"));
+		continue;
+	      }
 	    /* As with the official V compiler, a field of an alias prints
 	       as `Alias(value)`, an alias of a number included, unless the
 	       alias has a str() method of its own or names another alias;

@@ -3168,11 +3168,17 @@ find_struct_field (VType *t, const std::string &name,
 	path.push_back (&f);
 	return true;
       }
+  /* Also through an embedded reference, an alias of one, to a struct,
+     whose fields are promoted as those of a struct, as with the official
+     compiler.  */
   for (auto &f : t->st->fields)
     if (f.is_embed)
       {
+	VType *et = unalias (f.type);
+	if (et->kind == TK_PTR && et->elem)
+	  et = et->elem;
 	path.push_back (&f);
-	if (find_struct_field (f.type, name, path))
+	if (find_struct_field (et, name, path))
 	  return true;
 	path.pop_back ();
       }

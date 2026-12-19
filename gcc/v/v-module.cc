@@ -3487,7 +3487,11 @@ find_method (VType *t, const std::string &name, VType **found_on,
     {
       resolve_struct (u);
       for (auto &fi : u->st->fields)
-	if (fi.is_embed)
+	/* But for an embedded alias of a reference, through which only
+	   fields are promoted, as with the official compiler.  */
+	if (fi.is_embed
+	    && !(fi.type && fi.type->kind == TK_ALIAS
+		 && unalias (fi.type)->kind == TK_PTR))
 	  {
 	    std::vector<std::string> sub;
 	    FnInfo *f = find_method (fi.type, name, found_on, &sub);

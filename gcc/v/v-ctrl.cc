@@ -4046,12 +4046,20 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    named[n] = e->args[i];
 	    continue;
 	  }
-	/* A field promoted from an embedded struct.  */
+	/* A field promoted from an embedded struct, or from an embedded
+	   reference to one, which the literal makes, as with the official
+	   compiler.  */
 	bool found = false;
+	auto embedded = [] (VType *x) {
+	  x = unalias (x);
+	  if (x->kind == TK_PTR && x->elem)
+	    x = unalias (x->elem);
+	  return x;
+	};
 	for (auto &f : u->st->fields)
-	  if (f.is_embed && unalias (f.type)->kind == TK_STRUCT)
+	  if (f.is_embed && embedded (f.type)->kind == TK_STRUCT)
 	    {
-	      VType *et = unalias (f.type);
+	      VType *et = embedded (f.type);
 	      resolve_struct (et);
 	      std::function<bool (VType *)> has = [&] (VType *s) -> bool {
 		resolve_struct (s);
@@ -4226,7 +4234,17 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	      sub->names.push_back (p.first);
 	      sub->args.push_back (p.second);
 	    }
-	  v = lower_struct_init (fc, sub, f.type);
+	  VType *ft = unalias (f.type);
+	  if (ft->kind == TK_PTR && ft->elem)
+	    {
+	      v = lower_struct_init (fc, sub, ft->elem);
+	      if (v.ok ())
+		v = heap_box (fc, v);
+	      if (v.ok ())
+		v = Value (fold_convert (gcc_type (f.type), v.t), f.type);
+	    }
+	  else
+	    v = lower_struct_init (fc, sub, f.type);
 	}
       else if (base && !base_st)
 	v = Value (build3 (COMPONENT_REF, TREE_TYPE (f.field), base, f.field,
