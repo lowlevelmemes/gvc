@@ -442,6 +442,8 @@ bool elems_to_iface (VType *a, VType *iface);
 /* A new array of type TO, of interfaces, of the elements of the array or
    fixed array V converted to them.  */
 Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
+void for_each (FnCtx &fc, Value arr, location_t loc,
+	       std::function<void (Value, tree, tree)> body);
 bool returns_failure (FnCtx &fc, Expr *e, VType *rt);
 
 /* The sum that the place E holds, read without its smart casts, if they

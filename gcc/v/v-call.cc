@@ -183,7 +183,7 @@ array_push (FnCtx &fc, Value arr, Value elem, location_t loc, bool many)
 /* Emit a loop over the elements of array/fixed array ARR (already
    stabilized).  BODY is called with the element lvalue and the index.  */
 
-static void
+void
 for_each (FnCtx &fc, Value arr, location_t loc,
 	  std::function<void (Value, tree, tree)> body)
 {

@@ -1453,6 +1453,41 @@ convert_payload (FnCtx &fc, Value v, VType *to, location_t loc,
 
 static bool array_cast_converts (VType *from, VType *to);
 
+/* Whether the elements of type FROM of an array or a map cast as they are
+   to elements of type TO, laid out alike, as the official compiler allows:
+   the same under aliases, also in the elements of arrays, or references
+   and voidptrs, where *READS_REFS is set for reading something else as a
+   reference to a type.  */
+
+static bool
+cast_elems_alike (VType *from, VType *to, bool *reads_refs)
+{
+  VType *f = unalias (from), *t = unalias (to);
+  if (f == t)
+    return true;
+  if (!f || !t)
+    return false;
+  bool fp = f->kind == TK_PTR || f->kind == TK_VOIDPTR;
+  bool tp = t->kind == TK_PTR || t->kind == TK_VOIDPTR;
+  if (fp && tp)
+    {
+      if (t->kind == TK_PTR
+	  && !(f->kind == TK_PTR && f->elem && t->elem
+	       && alike_under_aliases (f->elem, t->elem)))
+	*reads_refs = true;
+      return true;
+    }
+  if (f->kind != t->kind || !f->elem || !t->elem)
+    return false;
+  if (f->kind == TK_ARRAY || f->kind == TK_FIXED)
+    return f->len == t->len && cast_elems_alike (f->elem, t->elem, reads_refs);
+  if (f->kind == TK_MAP)
+    return f->elem2 && t->elem2
+	   && cast_elems_alike (f->elem, t->elem, reads_refs)
+	   && cast_elems_alike (f->elem2, t->elem2, reads_refs);
+  return false;
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -6519,10 +6554,59 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
       if (ut->kind == TK_ARRAY && uf->kind == TK_ARRAY
 	  && array_cast_converts (v.type, to))
 	return array_to_ifaces (fc, v, to, loc);
+      /* As with the official compiler, the elements of arrays and maps
+	 cast as they are, so only between types laid out alike: under
+	 aliases, or references and voidptrs, which read as references to
+	 another type only in unsafe code here.  */
       if (uf->kind == ut->kind)
-	return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
-      if (ut->kind == TK_STRING && uf->kind == TK_PTR)
-	break;
+	{
+	  bool reads_refs = false;
+	  bool alike = uf->kind == TK_STRING
+		       || (uf->kind == TK_MAP
+			   ? cast_elems_alike (uf->elem, ut->elem, &reads_refs)
+			     && cast_elems_alike (uf->elem2, ut->elem2,
+						  &reads_refs)
+			   : cast_elems_alike (uf, ut, &reads_refs));
+	  if (!alike)
+	    {
+	      error_at (loc, "cannot cast %s %qs to %qs",
+			uf->kind == TK_MAP ? "map" : "array",
+			v.type->name.c_str (), to->name.c_str ());
+	      return error_value ();
+	    }
+	  if (reads_refs && fc.unsafe_depth == 0 && !v.unsafe_value
+	      && !c_interop_code (fc)
+	      && stricter_rule (loc, Upstream::none,
+				"casting %qs to %qs reads its elements as "
+				"references to another type, which is only "
+				"allowed in %<unsafe%> code",
+				v.type->name.c_str (), to->name.c_str ()))
+	    return error_value ();
+	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	}
+      /* [N]T(a) of an array A of T: its first N elements, and zeros past
+	 its end, as with the official compiler.  */
+      if (ut->kind == TK_FIXED && uf->kind == TK_ARRAY && ut->elem
+	  && uf->elem && alike_under_aliases (uf->elem, ut->elem))
+	{
+	  Value a (save_to_tmp (fc, v.t), v.type);
+	  a.lvalue = true;
+	  tree res = fc.tmp (gt);
+	  fc.add (build2 (MODIFY_EXPR, gt, res, build_constructor (gt, NULL)));
+	  tree et = gcc_type (ut->elem);
+	  for_each (fc, a, loc, [&] (Value el, tree idx, tree brk) {
+	    fc.add (build3 (COND_EXPR, void_type_node,
+			    build2 (GE_EXPR, boolean_type_node, idx,
+				    isize_cst (ut->len)),
+			    build1 (GOTO_EXPR, void_type_node, brk),
+			    build_empty_stmt (loc)));
+	    fc.add (build2 (MODIFY_EXPR, et,
+			    build4 (ARRAY_REF, et, res, idx, NULL_TREE,
+				    NULL_TREE),
+			    fold_convert (et, el.t)));
+	  });
+	  return Value (res, to);
+	}
       break;
     case TK_SUM:
       return to_sum (fc, v, to, loc);
