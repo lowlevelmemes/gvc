@@ -877,6 +877,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
      last argument of a function that is not variadic supplies the rest of
      its parameters, from its first elements, and panics when it has too
      few.  */
+  bool reflected = fc.reflected_call;
+  fc.reflected_call = false;
   if (!f->variadic && na >= 1 && na <= np && args[na - 1]->kind == E_SPREAD)
     {
       Expr *sp = args[na - 1];
@@ -939,6 +941,23 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  Expr *ix = new_expr (E_INDEX, sp->loc);
 	  ix->a = id;
 	  ix->b = in;
+	  /* As with the official compiler, the strings of `...args` in a
+	     reflected method call are converted to the numbers and bools
+	     that the parameters are, as `s.int()` converts them.  */
+	  VType *pu = unalias (f->params[na - 1 + k]);
+	  if (reflected && unalias (au->elem)->kind == TK_STRING
+	      && (pu->kind == TK_INT || pu->kind == TK_FLOAT
+		  || pu->kind == TK_BOOL)
+	      && pu->name != "rune" && pu->name != "char"
+	      && pu->name != "uint")
+	    {
+	      Expr *sel = new_expr (E_SELECTOR, sp->loc);
+	      sel->a = ix;
+	      sel->name = pu->name;
+	      Expr *call = new_expr (E_CALL, sp->loc);
+	      call->a = sel;
+	      ix = call;
+	    }
 	  ex.push_back (ix);
 	}
       return lower_args (fc, f, ex, loc, av);
@@ -2762,7 +2781,20 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       Value recv = lower_lvalue (fc, callee->a);
       if (!recv.ok ())
 	return recv;
-      return call_fn (fc, m, &recv, e->args, loc, expected, e);
+      /* As V's documentation has it, `...args` after the arguments that
+	 a reflected method takes supplies none, as the official compiler
+	 has it.  */
+      resolve_fn (m);
+      if (!e->args.empty () && e->args.back ()->kind == E_SPREAD
+	  && !m->variadic && e->args.size () == m->params.size () + 1)
+	{
+	  std::vector<Expr *> margs (e->args.begin (), e->args.end () - 1);
+	  return call_fn (fc, m, &recv, margs, loc, expected, e);
+	}
+      fc.reflected_call = true;
+      Value r = call_fn (fc, m, &recv, e->args, loc, expected, e);
+      fc.reflected_call = false;
+      return r;
     }
   /* Casts: T(x).  */
   {

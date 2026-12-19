@@ -338,6 +338,9 @@ public:
     VType *type = nullptr;
   };
   std::map<std::string, ComptimeBinding> ct;
+  /* Lowering the arguments of `obj.$method(...)`, whose `...args` of
+     strings the parameters take converted to their types.  */
+  bool reflected_call = false;
   /* The structs declared in the function, by name.  */
   std::map<std::string, VType *> local_types;
   /* Lowering the initializers of constants and globals, where a failed
