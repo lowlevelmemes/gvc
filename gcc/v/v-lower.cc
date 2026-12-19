@@ -5913,8 +5913,9 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		      goto_label (brk), build_empty_stmt (s->loc)));
       fc.push_scope ();
       if (!s->val_var.empty () && s->val_var != "_")
-	declare_local (fc, s->val_var, t, idx, s->val_mut,
-		       loop_var (fc, s, false, t));
+	if (LocalVar *rv = declare_local (fc, s->val_var, t, idx, s->val_mut,
+					  loop_var (fc, s, false, t)))
+	  rv->is_range = true;
       fc.add (lower_block (fc, s->body));
       fc.pop_scope ();
       fc.add (label_stmt (cont));

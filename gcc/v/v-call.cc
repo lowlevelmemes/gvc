@@ -1400,6 +1400,19 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		      continue;
 		    }
 		}
+	      /* The official compiler passes a value to a `mut p &T` of a
+		 function value as `mut &value`.  */
+	      if (flag_v_strictly_conforming && !f->decl && !f->is_c
+		  && pu->kind == TK_PTR && pu->elem
+		  && unalias (pu->elem) == vu)
+		{
+		  tree tmp = fc.tmp (gcc_type (pt));
+		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp,
+				  fold_convert (TREE_TYPE (tmp),
+						addr_of (fc, v))));
+		  vec_safe_push (av, addr_of (fc, Value (tmp, pt)));
+		  continue;
+		}
 	      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
 			v.type->name.c_str (), pt->name.c_str ());
 	      ok = false;

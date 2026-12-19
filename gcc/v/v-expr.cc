@@ -1644,6 +1644,14 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (c_conversion (fc, v, to, c))
 	return c;
     }
+  /* The official compiler passes the variable of a loop over a range for an
+     integer of any type.  */
+  if (flag_v_strictly_conforming && ctx && strcmp (ctx, "argument") == 0
+      && is_integer (f) && is_integer (t) && v.src
+      && strip_parens (v.src)->kind == E_IDENT)
+    if (LocalVar *rv = fc.lookup_var (strip_parens (v.src)->name))
+      if (rv->is_range)
+	return Value (fold_convert (gt, v.t), to);
   /* A reference to a result or an option of T, `&r`, is a result or an
      option of a reference to T: to what it holds, or its error or none,
      as with the official compiler.  */

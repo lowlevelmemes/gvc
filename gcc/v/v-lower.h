@@ -115,6 +115,7 @@ struct LocalVar
      value that it was initialized with, as `mut b := a`.  */
   bool aliases_immutable = false;
   bool is_param = false;	/* A parameter or a receiver.  */
+  bool is_range = false;	/* The variable of a loop over a range.  */
   /* The reference of `for mut x in &coll`, through which assignments and
      increments change the element, as with the official compiler.  */
   bool auto_deref = false;
