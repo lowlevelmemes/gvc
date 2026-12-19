@@ -1,0 +1,43 @@
+A{
+    c: [<circular>, <circular>]
+    n: 1
+}
+[A{
+    c: []
+    n: 2
+}, A{
+    c: [<circular>]
+    n: 3
+}]
+B{
+    m: {'x': B{
+        m: {}
+        n: 2
+    }}
+    n: 1
+}
+D{
+    e: [E{
+        d: [D{
+            e: []
+            n: 3
+        }]
+        n: 2
+    }]
+    n: 1
+}
+F{
+    c: Option([<circular>])
+    n: 1
+}
+G{
+    c: [[<circular>]]
+    n: 1
+}
+H{
+    a: A{
+        c: [<circular>, <circular>]
+        n: 1
+    }
+    n: 0
+}

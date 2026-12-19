@@ -1169,6 +1169,17 @@ gen_str_body (tree decl, VType *t, bool boxed)
       return build_call_n (str_fn_decl (v.type, boxed), 2, v.t, pi);
     return elem_str (v, false, false);
   };
+  /* Whether a field of type T of the struct that is printed is an array of
+     the struct, at any depth, whose elements the official compiler takes
+     for circular.  */
+  auto array_of_itself = [&] (VType *ft) -> bool {
+    bool array = false;
+    for (ft = unalias (ft); ft && (ft->kind == TK_ARRAY
+				   || ft->kind == TK_OPTION);
+	 ft = ft->elem ? unalias (ft->elem) : nullptr)
+      array |= ft->kind == TK_ARRAY;
+    return array && ft == u;
+  };
   /* An element of an array or a map, where, as with the official
      compiler, a null reference shows as NIL_TEXT.  */
   auto container_elem_str = [&] (Value el, const std::string &nil_text)
@@ -1366,6 +1377,16 @@ gen_str_body (tree decl, VType *t, bool boxed)
 	      }
 	    else if (inner_t && inner_t->kind == TK_ALIAS)
 	      append (elem_str_at (fv, pi, false, ft->kind != TK_ALIAS));
+	    else if (depth && array_of_itself (ft))
+	      {
+		fc.add (build2 (MODIFY_EXPR, integer_type_node, depth,
+				build2 (PLUS_EXPR, integer_type_node, depth,
+					integer_one_node)));
+		append (elem_str (fv, true, false));
+		fc.add (build2 (MODIFY_EXPR, integer_type_node, depth,
+				build2 (MINUS_EXPR, integer_type_node, depth,
+					integer_one_node)));
+	      }
 	    else
 	      /* As with the official compiler, the elements of a fixed
 		 array are indented as the struct is, not as its fields.  */
