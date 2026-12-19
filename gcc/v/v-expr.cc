@@ -1640,6 +1640,8 @@ convert_payload (FnCtx &fc, Value v, VType *to, location_t loc,
 }
 
 static bool array_cast_converts (VType *from, VType *to);
+static Value convert_map_values (FnCtx &fc, const Value &v, VType *to,
+				 location_t loc);
 
 /* Whether A and B are anonymous structs or unions with the same fields, of
    the same types in the same order, which are the same type, as with the
@@ -2230,6 +2232,17 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return Value (v.t, to);
 	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	}
+      /* As with the official compiler, a map of interfaces is given and
+	 returned as one of an interface that they implement: a new map of
+	 the values converted.  */
+      if (t->kind == TK_MAP && f->kind == TK_MAP && f->elem && t->elem
+	  && f->elem2 && t->elem2 && unalias (f->elem) == unalias (t->elem)
+	  && unalias (f->elem2)->kind == TK_IFACE
+	  && unalias (t->elem2)->kind == TK_IFACE && ctx
+	  && (strcmp (ctx, "argument") == 0
+	      || strcmp (ctx, "return value") == 0)
+	  && type_implements (f->elem2, unalias (t->elem2)))
+	return convert_map_values (fc, v, to, loc);
       break;
     case TK_OPTION:
       if (f->kind == TK_NONE)
@@ -7260,6 +7273,54 @@ compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b)
   return Value (res, bt.bool_);
 }
 
+
+/* The map V with its values converted to those of the map type TO, in a
+   new map.  */
+
+static Value
+convert_map_values (FnCtx &fc, const Value &v, VType *to, location_t loc)
+{
+  VType *f = unalias (v.type), *t = unalias (to);
+  tree ks = elem_size_tree (t->elem), vs = elem_size_tree (t->elem2);
+  tree ki = build_int_cst (integer_type_node,
+			   unalias (t->elem)->kind == TK_STRING);
+  tree src = fc.tmp (ptr_type_node), m = fc.tmp (ptr_type_node);
+  v_mark_addressable (m);
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, src,
+		  fold_convert (ptr_type_node, v.t)));
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, m,
+		  build_call_n (rt ("__v_map_new"), 3, ks, vs, ki)));
+  tree idx = fc.make_var (v_int_type (), "i");
+  tree kp = fc.make_var (ptr_type_node, "kp");
+  tree vp = fc.make_var (ptr_type_node, "vp");
+  v_mark_addressable (kp);
+  v_mark_addressable (vp);
+  fc.add (build2 (MODIFY_EXPR, v_int_type (), idx, isize_cst (0)));
+  tree top = local_label (fc), brk = local_label (fc);
+  fc.add (build1 (LABEL_EXPR, void_type_node, top));
+  fc.add (build2 (MODIFY_EXPR, v_int_type (), idx,
+		  build_call_n (rt ("__v_map_next"), 4, src, idx,
+				build_fold_addr_expr (kp),
+				build_fold_addr_expr (vp))));
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (LT_EXPR, boolean_type_node, idx, isize_cst (0)),
+		  build1 (GOTO_EXPR, void_type_node, brk),
+		  build_empty_stmt (loc)));
+  Value el (build_simple_mem_ref (fold_convert (build_pointer_type
+						  (gcc_type (f->elem2)), vp)),
+	    f->elem2);
+  Value c = convert_to (fc, el, t->elem2, loc);
+  if (!c.ok ())
+    return error_value ();
+  tree tmp = fc.tmp (gcc_type (t->elem2));
+  v_mark_addressable (tmp);
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, c.t));
+  fc.add (build_call_n (rt ("__v_map_set"), 6, build_fold_addr_expr (m), kp,
+			build_fold_addr_expr (tmp), ks, vs, ki));
+  fc.add (build1 (GOTO_EXPR, void_type_node, top));
+  fc.add (build1 (LABEL_EXPR, void_type_node, brk));
+  return Value (fold_convert (gcc_type (to), m), to);
+}
 
 /* Whether a cast of the array FROM to the array TO converts its elements:
    boxes them, or the elements of its elements, in interfaces or sums.  */
