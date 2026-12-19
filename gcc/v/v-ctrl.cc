@@ -5171,6 +5171,14 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
   VType *ret = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;
   if (param_scope)
     fc.pop_scope ();
+  /* As with the official compiler, a literal without a result where a
+     function of a result without a payload is expected, `fn (...) !`,
+     is one, which succeeds when it returns.  */
+  if (!fd->sig.ret && expected && unalias (expected)->kind == TK_FN)
+    if (VType *er = unalias (expected)->ret)
+      if (unalias (er)->kind == TK_RESULT
+	  && (!unalias (er)->elem || unalias (er)->elem->kind == TK_VOID))
+	ret = er;
   /* As with the official compiler, a function literal given as an
      argument where a function of more parameters is expected may leave
      out the last ones, which it then takes and ignores.  */
