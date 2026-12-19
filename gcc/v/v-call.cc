@@ -3507,6 +3507,18 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	    VType *at = expr_static_type (fc, a);
 	    reads_unlocked = at && unalias (at)->kind == TK_ARRAY;
 	  }
+      /* Nor do those that lock a shared field by themselves.  */
+      bool array_op = false, changes = false;
+      if (!reads_unlocked && a->kind == E_SELECTOR
+	  && self_locking_read (e, &array_op, &changes) && changes)
+	{
+	  tree blk;
+	  std::string n;
+	  bool arr = false;
+	  fc.push_stmts ();
+	  reads_unlocked = unlocked_shared_map (fc, a, &blk, &n, &arr) && arr;
+	  fc.pop_stmts ();
+	}
       if (!reads_unlocked
 	  && refuse_unlocked_read (fc, a, "used as non-mut receiver"))
 	return error_value ();

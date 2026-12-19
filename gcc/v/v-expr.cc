@@ -2937,11 +2937,8 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       t = unalias (fp.back ()->type)->elem;
     }
   /* As with the official compiler, single operations on a shared array
-     lock it by themselves too, in the issue-compatible mode and in
-     unsafe code; V's documentation has them use a lock block.  */
-  if (!t || (unalias (t)->kind != TK_MAP
-	     && !(unalias (t)->kind == TK_ARRAY
-		  && (flag_v_issue_compatible || fc.unsafe_depth > 0))))
+     need no lock block either: they lock it by themselves too.  */
+  if (!t || (unalias (t)->kind != TK_MAP && unalias (t)->kind != TK_ARRAY))
     return false;
   std::string n;
   if (!shared_block (fc, x, blk, &n))
@@ -2979,12 +2976,38 @@ shared_field_value (FnCtx &fc, Expr *e, Value f, bool write)
   return r;
 }
 
-/* The shared map that the operation E reads when it is one of those that
-   lock a shared map by themselves, or null.  */
+/* The shared map or array that the operation E reads when it is one of those
+   that lock it by themselves, or null.  With ARRAY, also the operations that
+   only arrays have, which sets *ARRAY, and *CHANGES for those that change a
+   shared field: the official compiler lets code use these without a lock
+   block, but then runs them without locking the array.  */
 
-static Expr *
-self_locking_read (Expr *e)
+Expr *
+self_locking_read (Expr *e, bool *array, bool *changes)
 {
+  if (array && e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
+      && e->a->a)
+    {
+      static const char *const reads[] = {
+	"contains", "first", "index", "last", "last_index", "reverse"
+      };
+      static const char *const writes[] = {
+	"delete", "insert", "pop", "pop_left", "prepend", "sort",
+	"sort_with_compare"
+      };
+      for (const char *n : reads)
+	if (e->a->name == n)
+	  {
+	    *array = true;
+	    return e->a->a;
+	  }
+      for (const char *n : writes)
+	if (e->a->name == n && strip_parens (e->a->a)->kind == E_SELECTOR)
+	  {
+	    *array = *changes = true;
+	    return e->a->a;
+	  }
+    }
   switch (e->kind)
     {
     case E_INDEX:
@@ -3073,8 +3096,29 @@ bool
 refuse_unlocked_read (FnCtx &fc, Expr *x, const char *what)
 {
   std::string name;
+  /* Elsewhere, only the single operations on shared arrays could be used
+     there: what else reads a shared value needs a lock block anyway.  */
+  auto array_op = [&] () {
+    for (Expr *y = strip_parens (x); y && (y->kind == E_INDEX
+					   || y->kind == E_SELECTOR
+					   || y->kind == E_CALL);
+	 y = y->a ? strip_parens (y->a) : nullptr)
+      if (Expr *m = self_locking_read (y))
+	{
+	  tree blk;
+	  std::string n;
+	  bool arr = false;
+	  fc.push_stmts ();
+	  bool self = unlocked_shared_map (fc, m, &blk, &n, &arr) && arr;
+	  fc.pop_stmts ();
+	  if (self)
+	    return true;
+	}
+    return false;
+  };
   if (fc.discard || fc.type_only || x->is_shared
-      || (!flag_v_issue_compatible && fc.unsafe_depth == 0)
+      || (!flag_v_issue_compatible && fc.unsafe_depth == 0
+	  && !array_op ())
       || !unlocked_shared_read (fc, x, name))
     return false;
   error_at (x->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
@@ -9559,13 +9603,17 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     if (ctfe_lower (fc, e, &cv))
       return cv;
   }
-  /* A single read of a shared map locks it by itself.  */
-  if (Expr *m = self_locking_read (e))
+  /* A single read of a shared map or array locks it by itself.  */
+  bool array_op = false, changes = false;
+  if (Expr *m = self_locking_read (e, &array_op, &changes))
     {
       tree blk;
       std::string name;
-      if (!fc.discard && unlocked_shared_map (fc, m, &blk, &name))
-	return with_shared_locked (fc, blk, name, true, [&] () {
+      bool arr = false;
+      if (!fc.discard && !fc.type_only
+	  && unlocked_shared_map (fc, m, &blk, &name, &arr)
+	  && (arr || !array_op))
+	return with_shared_locked (fc, blk, name, !changes, [&] () {
 	  return lower_expr (fc, e, expected);
 	});
     }

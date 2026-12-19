@@ -22,7 +22,8 @@ fn main() {
 		println(c.n)
 	}
 	shared a := []int{}
-	a << 1 // { dg-error "'a' is 'shared' and needs an explicit 'lock' or 'rlock' block" }
+	a << 1
+	a[0] = 2 // { dg-error "'a' is 'shared' and needs an explicit 'lock' or 'rlock' block" }
 	shared m := map[string]int{}
 	m['k'] = 1
 }
