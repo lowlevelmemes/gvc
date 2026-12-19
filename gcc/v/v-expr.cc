@@ -4054,6 +4054,16 @@ expr_type_quiet (FnCtx &fc, Expr *e)
   return v.ok () && !is_error (v.type) ? v.type : nullptr;
 }
 
+/* Whether E is of a pointer type, found quietly.  */
+
+static bool
+expr_is_pointer_quiet (FnCtx &fc, Expr *e)
+{
+  VType *t = expr_type_quiet (fc, e);
+  return t && (unalias (t)->kind == TK_PTR
+	       || unalias (t)->kind == TK_VOIDPTR);
+}
+
 /* The operands A and B of the infix expression E, of which EXPECTED is
    expected, each typed by the other as with the official compiler.  */
 
@@ -4162,6 +4172,13 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       if (e->b->kind == E_ENUM_VAL)
 	want = a.type;
       if (e->op == T_SHL || e->op == T_SHR || e->op == T_USHR)
+	want = nullptr;
+      /* What is added to a pointer, or taken from it, is an integer,
+	 unless it is another pointer.  */
+      if ((e->op == T_PLUS || e->op == T_MINUS)
+	  && (unalias (a.type)->kind == TK_PTR
+	      || unalias (a.type)->kind == TK_VOIDPTR)
+	  && !(e->op == T_MINUS && expr_is_pointer_quiet (fc, e->b)))
 	want = nullptr;
     }
   b = lower_expr (fc, e->b, want);
