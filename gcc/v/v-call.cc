@@ -2999,6 +2999,29 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	}
       FnInfo *m = find_method (rt0, mname, nullptr);
+      /* As with the official compiler, a value narrowed to a variant of a
+	 sum that has no such method has that of the sum, which takes the
+	 sum.  Not so for interfaces, as V's documentation has it.  */
+      std::string cpath;
+      const SmartCast *sc = !m && expr_path (callee->a, cpath)
+			    ? fc.find_cast (cpath) : nullptr;
+      VType *dt = sc ? sc->from : nullptr;
+      while (dt && unalias (dt)->kind == TK_PTR)
+	dt = unalias (dt)->elem;
+      if (FnInfo *sm = dt && unalias (dt)->kind == TK_SUM
+		       ? find_method (dt, mname, nullptr) : nullptr)
+	{
+	  std::string saved_uncast = fc.uncast_path;
+	  fc.uncast_path = cpath;
+	  bool saved_read = fc.lvalue_for_read;
+	  fc.lvalue_for_read = true;
+	  Value whole = lower_lvalue (fc, callee->a);
+	  fc.lvalue_for_read = saved_read;
+	  fc.uncast_path = saved_uncast;
+	  if (!whole.ok ())
+	    return whole;
+	  return call_fn (fc, sm, &whole, e->args, loc, expected, e);
+	}
       if (m && !(unalias (rt0)->kind == TK_IFACE && !m->decl->body
 		 && m->recv == unalias (rt0)))
 	{
