@@ -826,7 +826,9 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
       if (i + 1 < e->ifs.size ())
 	{
 	  fc.push_scope ();
-	  if (err)
+	  /* As with the official compiler, only in a plain else: an else if
+	     and what follows it see what `err` is outside.  */
+	  if (err && !e->ifs[i + 1].cond)
 	    fc.declare ("err", bt.ierror, err, false, br.loc)->implicit = true;
 	  lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
 	  fc.pop_scope ();

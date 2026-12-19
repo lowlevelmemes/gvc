@@ -1,0 +1,5 @@
+else: failed
+the condition sees the outer one
+last else: outer
+after an option guard: outer
+option outer
