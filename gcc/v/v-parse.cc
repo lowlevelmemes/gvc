@@ -1243,11 +1243,32 @@ Parser::parse_struct_body (StructDecl *sd)
 	  f.is_volatile = true;
 	}
       /* Embedded struct of another module: mod.Type alone on a line, or
-	 with a default value, `mod.Type = mod.Type{...}`.  */
+	 with a default value, `mod.Type = mod.Type{...}`, with type
+	 arguments too, `mod.Box[int]`.  */
+      auto ends_embed = [&] (size_t i) {
+	if (i < toks_.size () && toks_[i].kind == T_LBRACKET
+	    && !toks_[i].nl_before)
+	  {
+	    int depth = 0;
+	    do
+	      {
+		if (toks_[i].kind == T_LBRACKET)
+		  depth++;
+		else if (toks_[i].kind == T_RBRACKET)
+		  depth--;
+		else if (toks_[i].kind == T_EOF)
+		  return false;
+		i++;
+	      }
+	    while (depth > 0 && i < toks_.size ());
+	  }
+	return i < toks_.size () && (toks_[i].nl_before
+				     || toks_[i].kind == T_RBRACE
+				     || toks_[i].kind == T_ASSIGN);
+      };
       if (at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
 	  && peek_kind (2) == T_NAME && is_upper_name (peek (2).val)
-	  && (peek (3).nl_before || peek_kind (3) == T_RBRACE
-	      || peek_kind (3) == T_ASSIGN))
+	  && ends_embed (pos_ + 3))
 	{
 	  f.type = parse_type ();
 	  f.is_embed = true;
