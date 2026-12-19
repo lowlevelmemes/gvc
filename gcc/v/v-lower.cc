@@ -7020,47 +7020,260 @@ global_run_time_init (GlobalInfo *g)
   return rti;
 }
 
-/* Names referenced by an expression (for constant initialization
-   order).  */
+/* The names that the initializer of a constant, or a function, refers to,
+   in the order in which it does: those of constants, functions and methods,
+   and, after a `struct ', those of the structs that it makes values of,
+   whose fields have defaults.  */
 
-static void
-referenced_names (Expr *e, std::set<std::string> &out)
+struct ReferencedNames
+{
+  std::vector<std::string> order;
+  std::set<std::string> seen;
+
+  void add (const std::string &n)
+  {
+    if (!n.empty () && seen.insert (n).second)
+      order.push_back (n);
+  }
+  void type (TypeRef *t);
+  void expr (Expr *e);
+  void stmt (Stmt *s);
+  void block (Block *b);
+};
+
+void
+ReferencedNames::type (TypeRef *t)
+{
+  for (; t; t = t->elem)
+    {
+      if (t->kind == TR_NAME && t->mod.empty ())
+	add ("struct " + t->name);
+      for (TypeRef *a : t->args)
+	type (a);
+      type (t->elem2);
+    }
+}
+
+void
+ReferencedNames::expr (Expr *e)
 {
   if (!e)
     return;
-  if (e->kind == E_IDENT)
-    out.insert (e->name);
-  /* A constant qualified with its module's name, `mod.name`.  */
-  if (e->kind == E_SELECTOR && e->a && e->a->kind == E_IDENT)
-    out.insert (e->name);
-  referenced_names (e->a, out);
-  referenced_names (e->b, out);
-  referenced_names (e->c, out);
-  for (auto *x : e->args)
-    referenced_names (x, out);
-  for (auto *x : e->rargs)
-    referenced_names (x, out);
+  /* Also of a constant qualified with its module's name, `mod.name`, and
+     of a method.  */
+  if (e->kind == E_IDENT || e->kind == E_SELECTOR)
+    add (e->name);
+  else if (e->kind == E_INFIX)
+    /* The method that overloads it.  */
+    add (tok_kind_name (e->op));
+  else if (e->kind == E_INTERP)
+    add ("str");
+  type (e->type);
+  for (TypeRef *t : e->targs)
+    type (t);
+  expr (e->a);
+  expr (e->b);
+  expr (e->c);
+  for (Expr *x : e->args)
+    expr (x);
+  for (Expr *x : e->rargs)
+    expr (x);
   for (auto &br : e->ifs)
-    referenced_names (br.cond, out);
+    {
+      expr (br.cond);
+      block (br.body);
+    }
+  for (auto &br : e->matches)
+    {
+      for (Expr *p : br.patterns)
+	expr (p);
+      block (br.body);
+    }
+  for (auto &br : e->selects)
+    {
+      stmt (br.stmt);
+      expr (br.timeout);
+      block (br.body);
+    }
+  block (e->block);
+  if (e->fn)
+    block (e->fn->body);
 }
 
-static void
-init_const (FnCtx &fc, ConstInfo *c, std::set<ConstInfo *> &done)
+void
+ReferencedNames::stmt (Stmt *s)
 {
-  if (done.count (c))
+  if (!s)
     return;
-  done.insert (c);
+  for (Expr *x : s->lhs)
+    expr (x);
+  for (Expr *x : s->rhs)
+    expr (x);
+  expr (s->expr);
+  expr (s->msg);
+  if (s->kind == S_FOR_IN)
+    add ("next");
+  stmt (s->init);
+  stmt (s->post);
+  block (s->body);
+  stmt (s->else_stmt);
+}
+
+void
+ReferencedNames::block (Block *b)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      stmt (s);
+}
+
+/* The order in which the constants of a module are initialized: that of
+   their declarations, but those that the initializer of one needs, itself
+   or in the functions of the module that it calls, go before it.  */
+
+class ConstOrder
+{
+public:
+  ConstOrder (Module *m);
+  /* Initialize C, and before it what it needs.  */
+  void init (FnCtx &fc, ConstInfo *c);
+
+private:
+  Module *mod;
+  std::map<std::string, std::vector<FnDecl *> > fns;
+  std::map<std::string, StructDecl *> structs;
+  std::map<Decl *, ReferencedNames> refs;
+  std::set<ConstInfo *> done;
+  std::set<ConstInfo *> active;
+
+  std::vector<ConstInfo *> direct (ConstInfo *c);
+  std::vector<ConstInfo *> through_calls (ConstInfo *c);
+  bool needs_active (ConstInfo *c, std::set<ConstInfo *> &seen);
+};
+
+ConstOrder::ConstOrder (Module *m) : mod (m)
+{
+  for (auto *fu : m->files)
+    for (auto *d : fu->decls)
+      if (d->kind == D_FN)
+	fns[d->name].push_back (static_cast<FnDecl *> (d));
+      else if (d->kind == D_STRUCT)
+	structs[d->name] = static_cast<StructDecl *> (d);
+}
+
+/* The constants of the module that the initializer of C names.  */
+
+std::vector<ConstInfo *>
+ConstOrder::direct (ConstInfo *c)
+{
+  ReferencedNames r;
+  r.expr (c->decl->value);
+  std::vector<ConstInfo *> out;
+  for (auto &n : r.order)
+    {
+      ConstInfo *d = find_const (mod, n);
+      if (d && d != c && d->mod == mod && d->decl)
+	out.push_back (d);
+    }
+  return out;
+}
+
+/* Those that the functions that it may call, and the defaults of the
+   structs that it makes, name.  */
+
+std::vector<ConstInfo *>
+ConstOrder::through_calls (ConstInfo *c)
+{
+  ReferencedNames all;
+  all.expr (c->decl->value);
+  std::set<std::string> own = all.seen;
+  std::vector<ConstInfo *> out;
+  std::set<ConstInfo *> found;
+  for (size_t i = 0; i < all.order.size (); i++)
+    {
+      std::string n = all.order[i];
+      std::vector<Decl *> decls;
+      if (n.compare (0, 7, "struct ") == 0)
+	{
+	  auto it = structs.find (n.substr (7));
+	  if (it != structs.end ())
+	    decls.push_back (it->second);
+	}
+      else
+	{
+	  if (!own.count (n))
+	    {
+	      ConstInfo *d = find_const (mod, n);
+	      if (d && d != c && d->mod == mod && d->decl
+		  && found.insert (d).second)
+		out.push_back (d);
+	    }
+	  auto it = fns.find (n);
+	  if (it != fns.end ())
+	    decls.insert (decls.end (), it->second.begin (),
+			  it->second.end ());
+	}
+      for (Decl *d : decls)
+	{
+	  auto known = refs.find (d);
+	  if (known == refs.end ())
+	    {
+	      ReferencedNames r;
+	      if (d->kind == D_FN)
+		r.block (static_cast<FnDecl *> (d)->body);
+	      else
+		for (auto &f : static_cast<StructDecl *> (d)->fields)
+		  if (f.def)
+		    r.expr (f.def);
+		  else
+		    r.type (f.type);
+	      known = refs.emplace (d, r).first;
+	    }
+	  for (auto &x : known->second.order)
+	    all.add (x);
+	}
+    }
+  return out;
+}
+
+/* Whether C needs a constant whose initialization waits for others.  */
+
+bool
+ConstOrder::needs_active (ConstInfo *c, std::set<ConstInfo *> &seen)
+{
+  if (active.count (c))
+    return true;
+  if (done.count (c) || !seen.insert (c).second)
+    return false;
+  for (ConstInfo *d : direct (c))
+    if (needs_active (d, seen))
+      return true;
+  for (ConstInfo *d : through_calls (c))
+    if (needs_active (d, seen))
+      return true;
+  return false;
+}
+
+void
+ConstOrder::init (FnCtx &fc, ConstInfo *c)
+{
+  if (!done.insert (c).second)
+    return;
   resolve_const (c);
   if (!c->needs_init)
     return;
-  std::set<std::string> names;
-  referenced_names (c->decl->value, names);
-  for (auto &n : names)
+  active.insert (c);
+  for (ConstInfo *d : direct (c))
+    init (fc, d);
+  /* A function need not read every constant that it names: one that needs
+     C itself waits for it.  */
+  for (ConstInfo *d : through_calls (c))
     {
-      ConstInfo *d = find_const (c->mod, n);
-      if (d && d != c)
-	init_const (fc, d, done);
+      std::set<ConstInfo *> seen;
+      if (!done.count (d) && !needs_active (d, seen))
+	init (fc, d);
     }
+  active.erase (c);
   FileUnit *saved_file = fc.file;
   fc.file = c->decl->file;
   InitHeapLocals heap (c->decl->value, c->mod, c->decl->file);
@@ -7134,7 +7347,7 @@ emit_module_init (Module *m)
   for (auto *d : m->deps)
     if (d != m)
       fc.add (build_module_init_call (d));
-  std::set<ConstInfo *> done;
+  ConstOrder order (m);
   /* A compile-time evaluation helper initializes only the constants that
      its code uses.  */
   bool helper = ctfe_child_mode ();
@@ -7144,7 +7357,7 @@ emit_module_init (Module *m)
 	{
 	  ConstInfo *c = find_const (m, d->name);
 	  if (c && (!helper || c->used))
-	    init_const (fc, c, done);
+	    order.init (fc, c);
 	}
   for (auto *fu : m->files)
     for (auto *d : fu->decls)
