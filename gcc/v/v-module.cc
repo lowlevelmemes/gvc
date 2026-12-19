@@ -3226,6 +3226,7 @@ resolve_enum (VType *t)
   ctx.file = ed->file;
   t->en->base = ed->base ? resolve_type (ed->base, ctx) : bt.int_;
   long long next = 0;
+  bool unknown = false;
   for (size_t i = 0; i < ed->fields.size (); i++)
     {
       auto &f = ed->fields[i];
@@ -3265,7 +3266,11 @@ resolve_enum (VType *t)
 	{
 	  bool ok = true;
 	  v = const_int_value (f.value, ctx, &ok);
-	  if (!ok)
+	  /* A value that compile-time evaluation gives, or that needs one,
+	     may be among those that it evaluates later: it is an error only
+	     where what runs uses it.  */
+	  unknown = !ok && ctfe_child_mode ();
+	  if (!ok && !unknown)
 	    error_at (f.loc, "enum value must be a compile-time constant");
 	}
       if (t->en->is_flag)
@@ -3279,6 +3284,7 @@ resolve_enum (VType *t)
 	  t->en->values.push_back (v);
 	  next = v + 1;
 	}
+      t->en->unknown.push_back (unknown);
       t->en->names.push_back (f.name);
       t->en->attrs.push_back (&f.attrs);
     }
@@ -3918,7 +3924,11 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
       if (enum_resolving)
 	for (size_t i = 0; i < enum_resolving->en->names.size (); i++)
 	  if (enum_resolving->en->names[i] == e->name)
-	    return enum_resolving->en->values[i];
+	    {
+	      if (enum_resolving->en->unknown[i])
+		*ok = false;
+	      return enum_resolving->en->values[i];
+	    }
       *ok = false;
       return 0;
     case E_SELECTOR:
@@ -3954,7 +3964,11 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 		resolve_enum (t);
 		for (size_t i = 0; i < t->en->names.size (); i++)
 		  if (t->en->names[i] == e->name)
-		    return t->en->values[i];
+		    {
+		      if (t->en->unknown[i])
+			*ok = false;
+		      return t->en->values[i];
+		    }
 	      }
 	  }
 	*ok = false;

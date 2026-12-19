@@ -1916,9 +1916,21 @@ ctfe_run (Module *m)
 	  single = true;
 	  continue;
 	}
-      evaluate (m, std::vector<CtfeReq *> (1, rem[0]), true);
-      if (!rem[0]->val)
-	rem[0]->failed = true;
+      /* The first one whose code compiles with the values known so far, as
+	 the values of enums may be used before they are declared.  */
+      bool any = false;
+      for (size_t i = 0; i < rem.size () && !any; i++)
+	if (evaluate (m, std::vector<CtfeReq *> (1, rem[i]), false))
+	  {
+	    any = true;
+	    if (!rem[i]->val)
+	      rem[i]->failed = true;
+	  }
+      if (!any)
+	{
+	  evaluate (m, std::vector<CtfeReq *> (1, rem[0]), true);
+	  rem[0]->failed = true;
+	}
     }
   /* Requests not evaluated because of an earlier error.  */
   for (auto *r : todo)

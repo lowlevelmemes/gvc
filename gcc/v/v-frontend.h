@@ -116,6 +116,9 @@ struct EnumInfo
 {
   std::vector<std::string> names;
   std::vector<long long> values;
+  /* In a helper program of compile-time evaluation, which values are not
+     known yet.  */
+  std::vector<bool> unknown;
   std::vector<const Attrs *> attrs;
   VType *base = nullptr;
   bool is_flag = false;

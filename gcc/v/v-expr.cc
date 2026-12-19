@@ -3459,7 +3459,15 @@ lower_type_member (FnCtx &fc, VType *t, Expr *e)
       resolve_enum (u);
       for (size_t i = 0; i < u->en->names.size (); i++)
 	if (u->en->names[i] == e->name)
-	  return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
+	  {
+	    if (u->en->unknown[i])
+	      {
+		error_at (e->loc, "the value of %qs is not known yet",
+			  e->name.c_str ());
+		return error_value ();
+	      }
+	    return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
+	  }
     }
   /* As with the official compiler, an alias has the static methods of
      the type that it names too, but not those of one that that type
@@ -3513,7 +3521,12 @@ lower_enum_shorthand (FnCtx &fc, const std::string &name, VType *t,
     }
   resolve_enum (u);
   for (size_t i = 0; i < u->en->names.size (); i++)
-    if (u->en->names[i] == name)
+    if (u->en->names[i] == name && u->en->unknown[i])
+      {
+	error_at (loc, "the value of %qs is not known yet", name.c_str ());
+	return error_value ();
+      }
+    else if (u->en->names[i] == name)
       return Value (build_int_cst (gcc_type (u), u->en->values[i]),
 		    unalias (t)->kind == TK_OPTION
 		    || unalias (t)->kind == TK_RESULT ? u : t);
