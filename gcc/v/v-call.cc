@@ -1197,8 +1197,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      ok = false;
 	      continue;
 	    }
+	  /* So is the value of an unsafe block, as with the official
+	     compiler: `mut unsafe { &T(p) }`.  */
 	  if (ax->kind == E_ARRAY_LIT || ax->kind == E_ARRAY_INIT
 	      || ax->kind == E_MAP_LIT || ax->kind == E_STRUCT_INIT
+	      || ax->kind == E_UNSAFE
 	      || (ax->kind == E_CALL && !first_last_call (ax)))
 	    {
 	      Value tv = lower_expr (fc, ax, pt);
