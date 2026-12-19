@@ -330,6 +330,14 @@ comptime_static (FnCtx &fc, Expr *e, Module *m, bool locals, int depth)
       return true;
     case E_PAREN:
       return comptime_static (fc, e->a, m, locals, depth + 1);
+    case E_INDEX:
+      /* A static slice of a string, text[start..end] or text[start..],
+	 as with the official compiler, which takes no text[..end].  */
+      return !e->flag && e->b && e->b->kind == E_RANGE && e->b->a
+	     && comptime_static (fc, e->a, m, locals, depth + 1)
+	     && comptime_static (fc, e->b->a, m, locals, depth + 1)
+	     && (!e->b->b || comptime_static (fc, e->b->b, m, locals,
+					      depth + 1));
     case E_IDENT:
       if (locals)
 	{
@@ -473,9 +481,11 @@ comptime_operand_ok (FnCtx &fc, Expr *e)
   return true;
 }
 
+static bool comptime_int (FnCtx &fc, Expr *e, long long &out);
+
 /* The compile-time value of the string expression E: literals,
    reflection names and constants, and pure string method chains of
-   them.  */
+   them, and static slices of them.  */
 
 bool
 comptime_string (FnCtx &fc, Expr *e, std::string &out)
@@ -484,6 +494,21 @@ comptime_string (FnCtx &fc, Expr *e, std::string &out)
     return false;
   if (e->kind == E_PAREN)
     return comptime_string (fc, e->a, out);
+  if (e->kind == E_INDEX && !e->flag && e->b && e->b->kind == E_RANGE)
+    {
+      std::string s;
+      long long lo = 0, hi;
+      if (!comptime_string (fc, e->a, s)
+	  || (e->b->a && !comptime_int (fc, e->b->a, lo)))
+	return false;
+      hi = (long long) s.size ();
+      if (e->b->b && !comptime_int (fc, e->b->b, hi))
+	return false;
+      if (lo < 0 || hi < lo || hi > (long long) s.size ())
+	return false;
+      out = s.substr (lo, hi - lo);
+      return true;
+    }
   if (e->kind == E_IDENT)
     {
       /* Reflection strings, and immutable locals initialized from
