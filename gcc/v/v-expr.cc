@@ -8741,13 +8741,22 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		if (!many && rhs->kind == E_ARRAY_LIT && !rhs->args.empty ())
 		  {
 		    VType *ft = expr_static_type (fc, rhs->args[0]);
-		    /* Of an interface that they implement too.  */
-		    if (!ft && unalias (at->elem)->kind == TK_IFACE)
+		    /* Of an interface that they implement too, and fixed
+		       array literals.  */
+		    if (!ft && (unalias (at->elem)->kind == TK_IFACE
+				|| (rhs->args[0]->kind == E_ARRAY_LIT
+				    && rhs->args[0]->flag)))
 		      ft = expr_type_quiet (fc, rhs->args[0]);
 		    if (ft && !is_error (ft)
 			&& (assignable (ft, at->elem)
 			    || (unalias (at->elem)->kind == TK_IFACE
-				&& type_implements (ft, unalias (at->elem)))))
+				&& type_implements (ft, unalias (at->elem)))
+			    /* Fixed arrays of the elements of the arrays
+			       that the elements are, which are copied.  */
+			    || (unalias (ft)->kind == TK_FIXED
+				&& unalias (at->elem)->kind == TK_ARRAY
+				&& unalias (unalias (ft)->elem)
+				   == unalias (unalias (at->elem)->elem))))
 		      many = true;
 		  }
 		/* So is an if or a match whose branches are arrays of the
@@ -8827,6 +8836,14 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		if (!many && unalias (v.type)->kind == TK_ARRAY
 		    && elems_to_iface (v.type, at->elem)
 		    && !holds_whole (v.type, at->elem))
+		  many = true;
+		/* So does an array of fixed arrays appended to an array of
+		   arrays of their elements, which copies each.  */
+		if (!many && unalias (v.type)->kind == TK_ARRAY
+		    && unalias (unalias (v.type)->elem)->kind == TK_FIXED
+		    && unalias (at->elem)->kind == TK_ARRAY
+		    && unalias (unalias (unalias (v.type)->elem)->elem)
+		       == unalias (unalias (at->elem)->elem))
 		  many = true;
 		if (!many && unalias (v.type)->kind == TK_FIXED
 		    && unalias (unalias (v.type)->elem) == unalias (at->elem))

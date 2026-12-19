@@ -152,7 +152,10 @@ array_push (FnCtx &fc, Value arr, Value elem, location_t loc, bool many)
 			  build_empty_stmt (loc)));
 	  Value el = index_array (fc, Value (s, src.type), Value (idx, bt.int_),
 				  loc, false);
-	  Value c = convert_to (fc, el, et, loc);
+	  /* A fixed array element is copied to an array of its elements.  */
+	  Value c = convert_to (fc, el, et, loc,
+				unalias (st->elem)->kind == TK_FIXED
+				? "append" : nullptr);
 	  if (!c.ok ())
 	    return error_value ();
 	  tree tmp = addressable_tmp (fc, c.t);
