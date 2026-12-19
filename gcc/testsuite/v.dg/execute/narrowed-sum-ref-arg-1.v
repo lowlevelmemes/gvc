@@ -38,3 +38,5 @@ fn main() {
 		println(sum_value(one))
 	}
 }
+
+// { dg-output-file "narrowed-sum-ref-arg-1.out" }

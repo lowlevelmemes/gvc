@@ -43,3 +43,5 @@ fn main() {
 	println(g(gpp))
 	println(MV(pp) is &&E)
 }
+
+// { dg-output-file "match-ref-ref-1.out" }

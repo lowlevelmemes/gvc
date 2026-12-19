@@ -32,3 +32,5 @@ fn main() {
 	}
 	println(z.cb == none)
 }
+
+// { dg-output-file "opt-fn-compat-1.out" }

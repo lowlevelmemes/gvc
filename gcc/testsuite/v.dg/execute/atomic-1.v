@@ -92,3 +92,5 @@ fn main() {
 		println('${fld.name} ${fld.is_atomic}')
 	}
 }
+
+// { dg-output-file "atomic-1.out" }

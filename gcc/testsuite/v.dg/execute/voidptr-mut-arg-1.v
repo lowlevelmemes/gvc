@@ -49,3 +49,5 @@ fn main() {
 	clear(mut w)
 	println(isnil(voidptr(w)))
 }
+
+// { dg-output-file "voidptr-mut-arg-1.out" }

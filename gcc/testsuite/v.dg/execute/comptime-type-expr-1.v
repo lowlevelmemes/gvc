@@ -76,3 +76,5 @@ fn main() {
 	fill(mut x)
 	println(x)
 }
+
+// { dg-output-file "comptime-type-expr-1.out" }

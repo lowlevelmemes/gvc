@@ -17,3 +17,5 @@ fn main() {
 	f := FooAlias.from
 	println(f(5).x)
 }
+
+// { dg-output-file "alias-static-value-1.out" }

@@ -44,3 +44,5 @@ fn main() {
 	println(write[App](mut app))
 	println(app.base)
 }
+
+// { dg-output-file "unbound-reflect-1.out" }

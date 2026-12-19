@@ -12,3 +12,5 @@ fn main() {
 		return x == 2
 	})))
 }
+
+// { dg-output-file "map-paren-fn-lit-1.out" }

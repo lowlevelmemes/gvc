@@ -53,3 +53,5 @@ fn main() {
 	}
 	println(seen)
 }
+
+// { dg-output-file "attr-schema-or-1.out" }

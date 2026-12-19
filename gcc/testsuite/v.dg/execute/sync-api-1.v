@@ -398,3 +398,5 @@ fn main() {
 	timer_part()
 	wg_part()
 }
+
+// { dg-output-file "sync-api-1.out" }

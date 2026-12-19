@@ -33,3 +33,5 @@ fn main() {
 	println('${many.arr}')
 	println(many.m['a'] or { -1 })
 }
+
+// { dg-output-file "opt-generic-opt-1.out" }

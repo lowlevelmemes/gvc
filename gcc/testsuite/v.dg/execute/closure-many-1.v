@@ -31,3 +31,5 @@ fn main() {
 	println('${fs.len} closures, ${bad} wrong')
 	println(fs[4999](7))
 }
+
+// { dg-output-file "closure-many-1.out" }

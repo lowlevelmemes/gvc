@@ -12,3 +12,5 @@ fn main() {
 	words[0] << 'c'
 	println(words)
 }
+
+// { dg-output-file "append-fixed-rows-1.out" }

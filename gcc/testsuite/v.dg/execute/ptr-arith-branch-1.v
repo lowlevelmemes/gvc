@@ -16,3 +16,5 @@ fn main() {
 	q := unsafe { &values[0] }
 	println(unsafe { p - q })
 }
+
+// { dg-output-file "ptr-arith-branch-1.out" }

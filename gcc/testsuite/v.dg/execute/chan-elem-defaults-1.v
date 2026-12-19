@@ -43,3 +43,5 @@ fn main() {
 	bm['z'] = 3
 	println(b.maps)
 }
+
+// { dg-output-file "chan-elem-defaults-1.out" }

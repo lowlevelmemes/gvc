@@ -11,3 +11,5 @@ fn main() {
 	println(@FILE)
 	println(@DIR == here)
 }
+
+// { dg-output-file "line-file-1.out" }

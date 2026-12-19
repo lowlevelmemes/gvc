@@ -16,3 +16,5 @@ fn show[T](val T) {
 fn main() {
 	show(MyS{})
 }
+
+// { dg-output-file "reflect-shared-lock-3.out" }

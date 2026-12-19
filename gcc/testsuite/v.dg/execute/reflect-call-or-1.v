@@ -22,3 +22,5 @@ fn main() {
 	}
 	println(got)
 }
+
+// { dg-output-file "reflect-call-or-1.out" }

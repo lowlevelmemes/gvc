@@ -104,3 +104,5 @@ fn main() {
 	v := <-c or { -1 }
 	println('v=${v}')
 }
+
+// { dg-output-file "select-closed-1.out" }

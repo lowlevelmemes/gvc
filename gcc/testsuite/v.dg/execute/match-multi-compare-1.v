@@ -26,3 +26,5 @@ fn main() {
 		println('${v.u64()} ${v.small()}')
 	}
 }
+
+// { dg-output-file "match-multi-compare-1.out" }

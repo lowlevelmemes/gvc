@@ -51,3 +51,5 @@ fn main() {
 		println(b.scalar())
 	}
 }
+
+// { dg-output-file "sum-method-narrowed-1.out" }

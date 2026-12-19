@@ -70,3 +70,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming" }
+
+// { dg-output-file "strict-immutable-1.out" }

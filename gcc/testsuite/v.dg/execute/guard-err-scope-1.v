@@ -51,3 +51,5 @@ fn main() {
 	}
 	println('${first} ${tag}')
 }
+
+// { dg-output-file "guard-err-scope-1.out" }

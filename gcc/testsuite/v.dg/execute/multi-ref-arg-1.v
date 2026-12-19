@@ -36,3 +36,5 @@ fn main() {
 	b := &Box{3}
 	println(deref2(b))
 }
+
+// { dg-output-file "multi-ref-arg-1.out" }

@@ -36,3 +36,5 @@ fn main() {
 	x['e'] = 3
 	println(t.app.entries.keys())
 }
+
+// { dg-output-file "shared-embed-field-1.out" }

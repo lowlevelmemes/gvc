@@ -20,3 +20,5 @@ fn main() {
 	}
 	println(m[n.type])
 }
+
+// { dg-output-file "index-keyword-field-1.out" }

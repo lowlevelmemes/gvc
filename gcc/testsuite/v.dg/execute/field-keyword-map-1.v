@@ -35,3 +35,5 @@ fn main() {
 		println('${f.name} ${f.is_pub} ${f.is_mut}')
 	}
 }
+
+// { dg-output-file "field-keyword-map-1.out" }

@@ -49,3 +49,5 @@ fn main() {
 	println(both(Aa{1}, Bb{}))
 	println(kept(Aa{5}))
 }
+
+// { dg-output-file "or-else-narrow-1.out" }

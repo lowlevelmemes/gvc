@@ -10,3 +10,5 @@ fn main() {
 	same := [3]int([1, 2, 3])
 	println(same)
 }
+
+// { dg-output-file "fixed-lit-cast-1.out" }

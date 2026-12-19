@@ -37,3 +37,5 @@ fn main() {
 	clobber()
 	println('${a.x} ${a.y} ${b.x} ${b.y} ${c.x} ${c.y}')
 }
+
+// { dg-output-file "addr-sum-as-3.out" }

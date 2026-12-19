@@ -16,3 +16,5 @@ fn decode[T]() T {
 fn main() {
 	println(decode[P]())
 }
+
+// { dg-output-file "comptime-field-mut-3.out" }

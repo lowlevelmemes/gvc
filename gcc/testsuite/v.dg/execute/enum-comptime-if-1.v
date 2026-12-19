@@ -17,3 +17,5 @@ fn main() {
 	println(int(Sizes.neg))
 	println(Sizes.next)
 }
+
+// { dg-output-file "enum-comptime-if-1.out" }

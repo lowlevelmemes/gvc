@@ -41,3 +41,5 @@ fn main() {
 	z := Shape{}
 	println(z)
 }
+
+// { dg-output-file "generic-init-ref-1.out" }

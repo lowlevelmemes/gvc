@@ -9,3 +9,5 @@ fn main() {
 	println(os.is_dir('/nonexistent'))
 	println(os.exists('/nonexistent'))
 }
+
+// { dg-output-file "os-open-fail-1.out" }

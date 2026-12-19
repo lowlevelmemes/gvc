@@ -15,3 +15,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "attr-enum-values-1.out" }

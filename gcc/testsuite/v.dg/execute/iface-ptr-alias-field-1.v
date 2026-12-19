@@ -30,3 +30,5 @@ fn main() {
 	println(optional_value(ValueRecordPtr(&ValueRecord{ value: 42 })))
 	println(show(ValueRecordPtr(&ValueRecord{ value: 7 })))
 }
+
+// { dg-output-file "iface-ptr-alias-field-1.out" }

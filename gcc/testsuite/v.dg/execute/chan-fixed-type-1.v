@@ -19,3 +19,5 @@ fn main() {
 	m.lock()
 	m.unlock()
 }
+
+// { dg-output-file "chan-fixed-type-1.out" }

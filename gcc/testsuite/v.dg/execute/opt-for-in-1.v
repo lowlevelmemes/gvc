@@ -30,3 +30,5 @@ fn main() {
 		println(v)
 	}
 }
+
+// { dg-output-file "opt-for-in-1.out" }

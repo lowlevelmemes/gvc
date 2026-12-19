@@ -27,3 +27,5 @@ fn main() {
 	b('x') or { println(err) }
 	println(b('z')!)
 }
+
+// { dg-output-file "or-error-return-1.out" }

@@ -44,3 +44,5 @@ fn main() {
 	}
 	println(p)
 }
+
+// { dg-output-file "narrowed-mut-arg-1.out" }

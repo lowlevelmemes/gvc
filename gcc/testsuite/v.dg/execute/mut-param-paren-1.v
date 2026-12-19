@@ -64,3 +64,5 @@ fn main() {
 	println(depot.head == first)
 	println(depot.head.id)
 }
+
+// { dg-output-file "mut-param-paren-1.out" }

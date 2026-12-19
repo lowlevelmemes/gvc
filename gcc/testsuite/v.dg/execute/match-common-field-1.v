@@ -36,3 +36,5 @@ fn main() {
 	println(describe(Ss(Cc{7})))
 	println(all(Tt(Bb{'z'})))
 }
+
+// { dg-output-file "match-common-field-1.out" }

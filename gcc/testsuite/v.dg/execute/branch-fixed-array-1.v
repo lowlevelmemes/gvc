@@ -36,3 +36,5 @@ fn main() {
 	println(pick_option(true) or { [0] })
 	println(pick_option(false) or { [0] })
 }
+
+// { dg-output-file "branch-fixed-array-1.out" }

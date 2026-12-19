@@ -62,3 +62,5 @@ fn main() {
 	println(sum(none))
 	println(lit(none))
 }
+
+// { dg-output-file "opt-assign-narrow-1.out" }

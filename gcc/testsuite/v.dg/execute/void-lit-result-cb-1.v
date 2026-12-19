@@ -23,3 +23,5 @@ fn main() {
 	}
 	println(target.hits)
 }
+
+// { dg-output-file "void-lit-result-cb-1.out" }

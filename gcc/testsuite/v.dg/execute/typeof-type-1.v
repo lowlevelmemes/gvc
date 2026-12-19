@@ -61,3 +61,5 @@ fn main() {
 	m := map[string]typeof(base){}
 	println(typeof(m).name)
 }
+
+// { dg-output-file "typeof-type-1.out" }

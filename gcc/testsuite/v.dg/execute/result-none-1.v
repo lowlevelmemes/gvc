@@ -26,3 +26,5 @@ fn main() {
 	println(f(false) == none)
 	println(none != f(false))
 }
+
+// { dg-output-file "result-none-1.out" }

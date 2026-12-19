@@ -21,3 +21,5 @@ fn main() {
 	println(d.dec(mut St{ a: 1 }))
 	println(gen(mut St{ a: 2 }))
 }
+
+// { dg-output-file "mut-generic-lit-1.out" }

@@ -20,3 +20,5 @@ fn main() {
 	sget := sbox.get
 	println(sget())
 }
+
+// { dg-output-file "bound-method-generic-1.out" }

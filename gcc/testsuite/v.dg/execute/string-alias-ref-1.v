@@ -13,3 +13,5 @@ fn main() {
 	println(*val.data)
 	println('${val.data}' == ptr_str(val.data))
 }
+
+// { dg-output-file "string-alias-ref-1.out" }

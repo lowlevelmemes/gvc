@@ -31,3 +31,5 @@ fn main() {
 	println(run_inferred(Foo{}, handler))
 	println(run_variadic[Foo](handler))
 }
+
+// { dg-output-file "generic-fn-value-infer-1.out" }

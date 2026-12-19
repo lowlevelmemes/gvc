@@ -17,3 +17,5 @@ fn main() {
 	}
 	println(names)
 }
+
+// { dg-output-file "comptime-str-in-1.out" }

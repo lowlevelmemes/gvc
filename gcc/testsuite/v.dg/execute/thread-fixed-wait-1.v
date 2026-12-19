@@ -33,3 +33,5 @@ fn main() {
 	}()
 	println(held.wait())
 }
+
+// { dg-output-file "thread-fixed-wait-1.out" }

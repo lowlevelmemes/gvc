@@ -21,3 +21,5 @@ fn main() {
 	println(c.n)
 	println(cleanup(c))
 }
+
+// { dg-output-file "init-with-params-1.out" }

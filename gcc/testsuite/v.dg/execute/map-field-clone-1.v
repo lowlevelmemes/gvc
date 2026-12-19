@@ -49,3 +49,5 @@ fn main() {
 	println(own_field(ctx))
 	println(ctx.m)
 }
+
+// { dg-output-file "map-field-clone-1.out" }

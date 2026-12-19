@@ -18,3 +18,5 @@ fn main() {
 	println(addr(mut s) == u64(&s))
 	println(s.self_addr() == u64(&s))
 }
+
+// { dg-output-file "mut-struct-addr-1.out" }

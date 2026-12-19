@@ -20,3 +20,5 @@ fn main() {
 			y } else { k } }
 	}))
 }
+
+// { dg-output-file "lambda-omit-1.out" }

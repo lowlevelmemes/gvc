@@ -51,3 +51,5 @@ fn main() {
 	println(pick(5))
 	println(pick(0))
 }
+
+// { dg-output-file "match-diverge-nested-1.out" }

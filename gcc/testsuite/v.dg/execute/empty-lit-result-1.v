@@ -42,3 +42,5 @@ fn main() {
 	println(typeof(o).name)
 	println(o)
 }
+
+// { dg-output-file "empty-lit-result-1.out" }

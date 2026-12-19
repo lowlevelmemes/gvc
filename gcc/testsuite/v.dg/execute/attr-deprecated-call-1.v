@@ -14,3 +14,5 @@ fn main() {
 		println('${attr.name}: ${attr.arg}')
 	}
 }
+
+// { dg-output-file "attr-deprecated-call-1.out" }

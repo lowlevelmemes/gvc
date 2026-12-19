@@ -25,3 +25,5 @@ fn main() {
 	println(show(Example{ value: 'Hello' }))
 	println(other(Example{ value: 'Hi' }))
 }
+
+// { dg-output-file "likely-narrow-1.out" }

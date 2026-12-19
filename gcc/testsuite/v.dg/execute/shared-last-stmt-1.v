@@ -48,3 +48,5 @@ fn main() {
 	}
 	println(y)
 }
+
+// { dg-output-file "shared-last-stmt-1.out" }

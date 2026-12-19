@@ -23,3 +23,5 @@ fn main() {
 	println(*b)
 	println(value)
 }
+
+// { dg-output-file "scalar-box-1.out" }

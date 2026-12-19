@@ -53,3 +53,5 @@ fn main() {
 		println(x)
 	}
 }
+
+// { dg-output-file "shared-unsafe-read-1.out" }

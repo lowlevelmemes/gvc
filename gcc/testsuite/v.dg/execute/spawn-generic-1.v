@@ -32,3 +32,5 @@ fn main() {
 	hb := spawn b.twice()
 	println(hb.wait())
 }
+
+// { dg-output-file "spawn-generic-1.out" }

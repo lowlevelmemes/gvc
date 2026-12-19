@@ -14,3 +14,5 @@ fn main() {
 		println('${a.name}|${a.has_arg}|${a.arg}|${s}|${n}|${b}')
 	}
 }
+
+// { dg-output-file "attr-call-legacy-1.out" }

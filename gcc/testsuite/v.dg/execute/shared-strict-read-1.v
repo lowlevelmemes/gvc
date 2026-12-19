@@ -51,3 +51,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming" }
+
+// { dg-output-file "shared-strict-read-1.out" }

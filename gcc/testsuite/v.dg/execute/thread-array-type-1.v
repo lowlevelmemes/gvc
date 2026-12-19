@@ -19,3 +19,5 @@ fn main() {
 	println(typeof(fixed).name)
 	println(typeof(dynamic).name)
 }
+
+// { dg-output-file "thread-array-type-1.out" }

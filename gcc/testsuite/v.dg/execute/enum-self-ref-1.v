@@ -18,3 +18,5 @@ fn main() {
 	println(int(Offset.next))
 	println(int(Offset.twice))
 }
+
+// { dg-output-file "enum-self-ref-1.out" }

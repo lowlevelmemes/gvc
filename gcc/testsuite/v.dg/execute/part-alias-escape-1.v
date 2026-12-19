@@ -69,3 +69,5 @@ fn main() {
 	clobber()
 	println('${*a} ${*b} ${c.x} ${c.y} ${d.x} ${d.y}')
 }
+
+// { dg-output-file "part-alias-escape-1.out" }

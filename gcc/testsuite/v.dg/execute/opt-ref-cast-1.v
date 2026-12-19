@@ -11,3 +11,5 @@ fn main() {
 	println(*pointer)
 	println(active_pointer(false) == none)
 }
+
+// { dg-output-file "opt-ref-cast-1.out" }

@@ -53,3 +53,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming" }
+
+// { dg-output-file "strict-shared-alias-1.out" }

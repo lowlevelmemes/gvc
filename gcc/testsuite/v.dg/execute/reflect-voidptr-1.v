@@ -20,3 +20,5 @@ fn main() {
 		println('${field.name} ${null}')
 	}
 }
+
+// { dg-output-file "reflect-voidptr-1.out" }

@@ -43,3 +43,5 @@ fn main() {
 	rows.prepend([5, 6]!)
 	println(rows)
 }
+
+// { dg-output-file "insert-fixed-1.out" }

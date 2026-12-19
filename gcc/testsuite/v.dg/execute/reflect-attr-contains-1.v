@@ -27,3 +27,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "reflect-attr-contains-1.out" }

@@ -42,3 +42,5 @@ fn main() {
 	call(App{}, true)
 	call(App{}, false)
 }
+
+// { dg-output-file "reflect-name-if-1.out" }

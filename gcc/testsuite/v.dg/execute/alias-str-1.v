@@ -145,3 +145,5 @@ fn main() {
 		y: MyInt(29)
 	})
 }
+
+// { dg-output-file "alias-str-1.out" }

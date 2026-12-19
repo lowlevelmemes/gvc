@@ -36,3 +36,5 @@ fn main() {
 	fields.entry = Bar{'c'}
 	println(entry_name(fields) or { err.msg() })
 }
+
+// { dg-output-file "addr-or-exit-1.out" }

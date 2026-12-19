@@ -45,3 +45,5 @@ fn main() {
 	}
 	println('${a} ${b} ${c} ${d}')
 }
+
+// { dg-output-file "global-shared-fields-1.out" }

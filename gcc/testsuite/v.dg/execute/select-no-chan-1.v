@@ -25,3 +25,5 @@ fn main() {
 	}
 	println('${ok} ${sel}')
 }
+
+// { dg-output-file "select-no-chan-1.out" }

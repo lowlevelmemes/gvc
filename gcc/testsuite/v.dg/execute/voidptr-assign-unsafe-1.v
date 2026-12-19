@@ -21,3 +21,5 @@ fn main() {
 	}
 	println(p.val)
 }
+
+// { dg-output-file "voidptr-assign-unsafe-1.out" }

@@ -25,3 +25,5 @@ fn main() {
 		println('${v.f64()} ${v.int()}')
 	}
 }
+
+// { dg-output-file "match-multi-cast-1.out" }

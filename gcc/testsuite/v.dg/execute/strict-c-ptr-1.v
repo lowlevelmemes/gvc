@@ -40,3 +40,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming -Werror" }
+
+// { dg-output-file "strict-c-ptr-1.out" }

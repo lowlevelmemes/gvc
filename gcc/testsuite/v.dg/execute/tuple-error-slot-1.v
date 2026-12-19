@@ -81,3 +81,5 @@ fn main() {
 			println('failure ${err.msg()}')
 		}
 }
+
+// { dg-output-file "tuple-error-slot-1.out" }

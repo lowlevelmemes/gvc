@@ -44,3 +44,5 @@ fn main() {
 	println(clone_if_array(1) as int)
 	println(clone_if_array([1, 2]) as []int)
 }
+
+// { dg-output-file "branch-sum-variant-1.out" }

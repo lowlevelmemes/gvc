@@ -44,3 +44,5 @@ fn kinds[T]() {
 fn main() {
 	kinds[Foo]()
 }
+
+// { dg-output-file "comptime-method-sig-1.out" }

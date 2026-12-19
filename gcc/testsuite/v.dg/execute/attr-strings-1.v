@@ -55,3 +55,5 @@ fn main() {
 		println('${a.name}|${a.has_arg}|${a.arg}')
 	}
 }
+
+// { dg-output-file "attr-strings-1.out" }

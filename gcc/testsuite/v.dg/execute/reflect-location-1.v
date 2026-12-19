@@ -14,3 +14,5 @@ fn main() {
 		println('${m.name} ${loc}')
 	}
 }
+
+// { dg-output-file "reflect-location-1.out" }

@@ -60,3 +60,5 @@ fn main() {
 	v = v + w
 	println(*v)
 }
+
+// { dg-output-file "ref-operator-1.out" }

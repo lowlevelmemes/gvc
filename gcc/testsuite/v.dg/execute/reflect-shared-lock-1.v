@@ -44,3 +44,5 @@ fn main() {
 	println(typeof[int]().idx == typeof(Complex{}.a).idx)
 	println(locked(MyS{}))
 }
+
+// { dg-output-file "reflect-shared-lock-1.out" }

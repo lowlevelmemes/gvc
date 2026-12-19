@@ -38,3 +38,5 @@ fn main() {
 	println('${get()} ${by_ref()} ${held()}')
 	println('${set_val(3)} ${set_val(5)} ${f.i}')
 }
+
+// { dg-output-file "bound-method-ref-1.out" }

@@ -46,3 +46,5 @@ fn main() {
 	println(h(true))
 	println(h(false))
 }
+
+// { dg-output-file "shared-return-1.out" }

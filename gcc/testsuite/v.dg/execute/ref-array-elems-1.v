@@ -64,3 +64,5 @@ fn main() {
 	ra := readers_alias(7)
 	println((**ra[0]).read())
 }
+
+// { dg-output-file "ref-array-elems-1.out" }

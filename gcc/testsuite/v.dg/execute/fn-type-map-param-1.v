@@ -26,3 +26,5 @@ fn main() {
 	}))
 	println(apply(sum))
 }
+
+// { dg-output-file "fn-type-map-param-1.out" }

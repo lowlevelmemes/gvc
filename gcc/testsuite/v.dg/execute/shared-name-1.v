@@ -29,3 +29,5 @@ fn main() {
 		println(m)
 	}
 }
+
+// { dg-output-file "shared-name-1.out" }

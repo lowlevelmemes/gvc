@@ -32,3 +32,5 @@ fn main() {
 	raw := []voidptr(ptrs)
 	println(raw.len)
 }
+
+// { dg-output-file "array-cast-layout-1.out" }

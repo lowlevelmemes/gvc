@@ -25,3 +25,5 @@ fn main() {
 	println(c.str())
 	println(b.str())
 }
+
+// { dg-output-file "generic-ptr-cast-1.out" }

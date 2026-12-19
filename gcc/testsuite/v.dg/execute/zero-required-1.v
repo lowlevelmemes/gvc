@@ -21,3 +21,5 @@ fn main() {
 	p := $new(Rec)
 	println(p.m)
 }
+
+// { dg-output-file "zero-required-1.out" }

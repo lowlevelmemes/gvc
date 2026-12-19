@@ -30,3 +30,5 @@ fn main() {
 	outer[&int](mut r)
 	println(n)
 }
+
+// { dg-output-file "generic-mut-fwd-1.out" }

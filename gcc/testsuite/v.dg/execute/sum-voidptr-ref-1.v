@@ -23,3 +23,5 @@ fn main() {
 	d1 := unsafe { &EventA(event) }
 	println(d1.a)
 }
+
+// { dg-output-file "sum-voidptr-ref-1.out" }

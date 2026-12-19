@@ -23,3 +23,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "reflect-attr-index-1.out" }

@@ -37,3 +37,5 @@ fn main() {
 	dispatch(App{}, mut c)
 	println('${c.n} ${c.tag}')
 }
+
+// { dg-output-file "reflect-embed-mut-1.out" }

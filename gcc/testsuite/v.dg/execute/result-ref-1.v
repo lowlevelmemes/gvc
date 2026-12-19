@@ -44,3 +44,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "result-ref-1.out" }

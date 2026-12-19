@@ -26,3 +26,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "attr-schema-else-1.out" }

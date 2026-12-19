@@ -14,3 +14,5 @@ fn main() {
 	println(value())
 	println(plain)
 }
+
+// { dg-output-file "const-fn-name-1.out" }

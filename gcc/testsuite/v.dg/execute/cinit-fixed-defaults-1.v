@@ -53,3 +53,5 @@ fn main() {
 	println(local.groups[0].items[0].label)
 	println(defaults.groups[1].items[0].label)
 }
+
+// { dg-output-file "cinit-fixed-defaults-1.out" }

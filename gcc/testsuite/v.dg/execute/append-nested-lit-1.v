@@ -25,3 +25,5 @@ fn main() {
 	a << [3, 4, 'b']
 	println(a)
 }
+
+// { dg-output-file "append-nested-lit-1.out" }

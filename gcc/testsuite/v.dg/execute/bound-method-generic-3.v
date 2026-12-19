@@ -20,3 +20,5 @@ fn main() {
 	}
 	println(get())
 }
+
+// { dg-output-file "bound-method-generic-3.out" }

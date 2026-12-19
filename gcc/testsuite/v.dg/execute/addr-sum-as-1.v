@@ -67,3 +67,5 @@ fn main() {
 	println('${a.x} ${a.y} ${b.x} ${b.y} ${*c}')
 	println('${d.y} ${*e} ${*f}')
 }
+
+// { dg-output-file "addr-sum-as-1.out" }

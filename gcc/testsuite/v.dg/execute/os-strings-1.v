@@ -25,3 +25,5 @@ fn main() {
 	os.rmdir_all(base) or { panic(err) }
 	println(os.exists(base))
 }
+
+// { dg-output-file "os-strings-1.out" }

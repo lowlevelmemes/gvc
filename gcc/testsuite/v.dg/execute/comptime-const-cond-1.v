@@ -29,3 +29,5 @@ fn other() {
 		println('not no')
 	}
 }
+
+// { dg-output-file "comptime-const-cond-1.out" }

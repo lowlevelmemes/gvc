@@ -75,3 +75,5 @@ fn main() {
 	}.get_or('one', 0))
 	println(Expect[map[string]int]{}.get_or('two', -1))
 }
+
+// { dg-output-file "receiver-pattern-1.out" }

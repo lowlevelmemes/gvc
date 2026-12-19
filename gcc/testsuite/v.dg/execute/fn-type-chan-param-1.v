@@ -25,3 +25,5 @@ fn main() {
 	println((<-ch).n)
 	println(api.on_thread(spawn twenty_one()))
 }
+
+// { dg-output-file "fn-type-chan-param-1.out" }

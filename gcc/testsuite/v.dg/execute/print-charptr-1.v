@@ -20,3 +20,5 @@ fn main() {
 	println('${q}')
 	println([q])
 }
+
+// { dg-output-file "print-charptr-1.out" }

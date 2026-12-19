@@ -15,3 +15,5 @@ fn main() {
 	println(typeof(x).idx)
 	println(typeof(x).name.len)
 }
+
+// { dg-output-file "typeof-prop-method-1.out" }

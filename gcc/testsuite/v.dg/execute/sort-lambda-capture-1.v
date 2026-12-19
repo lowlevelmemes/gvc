@@ -37,3 +37,5 @@ fn main() {
 	fixed.sort(|x, y| if desc { x > y } else { x < y })
 	println(fixed)
 }
+
+// { dg-output-file "sort-lambda-capture-1.out" }

@@ -57,3 +57,5 @@ fn main() {
 		println('${method.name} ${method.params.len} ${method.args.len}')
 	}
 }
+
+// { dg-output-file "reflect-arity-guard-1.out" }

@@ -52,3 +52,5 @@ fn main() {
 	s(mut pt)
 	println(pt.x)
 }
+
+// { dg-output-file "generic-method-value-1.out" }

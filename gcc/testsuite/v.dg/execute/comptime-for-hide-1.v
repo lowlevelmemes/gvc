@@ -22,3 +22,5 @@ fn main() {
 	println(f())
 	println(field)
 }
+
+// { dg-output-file "comptime-for-hide-1.out" }

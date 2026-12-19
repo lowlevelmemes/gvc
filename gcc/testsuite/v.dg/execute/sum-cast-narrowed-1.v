@@ -45,3 +45,5 @@ fn main() {
 	println(describe(Plus{2}))
 	println(describe(Times{3}))
 }
+
+// { dg-output-file "sum-cast-narrowed-1.out" }

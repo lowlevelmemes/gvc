@@ -51,3 +51,5 @@ fn main() {
 	println(c(5))
 	show(Fields{ n: 1, s: 'two' })
 }
+
+// { dg-output-file "propagate-local-1.out" }

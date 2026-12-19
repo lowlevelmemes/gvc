@@ -21,3 +21,5 @@ fn main() {
 	println(r)
 	println(rows.calls)
 }
+
+// { dg-output-file "index-mut-recv-1.out" }

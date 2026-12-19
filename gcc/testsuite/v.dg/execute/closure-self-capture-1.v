@@ -39,3 +39,5 @@ fn main() {
 	}
 	println(g(1))
 }
+
+// { dg-output-file "closure-self-capture-1.out" }

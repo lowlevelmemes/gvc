@@ -39,3 +39,5 @@ fn check[T]() {
 fn main() {
 	check[Outer]()
 }
+
+// { dg-output-file "comptime-field-embed-1.out" }

@@ -43,3 +43,5 @@ fn main() {
 	clobber()
 	println('${a.y} ${*b} ${*c}')
 }
+
+// { dg-output-file "closure-heap-locals-1.out" }

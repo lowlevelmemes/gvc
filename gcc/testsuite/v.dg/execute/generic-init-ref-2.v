@@ -14,3 +14,5 @@ fn main() {
 	println(voidptr(i2) == unsafe { nil })
 	println(voidptr(*i2) == unsafe { nil })
 }
+
+// { dg-output-file "generic-init-ref-2.out" }

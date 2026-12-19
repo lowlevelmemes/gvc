@@ -33,3 +33,5 @@ fn main() {
 	println(r.port == none)
 	println(r.tags == none)
 }
+
+// { dg-output-file "reflect-narrow-1.out" }

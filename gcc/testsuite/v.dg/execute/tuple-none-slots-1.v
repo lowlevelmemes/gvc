@@ -43,3 +43,5 @@ fn main() {
 		println('${j} ${k or { 'missing' }}')
 	}
 }
+
+// { dg-output-file "tuple-none-slots-1.out" }

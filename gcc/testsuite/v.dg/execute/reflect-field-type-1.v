@@ -13,3 +13,5 @@ fn main() {
 		println('${field.name} ${typeof(field).name} ${sizeof(field)} ${isreftype(field)}')
 	}
 }
+
+// { dg-output-file "reflect-field-type-1.out" }

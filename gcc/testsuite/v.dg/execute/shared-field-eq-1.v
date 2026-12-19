@@ -31,3 +31,5 @@ fn main() {
 	println(Eq(a) == Eq(b))
 	println(Eq(a) == Eq(c))
 }
+
+// { dg-output-file "shared-field-eq-1.out" }

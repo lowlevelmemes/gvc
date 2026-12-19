@@ -72,3 +72,5 @@ fn main() {
 	}
 	println(oe['k'] or { -1 })
 }
+
+// { dg-output-file "for-in-ref-nested-1.out" }

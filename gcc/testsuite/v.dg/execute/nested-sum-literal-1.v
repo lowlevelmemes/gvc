@@ -33,3 +33,5 @@ fn main() {
 	println(gkind[bool](1.5))
 	println(gkind[bool](true))
 }
+
+// { dg-output-file "nested-sum-literal-1.out" }

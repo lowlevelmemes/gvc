@@ -29,3 +29,5 @@ fn main() {
 	}
 	println(e)
 }
+
+// { dg-output-file "anon-struct-str-1.out" }

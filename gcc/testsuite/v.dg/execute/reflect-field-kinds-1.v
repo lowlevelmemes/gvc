@@ -35,3 +35,5 @@ fn main() {
 		println('${f.name} arr=${f.is_array} map=${f.is_map} chan=${f.is_chan} struct=${f.is_struct} opt=${f.is_option} enum=${f.is_enum} shared=${f.is_shared} alias=${f.is_alias} ind=${f.indirections}')
 	}
 }
+
+// { dg-output-file "reflect-field-kinds-1.out" }

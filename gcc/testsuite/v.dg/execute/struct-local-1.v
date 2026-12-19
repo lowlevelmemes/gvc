@@ -38,3 +38,5 @@ fn main() {
 	println(p)
 	println(p == Pt{4, none})
 }
+
+// { dg-output-file "struct-local-1.out" }

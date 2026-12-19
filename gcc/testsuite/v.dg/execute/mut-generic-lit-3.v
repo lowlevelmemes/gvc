@@ -46,3 +46,5 @@ fn main() {
 	l.push(mut Node[string]{ data: 'one' })
 	println(l.items)
 }
+
+// { dg-output-file "mut-generic-lit-3.out" }

@@ -57,3 +57,5 @@ fn main() {
 	v.show()
 	shows(mut v)
 }
+
+// { dg-output-file "closure-mut-capture-ref-1.out" }

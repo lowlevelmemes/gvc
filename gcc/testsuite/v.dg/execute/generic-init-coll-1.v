@@ -22,3 +22,5 @@ fn main() {
 	m2['k'] = 1
 	println(m2)
 }
+
+// { dg-output-file "generic-init-coll-1.out" }

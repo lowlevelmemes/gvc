@@ -31,3 +31,5 @@ fn main() {
 	println(grid.len)
 	println(grid[1][1].name())
 }
+
+// { dg-output-file "nested-iface-array-1.out" }

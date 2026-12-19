@@ -39,3 +39,5 @@ fn main() {
 	println(peek(b))
 	println(b.d.n)
 }
+
+// { dg-output-file "generic-mut-ref-infer-1.out" }

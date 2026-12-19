@@ -18,3 +18,5 @@ fn main() {
 	println(*(&plain[signed]))
 	println(*(&plain[unsigned]))
 }
+
+// { dg-output-file "string-byte-addr-1.out" }

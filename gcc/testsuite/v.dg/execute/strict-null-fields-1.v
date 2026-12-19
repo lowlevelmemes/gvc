@@ -58,3 +58,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming" }
+
+// { dg-output-file "strict-null-fields-1.out" }

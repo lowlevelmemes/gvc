@@ -12,3 +12,5 @@ fn main() {
 	(*base(mut values)) << 6
 	println(values)
 }
+
+// { dg-output-file "paren-deref-push-1.out" }

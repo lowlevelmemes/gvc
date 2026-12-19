@@ -27,3 +27,5 @@ fn main() {
 	println(total(shared arr))
 	println(ints.len)
 }
+
+// { dg-output-file "shared-generic-arg-1.out" }

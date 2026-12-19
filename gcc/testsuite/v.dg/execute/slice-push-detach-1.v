@@ -23,3 +23,5 @@ fn main() {
 	println(other)
 	println(original)
 }
+
+// { dg-output-file "slice-push-detach-1.out" }

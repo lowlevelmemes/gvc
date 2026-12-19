@@ -35,3 +35,5 @@ fn main() {
 	c := ChainBarHandle(h)
 	println(c.put('z'))
 }
+
+// { dg-output-file "ptr-alias-method-1.out" }

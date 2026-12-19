@@ -44,3 +44,5 @@ fn main() {
 	println([record(mut order, 1)] == collection(mut order)!)
 	println(order)
 }
+
+// { dg-output-file "cmp-lit-left-1.out" }

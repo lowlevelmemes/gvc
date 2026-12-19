@@ -32,3 +32,5 @@ fn main() {
 	println(p.b)
 	println(p.c or { 0 })
 }
+
+// { dg-output-file "comptime-field-mut-1.out" }

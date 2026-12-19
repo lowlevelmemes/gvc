@@ -144,3 +144,5 @@ fn main() {
 	println(advance(mut cursor))
 	println(*cursor)
 }
+
+// { dg-output-file "translated-scalars-1.out" }

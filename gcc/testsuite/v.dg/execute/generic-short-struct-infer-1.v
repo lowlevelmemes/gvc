@@ -39,3 +39,5 @@ fn main() {
 	println(save(object: &Object{}, label: 'obj'))
 	println(describe(a: 'x', b: [1, 2]))
 }
+
+// { dg-output-file "generic-short-struct-infer-1.out" }

@@ -19,3 +19,5 @@ fn main() {
 	empty := Foo{}
 	println(empty.bar == none)
 }
+
+// { dg-output-file "lambda-opt-fn-1.out" }

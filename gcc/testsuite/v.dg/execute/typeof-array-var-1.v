@@ -7,3 +7,5 @@ fn main() {
 		println(typeof(array2).name)
 	}
 }
+
+// { dg-output-file "typeof-array-var-1.out" }

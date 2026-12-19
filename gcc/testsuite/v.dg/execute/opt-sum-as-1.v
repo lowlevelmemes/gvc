@@ -27,3 +27,5 @@ fn main() {
 	println((h.direct as Square).s)
 	println(h.direct as Shape)
 }
+
+// { dg-output-file "opt-sum-as-1.out" }

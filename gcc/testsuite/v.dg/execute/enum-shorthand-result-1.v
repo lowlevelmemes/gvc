@@ -29,3 +29,5 @@ fn main() {
 	println(opt(1)?)
 	pick(-1) or { println(err) }
 }
+
+// { dg-output-file "enum-shorthand-result-1.out" }

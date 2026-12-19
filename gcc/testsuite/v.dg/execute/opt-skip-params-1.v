@@ -72,3 +72,5 @@ fn main() {
 	f := one
 	println(f('42', key: '0'))
 }
+
+// { dg-output-file "opt-skip-params-1.out" }

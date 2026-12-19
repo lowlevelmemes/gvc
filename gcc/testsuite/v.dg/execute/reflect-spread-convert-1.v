@@ -46,3 +46,5 @@ fn main() {
 	dispatch(&Routes{}, mut ctx, 'many', ['V', '21'])
 	println(ctx.response)
 }
+
+// { dg-output-file "reflect-spread-convert-1.out" }

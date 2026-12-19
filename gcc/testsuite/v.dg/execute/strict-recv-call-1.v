@@ -30,3 +30,5 @@ fn main() {
 
 // { dg-do run }
 // { dg-options "-fv-strictly-conforming" }
+
+// { dg-output-file "strict-recv-call-1.out" }

@@ -25,3 +25,5 @@ fn main() {
 	}
 	println('${maps.len > 0} ${wx}')
 }
+
+// { dg-output-file "closure-wx-1.out" }

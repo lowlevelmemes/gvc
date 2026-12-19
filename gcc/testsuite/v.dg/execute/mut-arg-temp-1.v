@@ -26,3 +26,5 @@ fn main() {
 	println(fill(mut [u8(1), 2, 3]))
 	println(fill(mut mk()))
 }
+
+// { dg-output-file "mut-arg-temp-1.out" }

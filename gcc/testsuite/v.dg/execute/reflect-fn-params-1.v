@@ -16,3 +16,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "reflect-fn-params-1.out" }

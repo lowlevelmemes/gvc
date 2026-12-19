@@ -27,3 +27,5 @@ fn main() {
 	mut n := [1]
 	plain(mut p, mut q, mut n)
 }
+
+// { dg-output-file "mut-ref-param-name-1.out" }

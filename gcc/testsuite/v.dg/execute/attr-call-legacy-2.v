@@ -26,3 +26,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "attr-call-legacy-2.out" }

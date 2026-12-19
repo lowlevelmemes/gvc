@@ -26,3 +26,5 @@ fn main() {
 	println(ta.wait())
 	println(tb.wait())
 }
+
+// { dg-output-file "spawn-iface-1.out" }

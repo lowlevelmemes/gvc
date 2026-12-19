@@ -29,3 +29,5 @@ fn main() {
 		println(pointer.value)
 	}
 }
+
+// { dg-output-file "voidptr-narrowed-ref-1.out" }

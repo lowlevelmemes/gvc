@@ -29,3 +29,5 @@ fn main() {
 	println(*refs[2])
 	println(voidptr(refs[1]) == voidptr(&a[1]))
 }
+
+// { dg-output-file "map-ref-it-1.out" }

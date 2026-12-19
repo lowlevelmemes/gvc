@@ -525,3 +525,5 @@ fn errors_part(base string) {
 	}
 	unsafe { res.free() }
 }
+
+// { dg-output-file "os-api-1.out" }

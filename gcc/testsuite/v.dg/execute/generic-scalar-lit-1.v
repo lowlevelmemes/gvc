@@ -22,3 +22,5 @@ fn main() {
 	println(two[f32]())
 	println(zero[i64]())
 }
+
+// { dg-output-file "generic-scalar-lit-1.out" }

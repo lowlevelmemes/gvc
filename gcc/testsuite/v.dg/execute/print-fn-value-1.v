@@ -28,3 +28,5 @@ fn main() {
 	println(a)
 	a[0]('eight')
 }
+
+// { dg-output-file "print-fn-value-1.out" }

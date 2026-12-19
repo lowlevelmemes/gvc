@@ -36,3 +36,5 @@ fn main() {
 		s.b
 	})
 }
+
+// { dg-output-file "shared-fn-lit-param-1.out" }

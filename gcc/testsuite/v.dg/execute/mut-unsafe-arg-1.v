@@ -26,3 +26,5 @@ fn main() {
 	println(has_storage(mut unsafe { Handle(nil) }))
 	println(has_storage(mut unsafe { voidptr(nil) }))
 }
+
+// { dg-output-file "mut-unsafe-arg-1.out" }

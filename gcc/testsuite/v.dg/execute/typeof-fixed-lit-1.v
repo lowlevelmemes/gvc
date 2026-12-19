@@ -7,3 +7,5 @@ fn main() {
 	println(typeof([n, n]!).name)
 	println(typeof([v]).name)
 }
+
+// { dg-output-file "typeof-fixed-lit-1.out" }

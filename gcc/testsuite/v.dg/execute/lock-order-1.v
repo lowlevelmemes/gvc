@@ -34,3 +34,5 @@ fn main() {
 	}
 	println('done')
 }
+
+// { dg-output-file "lock-order-1.out" }

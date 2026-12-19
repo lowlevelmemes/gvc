@@ -26,3 +26,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "reflect-attr-len-1.out" }

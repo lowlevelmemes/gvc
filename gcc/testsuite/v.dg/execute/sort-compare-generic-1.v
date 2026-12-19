@@ -18,3 +18,5 @@ fn main() {
 	})
 	println(ms.map(it.n))
 }
+
+// { dg-output-file "sort-compare-generic-1.out" }

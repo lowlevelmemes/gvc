@@ -22,3 +22,5 @@ fn main() {
 	}
 	println(nums.map(add))
 }
+
+// { dg-output-file "map-fn-var-1.out" }

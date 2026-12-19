@@ -48,3 +48,5 @@ fn main() {
 	println(a)
 	println(e)
 }
+
+// { dg-output-file "embedded-ref-1.out" }

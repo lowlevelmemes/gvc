@@ -13,3 +13,5 @@ fn main() {
 	q := unsafe { &items[0] + 2 }
 	println(unsafe { *q })
 }
+
+// { dg-output-file "count-int-1.out" }

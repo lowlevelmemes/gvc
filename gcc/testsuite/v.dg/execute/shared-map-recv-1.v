@@ -27,3 +27,5 @@ fn main() {
 	x := names['n'] + names['n'].repeat(2)
 	println(x)
 }
+
+// { dg-output-file "shared-map-recv-1.out" }

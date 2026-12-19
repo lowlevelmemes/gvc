@@ -27,3 +27,5 @@ fn main() {
 	s.bar = 1
 	println('${s.foo} ${s.bar}')
 }
+
+// { dg-output-file "anon-struct-alike-1.out" }

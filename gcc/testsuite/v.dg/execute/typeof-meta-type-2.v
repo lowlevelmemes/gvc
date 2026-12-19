@@ -26,3 +26,5 @@ fn main() {
 	q := $new(typeof(opt).payload_type)
 	println(q.n)
 }
+
+// { dg-output-file "typeof-meta-type-2.out" }

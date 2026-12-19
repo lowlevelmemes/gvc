@@ -16,3 +16,5 @@ fn main() {
 	s.volatile++
 	println('${s.volatile} ${s.mut} ${s.pub} ${isnil(s.reg)}')
 }
+
+// { dg-output-file "field-volatile-1.out" }

@@ -41,3 +41,5 @@ fn main() {
 	forward_mut_callback(assign_callback_value, mut value)
 	println(value.value)
 }
+
+// { dg-output-file "generic-mut-callback-ref-1.out" }

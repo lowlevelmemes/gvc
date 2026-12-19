@@ -62,3 +62,5 @@ fn main() {
 	}
 	println(k)
 }
+
+// { dg-output-file "shared-append-1.out" }

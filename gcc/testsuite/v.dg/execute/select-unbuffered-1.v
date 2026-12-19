@@ -47,3 +47,5 @@ fn main() {
 	}
 	println(t3.wait())
 }
+
+// { dg-output-file "select-unbuffered-1.out" }

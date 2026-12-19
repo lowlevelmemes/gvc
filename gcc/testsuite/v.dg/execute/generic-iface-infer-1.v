@@ -46,3 +46,5 @@ fn main() {
 	println(extract_basic(Pair{4}))
 	println(extract_basic(&a))
 }
+
+// { dg-output-file "generic-iface-infer-1.out" }

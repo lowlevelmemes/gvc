@@ -51,3 +51,5 @@ fn main() {
 	}()
 	println(m)
 }
+
+// { dg-output-file "op-overload-order-1.out" }

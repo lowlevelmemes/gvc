@@ -33,3 +33,5 @@ fn main() {
 	println(party.leader.skills)
 	println(party.team[1].skills)
 }
+
+// { dg-output-file "copy-fixed-write-1.out" }

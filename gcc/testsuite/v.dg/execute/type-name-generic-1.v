@@ -26,3 +26,5 @@ fn main() {
 	println(idx[int]() == typeof[int]().idx)
 	println(Col.name)
 }
+
+// { dg-output-file "type-name-generic-1.out" }

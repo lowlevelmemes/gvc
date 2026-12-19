@@ -61,3 +61,5 @@ fn main() {
 		}
 	}
 }
+
+// { dg-output-file "attr-schema-1.out" }

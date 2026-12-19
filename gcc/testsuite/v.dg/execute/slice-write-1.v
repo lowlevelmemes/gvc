@@ -35,3 +35,5 @@ fn main() {
 	ints()
 	structs()
 }
+
+// { dg-output-file "slice-write-1.out" }

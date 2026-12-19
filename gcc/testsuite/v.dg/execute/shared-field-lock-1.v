@@ -32,3 +32,5 @@ fn main() {
 		println(alarms.times.map(it * 10))
 	}
 }
+
+// { dg-output-file "shared-field-lock-1.out" }

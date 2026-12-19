@@ -10,3 +10,5 @@ fn main() {
 	println(C.abs(-5))
 	println(i64(C.abs(-2147483647)))
 }
+
+// { dg-output-file "c-int-return-1.out" }

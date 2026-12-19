@@ -16,3 +16,5 @@ fn (e Expect[[]U]) twice() string {
 fn main() {
 	println(Expect[[]int]{}.twice())
 }
+
+// { dg-output-file "receiver-pattern-4.out" }

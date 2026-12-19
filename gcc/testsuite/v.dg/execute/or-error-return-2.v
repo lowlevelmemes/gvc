@@ -13,3 +13,5 @@ fn c(s string) !f64 {
 fn main() {
 	c('x') or { println(err) }
 }
+
+// { dg-output-file "or-error-return-2.out" }

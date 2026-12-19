@@ -26,3 +26,5 @@ fn main() {
 	println('${isnil(st.n)} ${isnil(st.p)} ${isnil(p)} ${isnil(five)} ${is_null(five)}')
 	println('${isnil(unsafe { nil })} ${isnil(voidptr(0))} ${isnil(0)}')
 }
+
+// { dg-output-file "isnil-args-1.out" }

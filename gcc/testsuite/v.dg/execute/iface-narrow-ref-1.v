@@ -32,3 +32,5 @@ fn main() {
 	println(b.n)
 	h.get[int]() or { println(err) }
 }
+
+// { dg-output-file "iface-narrow-ref-1.out" }

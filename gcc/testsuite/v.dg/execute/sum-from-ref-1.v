@@ -15,3 +15,5 @@ fn main() {
 	}
 	println(m)
 }
+
+// { dg-output-file "sum-from-ref-1.out" }

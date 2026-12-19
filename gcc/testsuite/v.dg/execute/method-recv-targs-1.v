@@ -29,3 +29,5 @@ fn main() {
 	println(b.with[f64](1.5))
 	println(b.with[int, f64](2.5))
 }
+
+// { dg-output-file "method-recv-targs-1.out" }

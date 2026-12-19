@@ -19,3 +19,5 @@ fn main() {
 	q := p as &SelfRef
 	println(voidptr(q) == voidptr(&inner))
 }
+
+// { dg-output-file "sum-self-ref-as-1.out" }

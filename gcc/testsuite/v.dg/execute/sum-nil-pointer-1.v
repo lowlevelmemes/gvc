@@ -15,3 +15,5 @@ fn main() {
 	n := Namable(unsafe { nil })
 	println(n is charptr)
 }
+
+// { dg-output-file "sum-nil-pointer-1.out" }

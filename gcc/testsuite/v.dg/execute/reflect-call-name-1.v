@@ -28,3 +28,5 @@ fn main() {
 	r := t.$other()
 	println(r)
 }
+
+// { dg-output-file "reflect-call-name-1.out" }

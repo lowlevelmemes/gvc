@@ -32,3 +32,5 @@ fn main() {
 	}
 	println(unsafe { d.data.small })
 }
+
+// { dg-output-file "anon-union-branch-1.out" }

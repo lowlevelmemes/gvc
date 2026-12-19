@@ -68,3 +68,5 @@ fn main() {
 	println('${c1.n} ${c1.a[1]}')
 	println('${*a} ${*b} ${*c}')
 }
+
+// { dg-output-file "init-heap-1.out" }

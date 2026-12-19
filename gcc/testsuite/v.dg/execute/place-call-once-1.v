@@ -26,3 +26,5 @@ fn main() {
 	(*base(mut values, mut calls))[2] = grow(mut values)
 	println('${calls.base} ${values}')
 }
+
+// { dg-output-file "place-call-once-1.out" }

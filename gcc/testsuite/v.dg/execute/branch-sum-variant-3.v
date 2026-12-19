@@ -19,3 +19,5 @@ fn main() {
 	println(pick(Tok{3}).n)
 	println(pick(Other{}).n)
 }
+
+// { dg-output-file "branch-sum-variant-3.out" }

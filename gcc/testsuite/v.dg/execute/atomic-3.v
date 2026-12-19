@@ -23,3 +23,5 @@ fn main() {
 		println(b.v)
 	}
 }
+
+// { dg-output-file "atomic-3.out" }

@@ -24,3 +24,5 @@ fn main() {
 	b <<= 40
 	println(b)
 }
+
+// { dg-output-file "translated-shift-2.out" }

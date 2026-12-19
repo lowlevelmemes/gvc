@@ -28,3 +28,5 @@ fn main() {
 	call_all(app, mut ctx, ['y', 'z'])
 	println(ctx.log)
 }
+
+// { dg-output-file "reflect-call-spread-1.out" }

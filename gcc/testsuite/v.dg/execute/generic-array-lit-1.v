@@ -19,3 +19,5 @@ fn main() {
 	println(pair[[2]int]())
 	println(typeof(pair[[]i16]()).name)
 }
+
+// { dg-output-file "generic-array-lit-1.out" }

@@ -112,3 +112,5 @@ fn main() {
 	println(field_branch(Hh{ o: 1, s: Aa{1} }))
 	println(element([Ss(Aa{1})]))
 }
+
+// { dg-output-file "decl-narrow-1.out" }

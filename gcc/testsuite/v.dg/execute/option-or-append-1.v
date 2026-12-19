@@ -30,3 +30,5 @@ fn main() {
 	}
 	println(local)
 }
+
+// { dg-output-file "option-or-append-1.out" }

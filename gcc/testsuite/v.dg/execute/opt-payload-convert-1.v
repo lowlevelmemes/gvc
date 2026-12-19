@@ -139,3 +139,5 @@ fn main() {
 	println(ints(t.pair))
 	println(ints(fixed(true)))
 }
+
+// { dg-output-file "opt-payload-convert-1.out" }

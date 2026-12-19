@@ -20,3 +20,5 @@ fn main() {
 	}
 	println(args)
 }
+
+// { dg-output-file "comptime-attr-arg-1.out" }

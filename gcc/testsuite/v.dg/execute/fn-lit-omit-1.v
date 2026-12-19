@@ -29,3 +29,5 @@ fn main() {
 		return '${e.n} ${n} ${k}'
 	}))
 }
+
+// { dg-output-file "fn-lit-omit-1.out" }

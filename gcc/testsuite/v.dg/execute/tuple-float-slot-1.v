@@ -12,3 +12,5 @@ fn main() {
 		println('${c} ${d} ${typeof(c).name}')
 	}
 }
+
+// { dg-output-file "tuple-float-slot-1.out" }

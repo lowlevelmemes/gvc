@@ -45,3 +45,5 @@ fn main() {
 	println(names.map(it.len))
 	println(names.map(it.runes()))
 }
+
+// { dg-output-file "fixed-map-shape-1.out" }

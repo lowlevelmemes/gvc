@@ -16,3 +16,5 @@ fn main() {
 	println(m1)
 	println(m2)
 }
+
+// { dg-output-file "if-index-write-1.out" }

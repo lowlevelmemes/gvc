@@ -57,6 +57,12 @@ proc v-dg-runtest { testcases flags default-extra-flags } {
 
 	set nshort [file tail [file dirname $test]]/[file tail $test]
 
+	# An expected output that the test does not compare proves nothing.
+	if { [file exists "[file rootname $test].out"]
+	     && ![search_for $test "dg-output-file"] } {
+	    fail "$nshort compares its output with its .out file"
+	}
+
 	foreach flags_t $option_list {
 	    verbose "Testing $nshort, $flags $flags_t" 1
 	    dg-test $test "$flags $flags_t" ${default-extra-flags}

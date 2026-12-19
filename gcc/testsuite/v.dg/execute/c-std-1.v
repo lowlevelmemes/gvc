@@ -11,3 +11,5 @@ fn main() {
 		println('not c99')
 	}
 }
+
+// { dg-output-file "c-std-1.out" }

@@ -16,3 +16,5 @@ fn main() {
 		println(head)
 	}
 }
+
+// { dg-output-file "comptime-str-slice-1.out" }

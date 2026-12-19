@@ -12,3 +12,5 @@ fn main() {
 	println(os.read_file(path) or { '' })
 	os.rm(path) or {}
 }
+
+// { dg-output-file "array-untyped-1.out" }

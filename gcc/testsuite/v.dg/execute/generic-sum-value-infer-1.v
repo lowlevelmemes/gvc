@@ -23,3 +23,5 @@ fn main() {
 	println(takes(5))
 	println(takes(true))
 }
+
+// { dg-output-file "generic-sum-value-infer-1.out" }

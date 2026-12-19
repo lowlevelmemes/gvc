@@ -46,3 +46,5 @@ fn main() {
 	c := as_fixed() or { panic('none') }
 	println(c[1].s)
 }
+
+// { dg-output-file "opt-alias-array-1.out" }

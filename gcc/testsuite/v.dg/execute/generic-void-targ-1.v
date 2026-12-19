@@ -27,3 +27,5 @@ fn main() {
 	cb := call_cb[void]
 	println(cb(nothing))
 }
+
+// { dg-output-file "generic-void-targ-1.out" }

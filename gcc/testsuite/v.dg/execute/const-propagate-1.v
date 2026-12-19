@@ -23,3 +23,5 @@ fn main() {
 	println(answer)
 	println(shout)
 }
+
+// { dg-output-file "const-propagate-1.out" }
