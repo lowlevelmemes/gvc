@@ -1586,6 +1586,11 @@ collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
     }
   if (e->kind == E_INFIX && e->op == T_SHL)
     note_stored_part (e->b, out);
+  /* What closures capture with `mut` (see is_heap_local).  */
+  if (e->kind == E_FN_LIT && e->fn)
+    for (const Capture &c : e->fn->captures)
+      if (c.is_mut)
+	out.insert ("\x01mut " + c.name);
   if (e->kind == E_STRUCT_INIT || e->kind == E_ARRAY_LIT
       || e->kind == E_MAP_LIT)
     {
@@ -2998,6 +3003,11 @@ is_heap_local (const std::string &name, VType *t)
     return true;
   if (t && heap_locals && heap_locals->count ("\x01in " + name)
       && (unalias (t)->kind == TK_FIXED || unalias (t)->kind == TK_STRUCT))
+    return true;
+  /* The official compiler has closures share the fixed arrays that they
+     capture with `mut`.  */
+  if (flag_v_strictly_conforming && t && unalias (t)->kind == TK_FIXED
+      && heap_locals && heap_locals->count ("\x01mut " + name))
     return true;
   if (!t || !borrowed_locals)
     return false;

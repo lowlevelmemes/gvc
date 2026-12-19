@@ -5206,6 +5206,9 @@ struct CaptureInfo
   /* The field holds a reference to the variable's value: that of a
      `mut` parameter, as V's documentation has it.  */
   bool by_ref;
+  /* With by_ref, the variable is a fixed array of the function, which the
+     official compiler has a `mut` capture share.  */
+  bool shares = false;
   /* The field holds the shared object of a shared variable.  */
   bool is_shared = false;
   /* With is_shared, the closure refers to the value of the shared object
@@ -5371,7 +5374,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 				     UNKNOWN_LOCATION);
 	  lv->is_ref = true;
 	  lv->captured = true;
-	  lv->captured_ref = c.by_ref;
+	  lv->captured_ref = c.by_ref && !c.shares;
 	  auto o = outer.find (c.name);
 	  if (o != outer.end ())
 	    {
@@ -5465,6 +5468,12 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.by_ref = captures_by_ref (lv)
 		      && (c.is_mut || (unalias (lv->type)->kind != TK_ARRAY
 				       && unalias (lv->type)->kind != TK_PTR));
+	  /* V's documentation has closures copy what they capture, but the
+	     official compiler has them share fixed arrays with `mut`.  */
+	  if (flag_v_strictly_conforming && c.is_mut && !ci.by_ref
+	      && lv->is_ref && !lv->is_shared
+	      && unalias (lv->type)->kind == TK_FIXED)
+	    ci.by_ref = ci.shares = true;
 	  /* A variable that a smart cast narrows is captured as it narrows
 	     it, as with the official compiler.  */
 	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name))
