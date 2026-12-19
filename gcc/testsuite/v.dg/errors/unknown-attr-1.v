@@ -30,7 +30,7 @@ struct MyAttr {
 	level int
 }
 
-@[MyAttr]
+@[MyAttr(level: 1)]
 fn uses_schema() {}
 
 @['string attribute']

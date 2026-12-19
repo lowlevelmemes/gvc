@@ -30,11 +30,25 @@ struct StructDecl;
 struct Module;
 struct FileUnit;
 
+/* An argument of a call-style attribute, `@[Route('/x', count: 3)]`.  */
+struct AttrArg
+{
+  std::string key;		/* Empty for a positional argument.  */
+  /* 's' string, 'i' integer, 'b' bool, 'e' enum value (`.name`), 'r'
+     anything else, as its text.  */
+  char kind = 'r';
+  std::string text;
+  location_t loc = UNKNOWN_LOCATION;
+};
+
 /* An attribute: @[name], @[name: arg], @[if cond ?].  */
 struct Attr
 {
   std::string name;
   std::string arg;
+  /* The arguments of a call-style attribute, in order.  */
+  std::vector<AttrArg> args;
+  bool call_style = false;
   bool has_arg = false;
   bool arg_is_string = false;
   bool name_is_string = false;	/* @['name'] */
@@ -45,6 +59,37 @@ struct Attr
 };
 
 typedef std::vector<Attr> Attrs;
+
+/* The arguments of the attribute A for a schema: those of a call-style
+   attribute, or the argument of `@[name: arg]` as the one positional
+   argument.  */
+
+inline std::vector<AttrArg>
+attr_args (const Attr &a)
+{
+  if (a.call_style || !a.has_arg)
+    return a.args;
+  AttrArg x;
+  x.text = a.arg;
+  x.loc = a.loc;
+  const std::string &t = a.arg;
+  bool num = !t.empty ();
+  for (size_t i = 0; i < t.size (); i++)
+    if (!((t[i] >= '0' && t[i] <= '9') || t[i] == '_'
+	  || (i == 0 && t[i] == '-' && t.size () > 1)
+	  || (i == 1 && t[0] == '0'
+	      && (t[i] == 'x' || t[i] == 'o' || t[i] == 'b'))
+	  || (t.size () > 2 && t[1] == 'x'
+	      && ((t[i] >= 'a' && t[i] <= 'f') || (t[i] >= 'A' && t[i] <= 'F')))))
+      num = false;
+  x.kind = a.arg_is_string ? 's'
+	   : (t == "true" || t == "false") ? 'b'
+	   : num ? 'i'
+	   : (t.size () > 1 && t[0] == '.') ? 'e' : 'r';
+  if (x.kind == 'e')
+    x.text = t.substr (1);
+  return std::vector<AttrArg> (1, x);
+}
 
 const Attr *find_attr (const Attrs &attrs, const char *name);
 

@@ -1008,6 +1008,78 @@ comptime_type_match (FnCtx &fc, Expr *e)
   return r;
 }
 
+/* The schema that the attribute A, in the scope of FC, is a use of, or
+   null.  */
+
+static VType *
+attr_schema_type (FnCtx &fc, const Attr *a)
+{
+  if (!a || a->name_is_string || a->name.empty ())
+    return nullptr;
+  std::string mod, n = a->name;
+  size_t dot = n.rfind ('.');
+  if (dot != std::string::npos)
+    {
+      mod = n.substr (0, dot);
+      n = n.substr (dot + 1);
+    }
+  if (n.empty () || !ISUPPER (n[0]))
+    return nullptr;
+  TypeCtx ctx = fc.tctx ();
+  VType *t = lookup_type_name (mod, n, ctx, a->loc, true);
+  if (!t || is_error (t))
+    return nullptr;
+  t = unalias (t);
+  return t->kind == TK_STRUCT && t->decl
+	 && find_attr (t->decl->attrs, "attribute") ? t : nullptr;
+}
+
+/* The schema that `attr is Schema`, E, tests the attribute ATTR of a
+   reflection loop for, or null if E is no such test.  */
+
+static VType *
+attr_is_schema (FnCtx &fc, Expr *e)
+{
+  if (!e || e->kind != E_IS || !e->a || e->a->kind != E_IDENT || !e->type)
+    return nullptr;
+  auto it = fc.ct.find (e->a->name);
+  if (it == fc.ct.end () || it->second.kind != "attr")
+    return nullptr;
+  if (e->type->kind != TR_NAME || !e->type->args.empty ())
+    return nullptr;
+  TypeCtx ctx = fc.tctx ();
+  VType *t = lookup_type_name (e->type->mod, e->type->name, ctx,
+			       e->type->loc, true);
+  if (!t || is_error (t))
+    return nullptr;
+  t = unalias (t);
+  return t->kind == TK_STRUCT && t->decl
+	 && find_attr (t->decl->attrs, "attribute") ? t : nullptr;
+}
+
+void
+narrow_attr_schemas (FnCtx &fc, Expr *e,
+		     std::vector<std::pair<std::string, VType *> > &saved)
+{
+  if (!e)
+    return;
+  if (e->kind == E_PAREN)
+    return narrow_attr_schemas (fc, e->a, saved);
+  if (e->kind == E_INFIX && e->op == T_AND)
+    {
+      narrow_attr_schemas (fc, e->a, saved);
+      narrow_attr_schemas (fc, e->b, saved);
+      return;
+    }
+  if (VType *sch = attr_is_schema (fc, e))
+    if (!e->flag)
+      {
+	auto &b = fc.ct[e->a->name];
+	saved.push_back (std::make_pair (e->a->name, b.schema));
+	b.schema = sch;
+      }
+}
+
 bool
 eval_comptime_cond (FnCtx &fc, Expr *e)
 {
@@ -1121,6 +1193,13 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
       break;
     case E_IS:
       {
+	/* `attr is Schema` of an attribute: whether it is a use of the
+	   schema.  */
+	if (VType *sch = attr_is_schema (fc, e))
+	  {
+	    bool r = attr_schema_type (fc, fc.ct[e->a->name].attr) == sch;
+	    return e->flag ? !r : r;
+	  }
 	VType *t = comptime_type_of (fc, e->a);
 	bool r = type_matches (t, e->type, fc);
 	return e->flag ? !r : r;
@@ -1190,7 +1269,16 @@ void
 lower_comptime_if (FnCtx &fc, Stmt *s)
 {
   if (eval_comptime_cond (fc, s->expr))
-    fc.add (lower_block (fc, s->body));
+    {
+      /* `$if attr is Schema` gives ATTR the fields of the schema in the
+	 branch.  */
+      std::vector<std::pair<std::string, VType *> > saved;
+      narrow_attr_schemas (fc, s->expr, saved);
+      fc.add (lower_block (fc, s->body));
+      for (size_t k = saved.size (); k-- > 0;)
+	if (fc.ct.count (saved[k].first))
+	  fc.ct[saved[k].first].schema = saved[k].second;
+    }
   else if (s->else_stmt)
     {
       if (s->else_stmt->kind == S_COMPTIME_IF)
@@ -1734,6 +1822,68 @@ static Value
 comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 		   location_t loc, bool quiet)
 {
+  /* A field of the schema that `$if attr is Schema` narrows the attribute
+     to, which takes precedence over the members of a VAttribute: what the
+     use gives it, by its position or by its name.  */
+  if (b.kind == "attr" && b.attr && b.schema)
+    {
+      resolve_struct (b.schema);
+      auto &fields = b.schema->st->fields;
+      size_t k = 0;
+      while (k < fields.size () && fields[k].name != n)
+	k++;
+      if (k < fields.size ())
+	{
+	  std::vector<AttrArg> args = attr_args (*b.attr);
+	  const AttrArg *x = nullptr;
+	  for (auto &y : args)
+	    if (y.key == n)
+	      x = &y;
+	  size_t pi = 0;
+	  for (auto &y : args)
+	    if (!x && y.key.empty () && pi++ == k)
+	      x = &y;
+	  VType *ft = fields[k].type;
+	  VType *u = unalias (ft);
+	  if (u->kind == TK_ENUM)
+	    resolve_enum (u);
+	  if (x && u->kind == TK_STRING)
+	    return Value (build_v_string (x->text), ft);
+	  if (x && u->kind == TK_BOOL)
+	    return Value (fold_convert (gcc_type (ft),
+					build_bool (x->text == "true")), ft);
+	  if (x && u->kind == TK_INT)
+	    {
+	      /* As V reads number literals: `010` is ten.  */
+	      std::string t;
+	      for (char c : x->text)
+		if (c != '_')
+		  t += c;
+	      bool neg = !t.empty () && t[0] == '-';
+	      if (neg)
+		t = t.substr (1);
+	      int base = 10;
+	      if (t.size () > 2 && t[0] == '0'
+		  && (t[1] == 'x' || t[1] == 'X' || t[1] == 'o' || t[1] == 'b'))
+		{
+		  base = t[1] == 'b' ? 2 : t[1] == 'o' ? 8 : 16;
+		  t = t.substr (2);
+		}
+	      unsigned long long v = strtoull (t.c_str (), nullptr, base);
+	      return Value (build_int_cst (gcc_type (ft),
+					   neg ? -(long long) v : (long long) v),
+			    ft);
+	    }
+	  if (x && u->kind == TK_ENUM && u->en)
+	    for (size_t i = 0; i < u->en->names.size (); i++)
+	      if (u->en->names[i] == x->text)
+		return Value (build_int_cst (gcc_type (u), u->en->values[i]),
+			      ft);
+	  error_at (loc, "field %qs of attribute %qs has no value of its type",
+		    n.c_str (), b.attr->name.c_str ());
+	  return error_value ();
+	}
+    }
   if (n == "name")
     return Value (build_v_string (b.str), bt.string);
   if (b.kind == "field")

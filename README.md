@@ -164,8 +164,6 @@ stay, as they only change what programs with undefined behaviour do.
 
 ## Known gaps
 
-- The arguments of attributes are not checked against the `@[attribute]`
-  schemas that they name.
 - Zero values of structs with `shared` fields that would get no lock, from
   `len:` without `init:` and from globals without an initialiser, are
   refused.

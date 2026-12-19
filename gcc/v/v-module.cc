@@ -1461,7 +1461,8 @@ static const char *const known_attribute_names[] = {
   "nocopy", "noescape", "noinit", "noinline", "non_exhaustive", "nonnull",
   "noreturn", "offset", "omitempty", "only", "optional", "options", "packed",
   "params", "patch", "pb", "post", "primary", "private", "put", "raw",
-  "references", "repeats", "required", "returns_borrowed", "returns_owned",
+  "references", "repeatable", "repeats", "required", "returns_borrowed",
+  "returns_owned",
   "secret", "section", "send", "serial", "serialize", "short", "size", "skip",
   "soa", "spawn_stack", "sql", "sql_insert_only", "sql_select", "sql_type",
   "str", "strict_map_index", "sumtype_to", "sync", "table", "tail", "toml",
@@ -1485,8 +1486,9 @@ is_bare_ident (const std::string &s)
    schema that @[attribute] declares: a struct of M, or of the module that
    a qualified name's prefix imports.  */
 
-static bool
-attribute_schema (Module *m, FileUnit *fu, const std::string &name)
+static StructDecl *
+attribute_schema_decl (Module *m, FileUnit *fu, const std::string &name,
+		       Module **in_out = nullptr)
 {
   Module *in = m;
   std::string n = name;
@@ -1496,7 +1498,7 @@ attribute_schema (Module *m, FileUnit *fu, const std::string &name)
       FileScope &fs = file_scope (fu);
       auto it = fs.aliases.find (name.substr (0, dot));
       if (it == fs.aliases.end ())
-	return false;
+	return nullptr;
       in = it->second;
       n = name.substr (dot + 1);
     }
@@ -1504,8 +1506,163 @@ attribute_schema (Module *m, FileUnit *fu, const std::string &name)
     for (auto *d : f->decls)
       if (d->kind == D_STRUCT && d->name == n
 	  && find_attr (d->attrs, "attribute"))
-	return true;
-  return false;
+	{
+	  if (in_out)
+	    *in_out = in;
+	  return static_cast<StructDecl *> (d);
+	}
+  return nullptr;
+}
+
+static bool
+attribute_schema (Module *m, FileUnit *fu, const std::string &name)
+{
+  return attribute_schema_decl (m, fu, name) != nullptr;
+}
+
+/* What a field of type T of a schema of the module IN takes: 's' a
+   string, 'i' an integer, 'b' a bool, 'e' a value of the enum *EN, or 0
+   for another type.  */
+
+static char
+schema_field_kind (TypeRef *t, Module *in, EnumDecl **en, int depth = 0)
+{
+  if (!t || t->kind != TR_NAME || !t->args.empty () || depth > 8)
+    return 0;
+  static const char *const ints[] = {
+    "i8", "i16", "i32", "int", "i64", "u8", "u16", "u32", "u64", "uint",
+    "rune", "byte", "isize", "usize", NULL
+  };
+  if (t->mod.empty ())
+    {
+      if (t->name == "string")
+	return 's';
+      if (t->name == "bool")
+	return 'b';
+      for (int i = 0; ints[i]; i++)
+	if (t->name == ints[i])
+	  return 'i';
+    }
+  if (!t->mod.empty ())
+    return 0;
+  for (auto *f : in->files)
+    for (auto *d : f->decls)
+      if (d->name == t->name)
+	{
+	  if (d->kind == D_ENUM)
+	    {
+	      *en = static_cast<EnumDecl *> (d);
+	      return 'e';
+	    }
+	  if (d->kind == D_TYPE)
+	    {
+	      TypeDecl *td = static_cast<TypeDecl *> (d);
+	      if (!td->is_sum && td->variants.size () == 1)
+		return schema_field_kind (td->variants[0], in, en, depth + 1);
+	    }
+	}
+  return 0;
+}
+
+/* As the official V compiler does, check the uses of attribute schemas:
+   their arguments, bound to the schema's fields by position and by name,
+   and that a schema that is not repeatable is used once.  */
+
+static void
+check_schema_uses (Module *m, FileUnit *fu, const Attrs &attrs)
+{
+  std::set<StructDecl *> used;
+  for (auto &a : attrs)
+    {
+      if (a.name_is_string)
+	continue;
+      Module *in = m;
+      StructDecl *sd = attribute_schema_decl (m, fu, a.name, &in);
+      if (!sd)
+	continue;
+      const char *an = a.name.c_str ();
+      if (!used.insert (sd).second && !find_attr (sd->attrs, "repeatable"))
+	{
+	  error_at (a.loc, "duplicate attribute %qs", an);
+	  continue;
+	}
+      std::vector<AttrArg> args = attr_args (a);
+      size_t npos = 0;
+      for (auto &x : args)
+	if (x.key.empty ())
+	  npos++;
+      if (npos > sd->fields.size ())
+	{
+	  error_at (a.loc, "attribute %qs expects %u positional arguments, "
+		    "got %u positional arguments", an,
+		    (unsigned) sd->fields.size (), (unsigned) npos);
+	  continue;
+	}
+      /* The argument of each field.  */
+      std::vector<const AttrArg *> bound (sd->fields.size (), nullptr);
+      size_t pi = 0;
+      bool bad = false;
+      for (auto &x : args)
+	{
+	  size_t k = 0;
+	  if (x.key.empty ())
+	    k = pi++;
+	  else
+	    {
+	      while (k < sd->fields.size () && sd->fields[k].name != x.key)
+		k++;
+	      if (k == sd->fields.size ())
+		{
+		  error_at (x.loc, "unknown field %qs in attribute %qs",
+			    x.key.c_str (), an);
+		  bad = true;
+		  continue;
+		}
+	    }
+	  if (bound[k])
+	    {
+	      error_at (x.loc, "duplicate field %qs in attribute %qs",
+			sd->fields[k].name.c_str (), an);
+	      bad = true;
+	      continue;
+	    }
+	  bound[k] = &x;
+	}
+      if (bad)
+	continue;
+      for (size_t k = 0; k < sd->fields.size (); k++)
+	{
+	  const FieldDecl &f = sd->fields[k];
+	  if (!bound[k])
+	    {
+	      error_at (a.loc, "attribute %qs is missing field %qs", an,
+			f.name.c_str ());
+	      continue;
+	    }
+	  const AttrArg &x = *bound[k];
+	  EnumDecl *en = nullptr;
+	  char want = schema_field_kind (f.type, in, &en);
+	  std::string shown = x.kind == 'e' ? "." + x.text : x.text;
+	  if (want == 's' && x.kind != 's')
+	    error_at (x.loc, "field %qs in attribute %qs expects a string, "
+		      "got %qs", f.name.c_str (), an, shown.c_str ());
+	  else if (want == 'i' && x.kind != 'i')
+	    error_at (x.loc, "field %qs in attribute %qs expects an integer, "
+		      "got %qs", f.name.c_str (), an, shown.c_str ());
+	  else if (want == 'b' && x.kind != 'b')
+	    error_at (x.loc, "field %qs in attribute %qs expects a %<bool%>, "
+		      "got %qs", f.name.c_str (), an, shown.c_str ());
+	  else if (want == 'e')
+	    {
+	      bool found = false;
+	      for (auto &ef : en->fields)
+		found |= ef.name == x.text;
+	      if (x.kind != 'e' || !found)
+		error_at (x.loc, "%qs is not a value of enum %qs",
+			  shown.c_str (), en->name.c_str ());
+	    }
+	}
+    }
 }
 
 /* As the official V compiler does, warn about the attributes that neither
@@ -1572,16 +1729,32 @@ collect_current_module (Module *m)
 	  check_deprecation_attrs (d->attrs);
 	  if (d->kind == D_FN || d->kind == D_STRUCT || d->kind == D_ENUM
 	      || d->kind == D_INTERFACE)
-	    warn_unknown_attrs (m, fu, d->attrs);
+	    {
+	      warn_unknown_attrs (m, fu, d->attrs);
+	      check_schema_uses (m, fu, d->attrs);
+	    }
 	  if (d->kind == D_STRUCT)
-	    for (auto &f : static_cast<StructDecl *> (d)->fields)
-	      {
-		check_deprecation_attrs (f.attrs);
-		warn_unknown_attrs (m, fu, f.attrs);
-	      }
+	    {
+	      /* As with the official compiler, the fields of a schema take
+		 no defaults: each use gives each of them.  */
+	      bool schema = find_attr (d->attrs, "attribute") != nullptr;
+	      for (auto &f : static_cast<StructDecl *> (d)->fields)
+		{
+		  check_deprecation_attrs (f.attrs);
+		  warn_unknown_attrs (m, fu, f.attrs);
+		  check_schema_uses (m, fu, f.attrs);
+		  if (schema && f.def)
+		    error_at (f.loc, "attribute schema field %<%s.%s%> cannot "
+			      "have a default value", d->name.c_str (),
+			      f.name.c_str ());
+		}
+	    }
 	  if (d->kind == D_ENUM)
 	    for (auto &f : static_cast<EnumDecl *> (d)->fields)
-	      warn_unknown_attrs (m, fu, f.attrs);
+	      {
+		warn_unknown_attrs (m, fu, f.attrs);
+		check_schema_uses (m, fu, f.attrs);
+	      }
 	}
     }
   collect_pass1 (m);

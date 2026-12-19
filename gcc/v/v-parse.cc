@@ -372,45 +372,84 @@ Parser::parse_attrs (Attrs &attrs)
 	    }
 	  else if (at (T_LPAREN))
 	    {
-	      /* Call-style attribute: name(arg) or name(k: v, ...).  */
+	      /* Call-style attribute: name(arg) or name(k: v, ...), whose
+		 arguments a schema binds; its argument is the first string
+		 among them, as with the official compiler.  */
 	      next ();
 	      a.has_arg = true;
 	      std::string s;
-	      int depth = 0;
-	      while (!at (T_EOF) && (depth > 0 || !at (T_RPAREN)))
+	      while (!at (T_EOF) && !at (T_RPAREN))
 		{
-		  if (at (T_LPAREN))
-		    depth++;
-		  if (at (T_RPAREN))
-		    depth--;
-		  if (at (T_STRING) && s.empty ())
+		  AttrArg x;
+		  if ((at (T_NAME) || tok_is_keyword (kind ()))
+		      && peek_kind () == T_COLON)
+		    {
+		      x.key = cur ().val.empty () ? tok_kind_name (kind ())
+						 : cur ().val;
+		      next ();
+		      next ();
+		    }
+		  x.loc = loc ();
+		  if (at (T_STRING))
+		    {
+		      x.kind = 's';
+		      x.text = cur ().val;
+		      next ();
+		    }
+		  else if (at (T_DOT) && peek_kind () == T_NAME)
+		    {
+		      next ();
+		      x.kind = 'e';
+		      x.text = cur ().val;
+		      next ();
+		    }
+		  else if (at (K_TRUE) || at (K_FALSE))
+		    {
+		      x.kind = 'b';
+		      x.text = at (K_TRUE) ? "true" : "false";
+		      next ();
+		    }
+		  else if (at (T_INT)
+			   || (at (T_MINUS) && peek_kind () == T_INT))
+		    {
+		      x.kind = 'i';
+		      if (accept (T_MINUS))
+			x.text = "-";
+		      x.text += cur ().val;
+		      next ();
+		    }
+		  else
+		    {
+		      /* Anything else, by its text.  */
+		      int depth = 0;
+		      while (!at (T_EOF)
+			     && (depth > 0 || (!at (T_COMMA) && !at (T_RPAREN))))
+			{
+			  if (at (T_LPAREN) || at (T_LBRACKET))
+			    depth++;
+			  else if (at (T_RPAREN) || at (T_RBRACKET))
+			    depth--;
+			  x.text += cur ().val.empty () ? tok_kind_name (kind ())
+							: cur ().val;
+			  next ();
+			}
+		    }
+		  if (x.kind == 's' && s.empty ())
 		    {
 		      a.arg_is_string = true;
-		      s = cur ().val;
+		      s = x.text;
 		    }
-		  else if (at (T_NAME) && peek_kind () == T_COLON)
-		    {
-		      /* Named argument; keep the first string value.  */
-		      std::string key = cur ().val;
-		      next ();
-		      next ();
-		      if (at (T_STRING))
-			a.named[key] = cur ().val;
-		      else if (!at (T_RPAREN) && !at (T_COMMA))
-			a.named[key] = cur ().val.empty ()
-				       ? tok_kind_name (kind ()) : cur ().val;
-		      if (at (T_STRING) && s.empty ())
-			{
-			  a.arg_is_string = true;
-			  s = cur ().val;
-			}
-		      else
-			continue;
-		    }
-		  next ();
+		  if (!x.key.empty ())
+		    a.named[x.key] = x.text;
+		  a.args.push_back (x);
+		  if (!accept (T_COMMA))
+		    break;
 		}
 	      expect (T_RPAREN);
 	      a.arg = s;
+	      a.call_style = true;
+	      /* `name()` has no argument.  */
+	      a.has_arg = !a.args.empty ();
 	    }
 	}
       attrs.push_back (a);

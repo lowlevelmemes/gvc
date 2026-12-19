@@ -1056,12 +1056,23 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	{
 	  if (!br.cond || eval_comptime_cond (fc, br.cond))
 	    {
+	      /* `$if attr is Schema` gives ATTR the fields of the schema
+		 in the branch.  */
+	      std::vector<std::pair<std::string, VType *> > saved;
+	      if (br.cond)
+		narrow_attr_schemas (fc, br.cond, saved);
+	      Value r;
 	      if (as_stmt)
 		{
 		  fc.add (lower_block (fc, br.body));
-		  return Value (build_empty_stmt (e->loc), bt.void_);
+		  r = Value (build_empty_stmt (e->loc), bt.void_);
 		}
-	      return lower_block_value (fc, br.body, expected);
+	      else
+		r = lower_block_value (fc, br.body, expected);
+	      for (size_t k = saved.size (); k-- > 0;)
+		if (fc.ct.count (saved[k].first))
+		  fc.ct[saved[k].first].schema = saved[k].second;
+	      return r;
 	    }
 	}
       return Value (build_empty_stmt (e->loc), bt.void_);
@@ -3954,6 +3965,13 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   resolve_struct (u);
   complete_struct (u);
+  /* As with the official compiler, a schema of attributes is no value.  */
+  if (u->decl && find_attr (u->decl->attrs, "attribute") && !fc.implicit_zero)
+    {
+      error_at (e->loc, "cannot initialize struct %qs marked with "
+		"%<@[attribute]%>", u->name.c_str ());
+      return error_value ();
+    }
   if (!fc.discard)
     {
       if (u->decl)

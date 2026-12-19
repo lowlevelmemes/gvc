@@ -336,6 +336,9 @@ public:
     int index = 0;
     std::string str;
     VType *type = nullptr;
+    /* The attribute schema that `$if attr is Schema` narrows an attribute
+       to, whose fields it then has.  */
+    VType *schema = nullptr;
   };
   std::map<std::string, ComptimeBinding> ct;
   /* Lowering the arguments of `obj.$method(...)`, whose `...args` of
@@ -657,6 +660,11 @@ void lower_comptime_for (FnCtx &fc, Stmt *s);
 void lower_comptime_if (FnCtx &fc, Stmt *s);
 Value lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected);
 bool comptime_string (FnCtx &fc, Expr *e, std::string &out);
+/* The narrowings of attributes to their schemas that the compile-time
+   condition E, which holds, gives, in the bindings that they change, as
+   they were.  */
+void narrow_attr_schemas (FnCtx &fc, Expr *e,
+			  std::vector<std::pair<std::string, VType *> > &saved);
 
 /* Utilities.  */
 tree v_int_type ();
