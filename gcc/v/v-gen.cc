@@ -862,6 +862,23 @@ prints_itself (VType *t)
     }
 }
 
+/* The instance of F, the str[T]() of the alias T, that prints its values, as
+   with the official compiler: that for the type that the elements or the type
+   arguments of what T names are of, or int.  */
+
+static FnInfo *
+alias_str_instance (VType *t, FnInfo *f)
+{
+  VType *a = unalias (t);
+  while (a && (a->kind == TK_ARRAY || a->kind == TK_FIXED
+	       || (a->generic_of && !a->elems.empty ())))
+    a = unalias (a->generic_of ? a->elems[0] : a->elem);
+  if (!a || a == unalias (t) || type_has_generic (a))
+    a = bt.int_;
+  return instantiate_fn (f, std::vector<VType *> (f->generic_params.size (),
+						   a), f->decl->loc);
+}
+
 /* The str() method that alias T, or an alias that T names, declares,
    if any.  */
 
@@ -874,7 +891,9 @@ alias_own_str (VType *t)
       if (it == cur->methods.end ())
 	continue;
       FnInfo *f = it->second;
-      if (f->decl && f->decl->body && !(f->is_generic && !f->generic_of))
+      if (f->is_generic && !f->generic_of && f->decl && f->decl->body)
+	f = alias_str_instance (cur, f);
+      if (f && f->decl && f->decl->body)
 	{
 	  resolve_fn (f);
 	  if (f->params.empty () && f->ret == bt.string)
@@ -970,6 +989,13 @@ has_custom_str (VType *t, FnInfo **out)
       if (it != cur->methods.end ())
 	{
 	  FnInfo *f = it->second;
+	  if (f->is_generic && !f->generic_of && cur->kind == TK_ALIAS
+	      && f->decl && f->decl->body)
+	    {
+	      f = alias_str_instance (cur, f);
+	      if (!f)
+		return false;
+	    }
 	  if (f->decl && f->decl->body
 	      && !(f->is_generic && !f->generic_of))
 	    {
