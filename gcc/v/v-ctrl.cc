@@ -3564,6 +3564,27 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	return Value (build_zero_cst (gcc_type (t)), t);
       if (e->args.empty ())
 	return zero_val (t);
+      /* As with the official compiler, T{x} of a type parameter that is
+	 a number or a bool is x converted to it, a bool true for a
+	 non-zero number.  */
+      if (!fc.subst.empty () && e->positional && e->args.size () == 1
+	  && (is_numeric (u) || u->kind == TK_BOOL))
+	{
+	  Value x = lower_expr (fc, e->args[0], u->kind == TK_BOOL
+						? nullptr : t);
+	  if (!x.ok ())
+	    return x;
+	  if (u->kind == TK_BOOL && is_numeric (unalias (x.type)))
+	    {
+	      x = default_literal (x);
+	      return Value (fold_convert (gcc_type (t),
+					  build2 (NE_EXPR, boolean_type_node,
+						  x.t, build_zero_cst
+							 (TREE_TYPE (x.t)))),
+			    t);
+	    }
+	  return convert_to (fc, x, t, e->loc);
+	}
       error_at (e->loc, "%qs is not a struct", t->name.c_str ());
       return error_value ();
     }
