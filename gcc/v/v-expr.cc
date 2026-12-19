@@ -7421,6 +7421,37 @@ array_cast_converts (VType *from, VType *to)
   return array_cast_converts (uf->elem, ut->elem);
 }
 
+/* &IFACE(V) of a voidptr V, for which the official compiler makes an interface
+   that holds the voidptr, whatever IFACE declares: its methods are not there,
+   and its fields read as zeros, after V.  */
+
+static Value
+voidptr_iface (FnCtx &fc, const Value &v, VType *iface, VType *to)
+{
+  VType *ui = unalias (iface);
+  resolve_iface (ui);
+  tree size = TYPE_SIZE_UNIT (ptr_type_node);
+  for (auto &fi : ui->iface->fields)
+    size = fold_build2 (MAX_EXPR, sizetype, size,
+			TYPE_SIZE_UNIT (gcc_type (fi.type)));
+  tree box = save_to_tmp (fc, fold_convert (ptr_type_node,
+					    build_alloc (size)));
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+		  build_simple_mem_ref (fold_convert
+					(build_pointer_type (ptr_type_node),
+					 box)),
+		  fold_convert (ptr_type_node, v.t)));
+  tree gt = gcc_iface_type ();
+  vec<constructor_elt, va_gc> *ce = NULL;
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_object"), box);
+  CONSTRUCTOR_APPEND_ELT (ce, find_field (gt, "_itab"),
+			  fold_convert (ptr_type_node,
+					build_fold_addr_expr
+					  (itab_decl (bt.voidptr, ui))));
+  Value i (build_constructor (gt, ce), iface);
+  return Value (fold_convert (gcc_type (to), heap_box (fc, i).t), to);
+}
+
 Value
 lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 {
@@ -7580,6 +7611,25 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 	}
       fc.add (sw);
       return Value (res, to);
+    }
+  /* The official compiler casts an instance of a generic struct whose only
+     field is of the sum, which a match narrows a sum to, by its field.  */
+  std::string npath;
+  if (flag_v_strictly_conforming && ut->kind == TK_SUM
+      && unalias (v.type)->kind == TK_STRUCT && unalias (v.type)->generic_of
+      && expr_path (arg, npath) && fc.find_cast (npath)
+      && sum_variant_index (ut, v.type) < 0)
+    {
+      VType *w = unalias (v.type);
+      resolve_struct (w);
+      if (w->st->fields.size () == 1
+	  && unalias (w->st->fields[0].type) == ut)
+	{
+	  complete_struct (w);
+	  tree fd = w->st->fields[0].field;
+	  return Value (build3 (COMPONENT_REF, TREE_TYPE (fd), v.t, fd,
+				NULL_TREE), to);
+	}
     }
   return cast_value (fc, to, v, arg, loc);
 }
@@ -7830,6 +7880,8 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 
 /* ---------------------------------------------------------------------
    The main expression switch.  */
+
+static Value voidptr_iface (FnCtx &fc, const Value &v, VType *iface, VType *to);
 
 static Value
 lower_prefix (FnCtx &fc, Expr *e, VType *expected)
@@ -8138,6 +8190,16 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		&& (unalias (t)->kind == TK_SUM
 		    || unalias (t)->kind == TK_IFACE))
 	      return Value (null_pointer_node, ptr_to (t));
+	    if (flag_v_strictly_conforming && is_type_expr (fc, x->a, &t) && t
+		&& unalias (t)->kind == TK_IFACE)
+	      {
+		VType *at = expr_type_quiet (fc, x->args[0]);
+		if (at && unalias (at)->kind == TK_VOIDPTR)
+		  {
+		    Value v = lower_expr (fc, x->args[0]);
+		    return v.ok () ? voidptr_iface (fc, v, t, ptr_to (t)) : v;
+		  }
+	      }
 	    /* &Sum(p) of a voidptr P refers to the sum that P points at, as
 	       with the official compiler: a conversion of the pointer.  */
 	    if (is_type_expr (fc, x->a, &t) && t

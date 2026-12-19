@@ -1,0 +1,6 @@
+&IAbc(0x0)
+&IAbc(Abc{
+    name: ''
+    x: 123
+})
+Sum('x')
