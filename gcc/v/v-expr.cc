@@ -8529,7 +8529,11 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       else
 	{
 	  r = lower_expr (fc, e->a, expected);
-	  r.lvalue = false;
+	  /* Parentheses do not change what a mut parameter or receiver is,
+	     as with the official compiler: the reference to the caller's
+	     value.  */
+	  if (!r.mut_ref)
+	    r.lvalue = false;
 	}
       break;
     case E_TYPE:

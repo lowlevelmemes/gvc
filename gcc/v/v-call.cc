@@ -1407,7 +1407,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		      || push_lit;
 	  if (val && (place || temp))
 	    {
-	      if (vu->kind == TK_STRUCT && !fc.discard)
+	      /* Not of a mut parameter, which is a reference already.  */
+	      if (vu->kind == TK_STRUCT && !fc.discard && !v.mut_ref)
 		warning_at (a->loc, 0, "automatic %qs referencing into "
 			    "%<voidptr%> is deprecated; use %<foo(&x)%> "
 			    "instead of %<foo(x)%>", v.type->name.c_str ());
