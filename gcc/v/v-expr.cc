@@ -1720,6 +1720,27 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    return Value (v.t, to);
 	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	}
+      /* So are options of functions of compatible types, which hold a
+	 function pointer alike.  */
+      if (f->kind == TK_OPTION && f->elem && t->elem
+	  && unalias (f->elem)->kind == TK_FN
+	  && unalias (t->elem)->kind == TK_FN)
+	{
+	  bool needs_unsafe = false;
+	  if (fn_types_compatible (unalias (f->elem), unalias (t->elem),
+				   &needs_unsafe))
+	    {
+	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
+		  && !c_interop_code (fc)
+		  && stricter_rule (loc, Upstream::none,
+				    "using %qs as %qs reads a voidptr as a "
+				    "reference to a type, which is only "
+				    "allowed in %<unsafe%> code",
+				    v.type->name.c_str (), to->name.c_str ()))
+		return error_value ();
+	      return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+	    }
+	}
       /* An option that is a variant of the sum of an option is that
 	 variant, as with the official compiler, also where it is none.  */
       if (f->kind == TK_OPTION && t->elem && unalias (t->elem)->kind == TK_SUM
