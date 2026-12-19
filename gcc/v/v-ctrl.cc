@@ -934,7 +934,7 @@ lower_if_chain (FnCtx &fc, Expr *e, size_t i, IfResult &res, bool as_stmt,
 	  /* As with the official compiler, only in a plain else: an else if
 	     and what follows it see what `err` is outside.  */
 	  if (err && !e->ifs[i + 1].cond)
-	    fc.declare ("err", bt.ierror, err, false, br.loc)->implicit = true;
+	    v_declare_err (fc, err, br.loc);
 	  lower_if_chain (fc, e, i + 1, res, as_stmt, expected);
 	  fc.pop_scope ();
 	}
@@ -2105,7 +2105,7 @@ or_option_value (FnCtx &fc, Expr *e, VType *ot, tree ok_cond, Value payload,
   fc.push_stmts ();
   fc.push_scope ();
   if (err)
-    fc.declare ("err", bt.ierror, err, false, e->loc)->implicit = true;
+    v_declare_err (fc, err, e->loc);
   Value bv = lower_block_value (fc, e->block, ot, false);
   fc.pop_scope ();
   if (or_error_return (fc, bv, unalias (ot)->elem))
@@ -2314,8 +2314,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	}
       fc.push_stmts ();
       fc.push_scope ();
-      fc.declare ("err", bt.ierror, close_error (), false, e->loc)->implicit
-	= true;
+      v_declare_err (fc, close_error (), e->loc);
       Value bv = lower_block_value (fc, e->block, pt, false);
       fc.pop_scope ();
       if (or_error_return (fc, bv, pt))
@@ -2466,8 +2465,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   fc.push_stmts ();
   fc.push_scope ();
   if (t->kind == TK_RESULT)
-    fc.declare ("err", bt.ierror, res_err (o), false, e->loc)->implicit
-      = true;
+    v_declare_err (fc, res_err (o), e->loc);
   Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false);
   fc.pop_scope ();
   if (!is_void && or_error_return (fc, bv, et))

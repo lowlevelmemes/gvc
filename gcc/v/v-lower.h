@@ -653,6 +653,10 @@ HeapLocalsState *begin_closure_heap_locals (FnDecl *fd, Module *mod,
 					    const std::vector<VType *> &ptypes);
 void end_closure_heap_locals (HeapLocalsState *s);
 
+/* Bind `err` to the error ERR in the current scope, on the heap if its
+   address is taken.  */
+void v_declare_err (FnCtx &fc, tree err, location_t loc);
+
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
 tree typeinfo_base (tree ti);

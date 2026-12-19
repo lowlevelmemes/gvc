@@ -3089,6 +3089,15 @@ v_declare_local (FnCtx &fc, const std::string &name, VType *t, tree init,
   return declare_local (fc, name, t, init, is_mut, loc);
 }
 
+void
+v_declare_err (FnCtx &fc, tree err, location_t loc)
+{
+  LocalVar *lv = is_heap_local ("err", bt.ierror)
+		 ? declare_local (fc, "err", bt.ierror, err, false, loc)
+		 : fc.declare ("err", bt.ierror, err, false, loc);
+  lv->implicit = true;
+}
+
 static void begin_before_vinit (FnCtx &fc, FnInfo *f);
 
 /* Emit the body of the V function F.  */
