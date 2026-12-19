@@ -957,6 +957,16 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
       if ((e->op == K_IN || e->op == T_NOT_IN) && e->b
 	  && e->b->kind == E_ARRAY_LIT)
 	return eval_comptime_in (fc, e) > 0;
+      /* `'x' in s' of strings known at compile time: whether s holds
+	 x, as with the official compiler.  */
+      if (e->op == K_IN || e->op == T_NOT_IN)
+	{
+	  std::string needle, hay;
+	  if (comptime_string (fc, e->a, needle)
+	      && comptime_string (fc, e->b, hay))
+	    return (hay.find (needle) != std::string::npos)
+		   == (e->op == K_IN);
+	}
       if (e->op == T_EQ || e->op == T_NE || e->op == T_LT || e->op == T_GT
 	  || e->op == T_LE || e->op == T_GE)
 	{
