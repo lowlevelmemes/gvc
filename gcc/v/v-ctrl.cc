@@ -24,6 +24,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "gimple-expr.h"
 #include "function.h"
 #include "builtins.h"
+#include "varasm.h"
 #include "diagnostics/buffering.h"
 #include "v-lower.h"
 
@@ -4379,9 +4380,6 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   if (u->kind == TK_FIXED)
     {
       tree gt = gcc_type (t);
-      tree tmp = fc.tmp (gt);
-      Value z = zero_val (t);
-      fc.add (build2 (MODIFY_EXPR, gt, tmp, z.t));
       VType *uet = unalias (et);
       /* Nested fixed arrays give their elements the defaults too.  */
       VType *base = uet;
@@ -4390,6 +4388,34 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       bool need_fill = init_e || base->kind == TK_STRING
 		       || (base->kind == TK_STRUCT && !base->is_c)
 		       || (base->kind == TK_SUM && type_has_defaults (base));
+      /* Defaults that are constants are those of the array as a whole, so
+	 that the array may initialize a global statically.  */
+      if (need_fill && !init_e && u->len > 0
+	  && (uet->kind == TK_STRUCT || uet->kind == TK_FIXED
+	      || uet->kind == TK_SUM || uet->kind == TK_STRING))
+	{
+	  fc.push_stmts ();
+	  Value d = uet->kind == TK_STRING ? zero_val (et)
+		    : default_value (fc, et, e->loc);
+	  if (d.ok ())
+	    d = convert_to (fc, d, et, e->loc);
+	  tree st = fc.pop_stmts ();
+	  if (d.ok () && tsi_end_p (tsi_start (st)) && !TREE_SIDE_EFFECTS (d.t)
+	      && TYPE_MAIN_VARIANT (TREE_TYPE (d.t)) == TYPE_MAIN_VARIANT (egt)
+	      && initializer_constant_valid_p (d.t, egt) != NULL_TREE)
+	    {
+	      vec<constructor_elt, va_gc> *ce = NULL;
+	      CONSTRUCTOR_APPEND_ELT (ce, build2 (RANGE_EXPR, sizetype,
+						  size_zero_node,
+						  size_int (u->len - 1)), d.t);
+	      tree c = build_constructor (gt, ce);
+	      TREE_CONSTANT (c) = TREE_CONSTANT (d.t);
+	      return Value (c, t);
+	    }
+	}
+      tree tmp = fc.tmp (gt);
+      Value z = zero_val (t);
+      fc.add (build2 (MODIFY_EXPR, gt, tmp, z.t));
       if (need_fill && u->len > 0)
 	{
 	  tree idx = fc.tmp (v_int_type ());
