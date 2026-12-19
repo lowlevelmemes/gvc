@@ -5557,7 +5557,19 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	if (returns_failure (fc, s->rhs[0], rt_))
 	  v = result_error (fc, v, rt_, s->loc);
 	else
-	  v = convert_to (fc, v, rt_, s->loc, "return value");
+	  {
+	    /* As with the official compiler, a generic function returns a
+	       copy of what a reference refers to where its type has it
+	       return a value.  */
+	    VType *vu = unalias (v.type), *ru = unalias (rt_);
+	    if (!fc.subst.empty () && vu->kind == TK_PTR && vu->elem
+		&& ru->kind != TK_PTR && unalias (vu->elem) == ru)
+	      {
+		v = deref (v);
+		v.lvalue = false;
+	      }
+	    v = convert_to (fc, v, rt_, s->loc, "return value");
+	  }
 	if (!v.ok ())
 	  break;
 	fc.add (build_return (fc, v.t));
