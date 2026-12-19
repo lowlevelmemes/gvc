@@ -1,0 +1,14 @@
+a arr=true map=false chan=false struct=false opt=true enum=false shared=false alias=false ind=0
+b arr=false map=true chan=false struct=false opt=true enum=false shared=false alias=false ind=0
+c arr=false map=false chan=true struct=false opt=true enum=false shared=false alias=false ind=0
+d arr=false map=false chan=false struct=true opt=true enum=false shared=false alias=false ind=0
+e arr=false map=false chan=false struct=true opt=false enum=false shared=true alias=false ind=1
+f arr=false map=false chan=false struct=true opt=true enum=false shared=true alias=false ind=1
+g arr=false map=false chan=false struct=false opt=true enum=false shared=false alias=true ind=0
+h arr=false map=false chan=false struct=false opt=true enum=true shared=false alias=false ind=0
+i arr=false map=false chan=false struct=false opt=true enum=false shared=false alias=false ind=1
+j arr=true map=false chan=false struct=false opt=false enum=false shared=false alias=true ind=0
+k arr=true map=false chan=false struct=false opt=true enum=false shared=false alias=true ind=0
+l arr=false map=false chan=false struct=true opt=false enum=false shared=false alias=false ind=1
+m arr=false map=false chan=false struct=true opt=true enum=false shared=false alias=false ind=1
+n arr=true map=false chan=false struct=false opt=false enum=false shared=true alias=false ind=1

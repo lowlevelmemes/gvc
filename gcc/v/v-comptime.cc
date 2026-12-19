@@ -1667,35 +1667,48 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	return Value (build_bool (b.field->is_mut), bt.bool_);
       if (n == "is_embed")
 	return Value (build_bool (b.field->is_embed), bt.bool_);
+      /* As with the official compiler, the kind of a field is that of
+	 what an option holds, a shared field shares, which counts as an
+	 indirection, and references refer to.  */
+      VType *ft = b.type;
+      bool is_opt = unalias (ft)->kind == TK_OPTION && unalias (ft)->elem;
+      if (is_opt)
+	ft = unalias (ft)->elem;
+      bool is_shared = unalias (ft)->kind == TK_SHARED && unalias (ft)->elem;
+      int ind = 0;
+      if (is_shared)
+	{
+	  ft = unalias (ft)->elem;
+	  ind++;
+	}
+      while (unalias (ft)->kind == TK_PTR && unalias (ft)->elem)
+	{
+	  ft = unalias (ft)->elem;
+	  ind++;
+	}
+      TypeKind fk = unalias (ft)->kind;
       if (n == "is_array")
-	return Value (build_bool (unalias (b.type)->kind == TK_ARRAY),
-		      bt.bool_);
+	return Value (build_bool (fk == TK_ARRAY), bt.bool_);
       if (n == "is_map")
-	return Value (build_bool (unalias (b.type)->kind == TK_MAP), bt.bool_);
+	return Value (build_bool (fk == TK_MAP), bt.bool_);
       if (n == "is_struct")
-	return Value (build_bool (unalias (b.type)->kind == TK_STRUCT),
-		      bt.bool_);
+	return Value (build_bool (fk == TK_STRUCT), bt.bool_);
       if (n == "is_option")
-	return Value (build_bool (unalias (b.type)->kind == TK_OPTION),
-		      bt.bool_);
+	return Value (build_bool (is_opt), bt.bool_);
       if (n == "is_enum")
-	return Value (build_bool (unalias (b.type)->kind == TK_ENUM),
-		      bt.bool_);
+	return Value (build_bool (fk == TK_ENUM), bt.bool_);
       if (n == "is_chan")
-	return Value (build_bool (unalias (b.type)->kind == TK_CHAN),
-		      bt.bool_);
+	return Value (build_bool (fk == TK_CHAN), bt.bool_);
       if (n == "is_shared")
-	return Value (build_bool (unalias (b.type)->kind == TK_SHARED),
-		      bt.bool_);
+	return Value (build_bool (is_shared), bt.bool_);
       if (n == "is_atomic")
 	return Value (build_bool (b.field && b.field->is_atomic), bt.bool_);
       if (n == "is_alias")
-	return Value (build_bool (b.type->kind == TK_ALIAS), bt.bool_);
+	return Value (build_bool (ft->kind == TK_ALIAS), bt.bool_);
       if (n == "unaliased_typ")
 	return Value (type_index_cst (unalias (b.type)), bt.int_);
       if (n == "indirections")
-	return Value (build_int_cst (unsigned_char_type_node,
-				     type_indirections (b.type)), bt.u8);
+	return Value (build_int_cst (unsigned_char_type_node, ind), bt.u8);
       if (n == "attributes")
 	return attribute_array (fc, b.field ? b.field->attrs : nullptr, loc);
     }
