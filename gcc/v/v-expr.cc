@@ -7100,6 +7100,30 @@ lower_as (FnCtx &fc, Expr *e)
   Value v = lower_expr (fc, e->a);
   if (!v.ok ())
     return v;
+  /* `o as Sum` and `o as Variant` of an option O of a sum or of a
+     reference to one: of the sum that it holds, as with the official
+     compiler; a none panics.  */
+  if (unalias (v.type)->kind == TK_OPTION && unalias (v.type)->elem)
+    {
+      VType *pe = unalias (unalias (v.type)->elem);
+      VType *inner = pe->kind == TK_PTR ? unalias (pe->elem) : pe;
+      VType *tt = e->type ? fc.resolve (e->type) : nullptr;
+      if (inner->kind == TK_SUM && !(tt && unalias (tt) == pe))
+	{
+	  tree o = v.lvalue && !TREE_SIDE_EFFECTS (v.t) ? v.t
+		   : save_to_tmp (fc, v.t);
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (NE_EXPR, boolean_type_node, opt_state (o),
+				  build_int_cst (unsigned_char_type_node, 0)),
+			  build_panic ("an option that is none cast with "
+				       "`as`", e->loc),
+			  build_empty_stmt (e->loc)));
+	  bool m = v.is_mut;
+	  v = Value (opt_data (o), unalias (v.type)->elem);
+	  v.lvalue = true;
+	  v.is_mut = m;
+	}
+    }
   while (unalias (v.type)->kind == TK_PTR
 	 && (unalias (unalias (v.type)->elem)->kind == TK_SUM
 	     || unalias (unalias (v.type)->elem)->kind == TK_IFACE))
@@ -7119,6 +7143,14 @@ lower_as (FnCtx &fc, Expr *e)
     t = fc.resolve (e->type);
   if (is_error (t))
     return error_value ();
+  /* A sum as itself, as that which an option or a reference holds.  */
+  if (vt->kind == TK_SUM && idx < 0 && unalias (t) == vt)
+    {
+      Value r (v.t, t);
+      r.lvalue = v.lvalue;
+      r.is_mut = v.is_mut;
+      return r;
+    }
   if (vt->kind == TK_SUM)
     {
       if (idx < 0)
