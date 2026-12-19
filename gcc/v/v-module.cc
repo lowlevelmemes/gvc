@@ -653,6 +653,8 @@ static std::string find_module_dir (const std::string &path,
 				    const std::string &rel,
 				    const std::string &importer,
 				    bool *from_vlib, std::string *canonical);
+static std::string real_dir (const std::string &dir);
+static bool in_library (const std::string &dir);
 static std::string quick_module_name (const std::string &path);
 
 /* The names of the types that the @[generated] files of the module NAME in
@@ -948,29 +950,6 @@ load_module (const std::string &imported, location_t loc,
 	     const std::string &importer)
 {
   std::string path = imported;
-  auto it = comp.modules.find (path);
-  if (it != comp.modules.end ())
-    {
-      if (it->second->loading)
-	{
-	  if (flag_v_import_cycles)
-	    {
-	      /* The module is still being loaded, further up the chain of
-		 imports: what it declares is known once it has been, by
-		 the time any code is compiled.  Its names are registered
-		 now, for the declarations of the modules loaded until
-		 then.  */
-	      collect_pass1 (it->second);
-	      return it->second;
-	    }
-	  error_at (loc, "import cycle detected involving module %qs",
-		    path.c_str ());
-	  inform (loc, "%<-fv-import-cycles%> allows modules to import "
-		  "each other in a cycle");
-	  return nullptr;
-	}
-      return it->second;
-    }
   std::string rel;
   for (char c : path)
     rel += c == '.' ? '/' : c;
@@ -979,20 +958,54 @@ load_module (const std::string &imported, location_t loc,
      their own, as V's documentation has it for the top level project
      folder.  */
   bool in_project_folder = path.find ('.') == std::string::npos
+			   && !(!importer.empty () && in_library (importer))
 			   && dir_declares_module (comp.search_dirs[0], path);
   std::string canonical;
   std::string found = in_project_folder ? comp.search_dirs[0]
 		      : find_module_dir (path, rel, importer, &from_vlib,
 					 &canonical);
-  if (!canonical.empty () && canonical != path)
+  if (!canonical.empty ())
+    path = canonical;
+  /* The module of a directory is one, whatever path imports it.  */
+  Module *have = nullptr;
+  std::string rfound = found.empty () ? found : real_dir (found);
+  auto it = comp.modules.find (path);
+  if (it != comp.modules.end ())
     {
-      path = canonical;
-      auto ct = comp.modules.find (path);
-      if (ct != comp.modules.end () && !ct->second->loading)
-	return ct->second;
-      if (ct != comp.modules.end ())
-	return load_module (path, loc, importer);
+      have = it->second;
+      if (!found.empty () && !in_project_folder && !have->dir.empty ()
+	  && real_dir (have->dir) != rfound)
+	{
+	  error_at (loc, "%qs is the module in %qs here, but the one in %qs "
+			 "elsewhere in the program", path.c_str (),
+		    rfound.c_str (), real_dir (have->dir).c_str ());
+	  return nullptr;
+	}
     }
+  else if (!found.empty () && !in_project_folder
+	   && rfound != real_dir (comp.search_dirs[0]))
+    for (auto &kv : comp.modules)
+      if (!kv.second->dir.empty () && real_dir (kv.second->dir) == rfound)
+	have = kv.second;
+  if (have && have->loading)
+    {
+      if (flag_v_import_cycles)
+	{
+	  /* The module is still being loaded, further up the chain of
+	     imports: what it declares is known once it has been, by the
+	     time any code is compiled.  Its names are registered now, for
+	     the declarations of the modules loaded until then.  */
+	  collect_pass1 (have);
+	  return have;
+	}
+      error_at (loc, "import cycle detected involving module %qs",
+		have->path.c_str ());
+      inform (loc, "%<-fv-import-cycles%> allows modules to import "
+	      "each other in a cycle");
+      return nullptr;
+    }
+  if (have)
+    return have;
   if (found.empty ())
     {
       error_at (loc, "cannot find module %qs", path.c_str ());
@@ -1284,6 +1297,43 @@ module_path_of (const std::string &dir, const std::vector<std::string> &roots)
   return "";
 }
 
+/* Whether DIR is in a directory of a library, which may be one of links to
+   the directories of its modules.  */
+
+static bool
+in_library (const std::string &dir)
+{
+  std::string rd = real_dir (dir);
+  for (size_t i = 0; i < comp.search_dirs.size (); i++)
+    if (comp.lib_dirs[i]
+	&& (inside (dir, comp.search_dirs[i])
+	    || inside (rd, real_dir (comp.search_dirs[i]))))
+      return true;
+  return false;
+}
+
+/* The directory under which the path of the module in the directory DIR
+   starts: `app' for the module x.y in app/x/y; or "" if that is not known,
+   as for the module main, whose imports are named as they are written.  */
+
+static std::string
+module_base_dir (const std::string &dir)
+{
+  for (auto &kv : comp.modules)
+    {
+      Module *m = kv.second;
+      if (m->dir.empty () || m->path == "main" || real_dir (m->dir) != dir)
+	continue;
+      std::string rel = "/" + m->path;
+      for (char &c : rel)
+	if (c == '.')
+	  c = '/';
+      if (ends_with (dir, rel.c_str ()))
+	return dir.substr (0, dir.size () - rel.size ());
+    }
+  return "";
+}
+
 /* Whether DIR is a directory `modules' that a project used to keep its
    modules in, which V no longer looks modules up in: one of the program's
    project, whose root is ROOT, or of another, but not one that the program
@@ -1332,13 +1382,17 @@ find_module_dir (const std::string &path, const std::string &rel,
 		 const std::string &importer, bool *from_vlib,
 		 std::string *canonical)
 {
-  auto in_lib = [] (const std::string &d) {
-    std::string rd = real_dir (d);
-    for (size_t i = 0; i < comp.search_dirs.size (); i++)
-      if (comp.lib_dirs[i] && inside (rd, real_dir (comp.search_dirs[i])))
-	return true;
-    return false;
-  };
+  /* The module builtin is the library's.  */
+  if (path == "builtin")
+    {
+      for (size_t di = 1; di < comp.search_dirs.size (); di++)
+	if (module_has_sources (comp.search_dirs[di] + "/" + rel))
+	  {
+	    *from_vlib = comp.lib_dirs[di];
+	    return comp.search_dirs[di] + "/" + rel;
+	  }
+      return "";
+    }
   std::string from = importer.empty () ? comp.search_dirs[0] : importer;
   static std::string project = project_root_of (comp.search_dirs[0]);
   /* Whether PATH is an alias of another module under ROOT, in CAND.  */
@@ -1351,16 +1405,28 @@ find_module_dir (const std::string &path, const std::string &rel,
     roots.insert (roots.begin (), project);
     roots.push_back (root);
     *canonical = module_path_of (cand, roots);
-    *from_vlib = in_lib (cand);
+    *from_vlib = in_library (cand);
     return true;
+  };
+  /* The path of the module in CAND, however the program's module in the
+     directory DIR imports it: that from where the path of the importing
+     module starts, so that each module that imports it names it alike.  */
+  std::string dir = real_dir (from);
+  auto name_own = [&] () {
+    std::string base = module_base_dir (dir), rd = real_dir (cand);
+    if (base.empty () || rd == base || !inside (rd, base))
+      return;
+    *canonical = rd.substr (base.size () + 1);
+    for (char &c : *canonical)
+      if (c == '/')
+	c = '.';
   };
   if (aliased (from))
     return cand;
   /* Without a v.mod, the project is the program's directory.  */
   std::string root = project.empty () ? real_dir (comp.search_dirs[0])
 		     : project;
-  std::string dir = real_dir (from);
-  bool own = inside (dir, root) && !in_lib (from);
+  bool own = inside (dir, root) && !in_library (from);
   if (own)
     {
       if (aliased (root))
@@ -1369,13 +1435,16 @@ find_module_dir (const std::string &path, const std::string &rel,
       if (module_has_sources (cand))
 	{
 	  *from_vlib = false;
+	  name_own ();
 	  return cand;
 	}
     }
   cand = from + "/" + rel;
   if (module_has_sources (cand))
     {
-      *from_vlib = in_lib (cand);
+      *from_vlib = in_library (cand);
+      if (!*from_vlib)
+	name_own ();
       return cand;
     }
   /* A module beside the importing one, unless that is in another project,
@@ -1392,6 +1461,7 @@ find_module_dir (const std::string &path, const std::string &rel,
 	  && !only_programs_in (cand))
 	{
 	  *from_vlib = false;
+	  name_own ();
 	  return cand;
 	}
     }
@@ -1416,7 +1486,9 @@ find_module_dir (const std::string &path, const std::string &rel,
       if (!retired && module_has_sources (cand)
 	  && !module_of_other_project (cand, from_root, path))
 	{
-	  *from_vlib = in_lib (cand);
+	  *from_vlib = in_library (cand);
+	  if (!*from_vlib)
+	    name_own ();
 	  return cand;
 	}
       if (path_exists (cur + "/.v.mod.stop"))
@@ -1428,7 +1500,7 @@ find_module_dir (const std::string &path, const std::string &rel,
     }
   /* A module of another project may use one that the program supplies.  */
   cand = root + "/" + rel;
-  if (!own && !in_lib (from) && module_has_sources (cand))
+  if (!own && !in_library (from) && module_has_sources (cand))
     {
       *from_vlib = false;
       return cand;
