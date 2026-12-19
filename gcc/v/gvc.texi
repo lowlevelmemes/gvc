@@ -698,7 +698,10 @@ those of macros do; @code{const C.@var{name} @var{type}} declares a
 constant.  The C library's functions that the module @code{builtin} of
 the official compiler declares, such as @code{C.fopen} and
 @code{C.pthread_mutex_lock}, and @code{C.errno} need no declaration
-either.  The size and the layout of a C struct are those of its
+either, nor do those that its modules @code{os}, @code{time} and
+@code{math} declare, such as @code{C.readdir} and @code{C.gmtime}, in
+programs that import these, but for the ones with structs whose layout
+depends on the system, such as @code{C.stat}.  The size and the layout of a C struct are those of its
 declaration in V, so one that the program has values of, rather than only
 references to, needs all its fields declared, in their order: values of
 one that is not declared, or declared without fields, are refused.  V

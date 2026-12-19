@@ -34,6 +34,9 @@ pub mut:
 	tm_yday   i32
 	tm_isdst  i32
 	tm_gmtoff int
+	// Not in the declaration of the official compiler, which takes the size of
+	// the struct from C: what C writes must have its place.
+	tm_zone voidptr
 }
 
 // C.timespec is C's time in seconds and nanoseconds.
@@ -42,6 +45,27 @@ pub mut:
 	tv_sec  i64
 	tv_nsec i64
 }
+
+// C.time_t counts seconds.
+type C.time_t = i64
+
+pub struct C.timeval {
+pub:
+	tv_sec  u64
+	tv_usec u64
+}
+
+// Functions of the C library that a program which imports time can call
+// without declaring them itself, as with the official V compiler.
+
+fn C.time(t &C.time_t) C.time_t
+fn C.localtime(t &C.time_t) &C.tm
+fn C.localtime_r(t &C.time_t, tm &C.tm)
+fn C.gmtime(t &C.time_t) &C.tm
+fn C.gmtime_r(t &C.time_t, res &C.tm) &C.tm
+fn C.timegm(&C.tm) C.time_t
+fn C.strftime(buf &char, maxsize uint, const_format &char, const_tm &C.tm) uint
+fn C.nanosleep(req &C.timespec, rem &C.timespec) i32
 
 // portable_timegm returns the Unix time of the UTC time `t`, as C's timegm
 // does, its month taken modulo 12.

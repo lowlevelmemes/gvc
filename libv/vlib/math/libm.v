@@ -5,6 +5,9 @@ module math
 // programs, which have no C library, get V implementations.
 
 fn C.sin(x f64) f64
+fn C.sqrt(x f64) f64
+fn C.sqrtf(x f32) f32
+fn C.fma(x f64, y f64, z f64) f64
 fn C.cos(x f64) f64
 fn C.exp(x f64) f64
 fn C.exp2(x f64) f64
