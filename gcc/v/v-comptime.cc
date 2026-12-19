@@ -1711,9 +1711,14 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	  return make_array_from (fc, array_of (pt), elems);
 	}
     }
-  /* The variable of `$for attr in x.attributes`, as a VAttribute.  */
-  if (b.kind == "attr" && b.attr
-      && (n == "has_arg" || n == "arg" || n == "kind"))
+  /* The variable of `$for attr in x.attributes`, as a VAttribute: its
+     argument a string known at compile time, as its name is, as with the
+     official compiler.  */
+  if (b.kind == "attr" && b.attr && n == "arg")
+    return Value (build_v_string (b.attr->arg), bt.string);
+  if (b.kind == "attr" && b.attr && n == "has_arg")
+    return Value (build_bool (b.attr->has_arg), bt.bool_);
+  if (b.kind == "attr" && b.attr && n == "kind")
     {
       Value r = reflected_attribute (fc, b.attr, loc);
       if (!r.ok ())
