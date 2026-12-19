@@ -94,6 +94,23 @@ op_text (TokKind k)
   return tok_kind_name (k);
 }
 
+/* Whether S is the name of a type of the language.  */
+
+bool
+is_builtin_type_name (const std::string &s)
+{
+  static const char *const names[] = {
+    "bool", "string", "i8", "i16", "i32", "i64", "i128", "u8", "u16",
+    "u32", "u64", "u128", "int", "uint", "rune", "f32", "f64", "voidptr",
+    "byteptr", "charptr", "byte", "char", "isize", "usize", "float_literal",
+    "int_literal", "thread", "array", "map", "IError", "Error", NULL
+  };
+  for (int i = 0; names[i]; i++)
+    if (s == names[i])
+      return true;
+  return false;
+}
+
 std::string
 expr_to_string (Expr *e)
 {

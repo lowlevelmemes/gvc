@@ -492,6 +492,7 @@ Expr *parse_expr_string (const std::string &text, location_t loc);
 /* Debug dump.  */
 void dump_file_unit (FileUnit *fu, FILE *out);
 std::string expr_to_string (Expr *e);
+bool is_builtin_type_name (const std::string &s);
 std::string typeref_to_string (TypeRef *t);
 
 /* Helpers to build nodes.  */

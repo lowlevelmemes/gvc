@@ -1200,27 +1200,141 @@ static void collect_addr_taken_expr (Expr *e, std::set<std::string> &out);
 static void
 collect_addr_taken_block (Block *b, std::set<std::string> &out);
 
-/* The variable whose element or field V, `&a[i]` or `&a.f`, maybe in
-   unsafe code, refers to, or null; or the variable of a sum that V,
-   `&(a as T)`, refers to the value of, or a part of it.  */
+/* Whether the call E looks like a conversion, of one value to a type that
+   is named by its callee.  */
+
+static bool
+conversion_like_p (Expr *e)
+{
+  if (e->kind != E_CALL || e->args.size () != 1 || !e->a)
+    return false;
+  Expr *c = strip_parens (e->a);
+  if (c->kind == E_TYPE)
+    return true;
+  if (c->kind != E_IDENT && c->kind != E_SELECTOR)
+    return false;
+  return (c->kind == E_IDENT && is_builtin_type_name (c->name))
+	 || (!c->name.empty () && ISUPPER (c->name[0]));
+}
+
+/* What is left of the place X without its selectors and indexes, which are
+   added in front of PATH: "\x02.f" for a field F, "\x02[" for an element,
+   "\x02?" for the value of a sum.  */
 
 static Expr *
-part_address_root (Expr *v)
+strip_place (Expr *x, std::string &path)
 {
-  while (v && (v->kind == E_PAREN
+  while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
+	       || x->kind == E_PAREN || x->kind == E_AS))
+    {
+      if (x->kind == E_INDEX)
+	path = "\x02[" + path;
+      else if (x->kind == E_SELECTOR)
+	path = "\x02." + x->name + path;
+      else if (x->kind == E_AS)
+	path = "\x02?" + path;
+      x = x->a;
+    }
+  return x;
+}
+
+/* The variable whose element or field V, `&a[i]` or `&a.f`, maybe in
+   unsafe code, refers to, or null; or the variable of a sum that V,
+   `&(a as T)`, refers to the value of, or a part of it.  Also where V
+   casts the address to an integer or the like, which, as V's
+   documentation has it, keeps the storage.  With PATH, which part.  */
+
+static Expr *
+part_address_root (Expr *v, std::string *path = nullptr)
+{
+  while (v && (v->kind == E_PAREN || conversion_like_p (v)
 	       || (v->kind == E_UNSAFE && v->block
 		   && v->block->stmts.size () == 1
 		   && v->block->stmts[0]->kind == S_EXPR)))
-    v = v->kind == E_PAREN ? v->a : v->block->stmts[0]->expr;
+    v = v->kind == E_PAREN ? v->a : v->kind == E_CALL ? v->args[0]
+	: v->block->stmts[0]->expr;
   if (!v || v->kind != E_PREFIX || v->op != T_AMP || !v->a)
     return nullptr;
   Expr *x = strip_parens (v->a);
   if (x->kind != E_INDEX && x->kind != E_SELECTOR && x->kind != E_AS)
     return nullptr;
-  while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
-	       || x->kind == E_PAREN || x->kind == E_AS))
-    x = x->a;
+  std::string p;
+  x = strip_place (x, p);
+  if (path)
+    *path = p;
   return x && x->kind == E_IDENT && x->targs.empty () ? x : nullptr;
+}
+
+/* The entry for the part PATH of the variable NAME among the names of
+   those that live on the heap (see is_heap_local).  */
+
+static std::string
+part_entry (const std::string &name, const std::string &path)
+{
+  return "\x01part " + name + path;
+}
+
+/* Whether OUT, names of variables that live on the heap, has NAME, or a part
+   of it.  */
+
+static bool
+mentions_heap_name (const std::set<std::string> &out, const std::string &name)
+{
+  if (out.count (name))
+    return true;
+  std::string p = part_entry (name, "\x02");
+  auto it = out.lower_bound (p);
+  return it != out.end () && it->compare (0, p.size (), p) == 0;
+}
+
+/* Whether the part PATH (see strip_place) of a variable of type T is in the
+   storage of the variable, rather than in a buffer or an object that it
+   refers to.  */
+
+static bool
+part_in_storage (VType *t, const std::string &path)
+{
+  size_t i = 0;
+  while (i < path.size ())
+    {
+      size_t e = path.find ('\x02', i + 1);
+      std::string c = path.substr (i + 1, e == std::string::npos ? e
+					   : e - i - 1);
+      i = e == std::string::npos ? path.size () : e;
+      VType *u = t ? unalias (t) : nullptr;
+      if (!u || c.empty ())
+	return true;
+      if (u->kind == TK_PTR)
+	return false;
+      if (c[0] == '[')
+	{
+	  if (u->kind == TK_ARRAY || u->kind == TK_MAP || u->kind == TK_STRING)
+	    return false;
+	  if (u->kind != TK_FIXED)
+	    return true;
+	  t = u->elem;
+	}
+      else if (c[0] == '.' && u->kind == TK_STRUCT)
+	{
+	  std::function<VType *(VType *, int)> field
+	    = [&] (VType *s, int depth) -> VType * {
+		resolve_struct (s);
+		for (auto &fi : s->st->fields)
+		  if (fi.name == c.substr (1))
+		    return fi.type;
+		for (auto &fi : s->st->fields)
+		  if (fi.is_embed && depth < 8
+		      && unalias (fi.type)->kind == TK_STRUCT)
+		    if (VType *f = field (unalias (fi.type), depth + 1))
+		      return f;
+		return nullptr;
+	      };
+	  t = field (u, 0);
+	}
+      else
+	return true;
+    }
+  return true;
 }
 
 /* As with the official compiler, a variable an address into which is
@@ -1232,9 +1346,10 @@ note_stored_part (Expr *v, std::set<std::string> &out)
 {
   if (!v)
     return;
-  if (Expr *r = part_address_root (v))
+  std::string path;
+  if (Expr *r = part_address_root (v, &path))
     {
-      out.insert (r->name);
+      out.insert (part_entry (r->name, path));
       return;
     }
   /* What the last statements of blocks and branches give.  */
@@ -1297,7 +1412,8 @@ collect_addr_taken_stmt (Stmt *s, std::set<std::string> &out)
      address is taken, what A is a part of lives on the heap, if the
      elements are in it (see is_heap_local).  */
   if (s->kind == S_FOR_IN && s->val_mut
-      && (out.count (s->val_var) || out.count ("\x01in " + s->val_var)))
+      && (mentions_heap_name (out, s->val_var)
+	  || out.count ("\x01in " + s->val_var)))
     {
       Expr *x = s->expr;
       while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
@@ -1795,8 +1911,11 @@ collect_part_aliases (Block *b,
 	{
 	  Expr *l = strip_parens (s->lhs[i]);
 	  if (l->kind == E_IDENT)
-	    if (Expr *r = part_address_root (s->rhs[i]))
-	      out[l->name].insert (r->name);
+	    {
+	      std::string path;
+	      if (Expr *r = part_address_root (s->rhs[i], &path))
+		out[l->name].insert (part_entry (r->name, path));
+	    }
 	}
     for (auto *e : s->lhs)
       ex (e);
@@ -2599,6 +2718,7 @@ struct BorrowSite
      an array parameter, by keeping a copy of the array.  */
   std::vector<FnInfo *> whole_cands;
   int idx = 0;			/* The argument, -1 for the receiver.  */
+  std::string path;		/* Which part of the local (strip_place).  */
   bool direct = false;		/* The local itself, not a part of it.  */
   bool elem = false;		/* An element of it.  */
 };
@@ -2639,6 +2759,8 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
     while (e && e->kind == E_PAREN)
       e = e->a;
     b.direct = e && e->kind == E_IDENT;
+    b.path.clear ();
+    strip_place (e, b.path);
     while (e && (e->kind == E_PAREN || e->kind == E_SELECTOR
 		 || e->kind == E_INDEX))
       {
@@ -2857,6 +2979,9 @@ static bool
 borrow_applies (const BorrowSite &b, VType *t)
 {
   VType *u = unalias (t);
+  /* Not one to what the local refers to.  */
+  if (!b.direct && !part_in_storage (t, b.path))
+    return false;
   if (!b.whole_cands.empty ())
     {
       /* The elements of a fixed array, or of one in the local, that an
@@ -3001,6 +3126,18 @@ is_heap_local (const std::string &name, VType *t)
 {
   if (heap_locals && heap_locals->count (name))
     return true;
+  /* Of the parts whose addresses escape, as V's documentation has it, those
+     that are in the variable.  */
+  if (heap_locals)
+    {
+      std::string p = part_entry (name, "");
+      for (auto it = heap_locals->lower_bound (p + "\x02");
+	   it != heap_locals->end () && it->compare (0, p.size (), p) == 0;
+	   ++it)
+	if ((*it)[p.size ()] == '\x02'
+	    && part_in_storage (t, it->substr (p.size ())))
+	  return true;
+    }
   if (t && heap_locals && heap_locals->count ("\x01in " + name)
       && (unalias (t)->kind == TK_FIXED || unalias (t)->kind == TK_STRUCT))
     return true;
@@ -6212,7 +6349,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  /* What a call gives lives on the heap too where the address of an
 	     element is taken.  */
 	  if (need_lvalue && s->val_mut && !coll.lvalue && heap_locals
-	      && (heap_locals->count (s->val_var)
+	      && (mentions_heap_name (*heap_locals, s->val_var)
 		  || heap_locals->count ("\x01in " + s->val_var)))
 	    base = heap_box (fc, coll).t;
 	  else if (need_lvalue)
