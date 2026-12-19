@@ -3463,6 +3463,27 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
     }
 }
 
+static bool lower_shared_map_stmt (FnCtx &fc, Stmt *s);
+
+/* Whether S, the last statement of a block, changes a place rather than
+   giving the block a value: `x++`, `x--` and appending to an array.  */
+
+static bool
+changes_place_p (FnCtx &fc, Stmt *s)
+{
+  Expr *e = s->expr;
+  if (!e || s->kind != S_EXPR)
+    return false;
+  if (e->kind == E_POSTFIX || e->kind == E_CALL)
+    return true;
+  if (e->kind != E_INFIX || e->op != T_SHL)
+    return false;
+  VType *t = expr_type_quiet (fc, e->a);
+  while (t && unalias (t)->kind == TK_PTR)
+    t = unalias (t)->elem;
+  return t && unalias (t)->kind == TK_ARRAY;
+}
+
 /* Lower a block whose last expression statement is its value.  */
 
 Value
@@ -3579,6 +3600,9 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
     v = lower_if (fc, e, expected, false);
   else if (e->kind == E_MATCH)
     v = lower_match (fc, e, expected, false);
+  /* One that locks the shared map or array that it changes by itself.  */
+  else if (changes_place_p (fc, last) && lower_shared_map_stmt (fc, last))
+    v = result;
   else
     v = lower_expr (fc, e, expected);
   if (push_scope)
