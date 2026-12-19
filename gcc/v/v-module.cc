@@ -2689,12 +2689,18 @@ resolve_struct (VType *t)
   t->st->resolving = false;
 }
 
+/* The enum whose values resolve_enum computes, whose earlier values
+   `.name` names in the later ones.  */
+static VType *enum_resolving;
+
 void
 resolve_enum (VType *t)
 {
   if (t->kind != TK_ENUM || t->en->resolved)
     return;
   t->en->resolved = true;
+  VType *saved_resolving = enum_resolving;
+  enum_resolving = t;
   EnumDecl *ed = static_cast<EnumDecl *> (t->decl);
   TypeCtx ctx;
   ctx.mod = t->mod;
@@ -2705,6 +2711,37 @@ resolve_enum (VType *t)
     {
       auto &f = ed->fields[i];
       long long v = next;
+      /* As with the official compiler, a value of an enum, `Enum.name`,
+	 is no integer there, unlike `.name` and `int(Enum.name)`.  */
+      std::function<Expr *(Expr *)> enum_operand = [&] (Expr *x) -> Expr * {
+	if (!x)
+	  return nullptr;
+	if (x->kind == E_PAREN)
+	  return enum_operand (x->a);
+	if (x->kind == E_PREFIX)
+	  return enum_operand (x->a);
+	if (x->kind == E_INFIX)
+	  {
+	    Expr *l = enum_operand (x->a);
+	    return l ? l : enum_operand (x->b);
+	  }
+	if (x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT)
+	  {
+	    VType *et = lookup_type_name ("", x->a->name, ctx, x->loc, true);
+	    if (et && et->kind == TK_ENUM)
+	      return x;
+	  }
+	return nullptr;
+      };
+      if (f.value)
+	if (Expr *x = enum_operand (f.value))
+	  {
+	    error_at (x->loc, "the value of a field of an enum must be an "
+		      "integer, not a value of %qs; use %<.%s%> or "
+		      "%<int(%s)%>", x->a->name.c_str (), x->name.c_str (),
+		      expr_to_string (x).c_str ());
+	    f.value = nullptr;
+	  }
       if (f.value)
 	{
 	  bool ok = true;
@@ -2726,6 +2763,7 @@ resolve_enum (VType *t)
       t->en->names.push_back (f.name);
       t->en->attrs.push_back (&f.attrs);
     }
+  enum_resolving = saved_resolving;
 }
 
 static void
@@ -3269,6 +3307,15 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 	*ok = false;
 	return 0;
       }
+    case E_ENUM_VAL:
+      /* `.name` of an earlier value of the enum whose values these are,
+	 as with the official compiler.  */
+      if (enum_resolving)
+	for (size_t i = 0; i < enum_resolving->en->names.size (); i++)
+	  if (enum_resolving->en->names[i] == e->name)
+	    return enum_resolving->en->values[i];
+      *ok = false;
+      return 0;
     case E_SELECTOR:
       {
 	/* mod.const or Enum.value or C.CONST.  */
