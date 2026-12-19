@@ -1351,14 +1351,17 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       if (view)
 	fc.slice_view = true;
       /* A smart cast of what is passed to a parameter of its declared
-	 type is not taken: the parameter gets the whole value, as with the
-	 official compiler, whatever it holds now.  */
+	 type, or of a reference to it, is not taken: the parameter gets the
+	 whole value, as with the official compiler, whatever it holds
+	 now.  */
       std::string apath;
       const SmartCast *asc = expr_path (sa, apath) ? fc.find_cast (apath)
 			     : nullptr;
       std::string saved_uncast_arg = fc.uncast_path;
-      if (asc && asc->from && unalias (asc->from) == unalias (pt)
-	  && (unalias (pt)->kind == TK_SUM || unalias (pt)->kind == TK_IFACE))
+      VType *wt = unalias (pt)->kind == TK_PTR && unalias (pt)->elem
+		  ? unalias (unalias (pt)->elem) : unalias (pt);
+      if (asc && asc->from && unalias (asc->from) == wt
+	  && (wt->kind == TK_SUM || wt->kind == TK_IFACE))
 	fc.uncast_path = apath;
       fc.fn_lit_arg = sa->kind == E_FN_LIT;
       Expr *saved_fva = fc.fn_value_arg;
