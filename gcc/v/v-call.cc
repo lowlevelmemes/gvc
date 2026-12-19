@@ -1487,7 +1487,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    }
 	  /* Unsafe code may let a function change an immutable field, as with
 	     the official compiler, as it may assign to it.  */
-	  if (!v.is_mut && !f->is_c && !(fc.unsafe_depth > 0 && v.imm_field))
+	  if (!v.is_mut && !f->is_c
+	      && !(fc.unsafe_depth > 0
+		   && strip_parens (a)->kind == E_SELECTOR))
 	    error_at (a->loc, "%qs is immutable, it cannot be passed as a "
 			      "%<mut%> argument", expr_to_string (a).c_str ());
 	  if (unalias (v.type) != unalias (pt) && !type_has_generic (pt))
