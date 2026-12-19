@@ -6614,6 +6614,34 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
       return to_iface (fc, v, to, loc);
     case TK_OPTION:
     case TK_RESULT:
+      /* ?&T(o) of an option O of T: an option of a reference to a copy of
+	 what O holds, or none, as with the official compiler.  */
+      if (ut->kind == TK_OPTION && uf->kind == TK_OPTION && ut->elem
+	  && uf->elem && unalias (ut->elem)->kind == TK_PTR
+	  && unalias (ut->elem)->elem
+	  && alike_under_aliases (unalias (ut->elem)->elem, uf->elem))
+	{
+	  tree o = save_to_tmp (fc, v.t);
+	  tree res = fc.tmp (gt);
+	  fc.push_stmts ();
+	  Value box = heap_box (fc, Value (opt_data (o), uf->elem));
+	  Value w = box.ok ()
+		    ? wrap_option (fc, Value (fold_convert (gcc_type (ut->elem),
+							     box.t),
+					      ut->elem), to, loc)
+		    : box;
+	  if (w.ok ())
+	    fc.add (build2 (MODIFY_EXPR, gt, res, w.t));
+	  tree some = fc.pop_stmts ();
+	  if (!w.ok ())
+	    return error_value ();
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+				  build_int_cst (TREE_TYPE (opt_state (o)), 0)),
+			  some, build2 (MODIFY_EXPR, gt, res,
+					option_none (to).t)));
+	  return Value (res, to);
+	}
       return convert_to (fc, v, to, loc);
     default:
       break;
