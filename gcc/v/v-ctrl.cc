@@ -1983,6 +1983,12 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	      || fc.fn->name == "testsuite_begin"
 	      || fc.fn->name == "testsuite_end"))
 	in_main = true;
+      /* As with the official compiler, a field of a reflection loop,
+	 `obj.$(field.name)?`, propagates out of any function, panicking
+	 where none is to propagate to, as out of main.  */
+      if (strip_parens (x)->kind == E_COMPTIME_SELECTOR
+	  && t->kind == TK_OPTION)
+	in_main = true;
       const char *fname = fc.fn ? fc.fn->name.c_str () : "";
       if (!in_main && t->kind == TK_OPTION && ret->kind != TK_OPTION)
 	{
