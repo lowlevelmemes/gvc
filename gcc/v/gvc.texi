@@ -310,8 +310,12 @@ gives; @code{type_name()} leaves out the modules of types; @code{$if T
 negative index; an integer is divided by one of the other sign as if
 neither had a sign, where the left one has none; the float that a
 branch of an @code{if} gives is cut to the integer that the first one
-gives; and a @code{mut} method of an element of an array or a map that is
-taken as a value refers to the element.
+gives; a @code{mut} method of an element of an array or a map that is
+taken as a value refers to the element; and arithmetic on two values of
+an alias, whose type is the alias, has the type that the alias names in
+@code{typeof}, as a type argument and in a cast to a sum type or an
+interface, while other arithmetic on a variable of the alias, whose type
+is the one that the alias names, prints as the alias does.
 
 The locals to which the official compiler leaves references dangling
 still live on the heap, as what programs with such references do is

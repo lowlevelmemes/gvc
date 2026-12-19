@@ -906,6 +906,13 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       && unalias (res.type)->kind == TK_INT)
     v = Value (fold_build1 (FIX_TRUNC_EXPR, gcc_type (res.type),
 			    default_literal (v).t), res.type);
+  /* As with the official compiler, a branch that gives an alias makes it
+     the type of the ones before it that give the type that it names.  */
+  if (!expected && v.type->kind == TK_ALIAS && res.type->kind != TK_ALIAS
+      && unalias (v.type) == res.type
+      && (res.type->kind == TK_INT || res.type->kind == TK_FLOAT
+	  || res.type->kind == TK_STRING))
+    res.type = v.type;
   /* As with the official compiler, as where a value is assigned: a
      fixed array where an array is expected is a copy of its elements.  */
   v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION,

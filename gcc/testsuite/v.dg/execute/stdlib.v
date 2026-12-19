@@ -68,7 +68,7 @@ fn main() {
 	println(strconv.format_uint(35, 36))
 	println(strconv.f64_to_str(999984.0, 1))
 	// time
-	d := 1500 * time.millisecond
+	d := time.Duration(1500 * time.millisecond)
 	println(d)
 	println(d.seconds())
 	println(time.Duration(90 * time.second))

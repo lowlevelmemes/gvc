@@ -2652,7 +2652,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  if (f->variadic && i + 1 == ps.size ()
 		      && args[i]->kind != E_SPREAD)
 		    pt = unalias (pt)->elem;
-		  VType *at = v.type;
+		  VType *at = issue_arith_type (a, v.type);
 		  /* nil is a voidptr, as with the official compiler.  */
 		  if (pt->kind == TK_GENERIC && unalias (at)->kind == TK_NIL)
 		    at = bt.voidptr;

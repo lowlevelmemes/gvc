@@ -145,6 +145,11 @@ official compiler leaves some of those references dangling.
 - Arithmetic promotes an integer only to a type that holds all its
   values, as V's documentation has it, so `u64 * i64` needs a cast, where
   the official compiler takes the type of the wider or the left operand.
+- Arithmetic on two values of an alias gives the alias, and that of one
+  with other numbers the type that it names, wherever the result goes; the
+  official compiler has it so for variables, but prints `a * 2` as the
+  alias and takes `a + b` for the other type in `typeof` and as a type
+  argument.
 - A union prints without its members, which the official compiler reads
   all of, whichever holds the value.
 - A `?&T` that is `none` prints as `&Option(none)`, as it does in a

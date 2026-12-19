@@ -1,0 +1,20 @@
+Meters int int int int
+int Deep int i64
+9m 9 14 21 -4 1 0m 7 15
+Meters Meters Meters int i64 int Meters int
+28m 28m 0m 2 56 49 49m 10
+Ratio Ratio Ratio f64 f64 f64 Ratio Ratio
+rune Letter
+int Meters Meters
+18m
+Meters
+Meters int 6m 6
+true
+true
+18m
+[]int [7, 14, 21]
+14m
+6m
+14m
+14m
+6m

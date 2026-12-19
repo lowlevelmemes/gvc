@@ -693,7 +693,60 @@ mixed_int_type (VType *a, VType *b)
 	   : t->bits == 16 ? 2 : t->bits == 32 ? 4 : 5;
   };
   int ra = rank (ua), rb = rank (ub);
-  return !ra || !rb ? nullptr : rb > ra ? b : a;
+  return !ra || !rb ? nullptr : rb > ra ? ub : ua;
+}
+
+/* The type of arithmetic on A and B, whose common type is CT, as with the
+   official compiler: that of two values of an alias is the alias, as is
+   that of a float's alias with an integer on its right or an untyped one
+   on its left, and any other is the type that the alias names.  */
+
+static VType *
+arith_type (const Value &a, const Value &b, VType *ct)
+{
+  VType *u = unalias (ct);
+  if (ct == u || a.type == b.type
+      || (u->kind != TK_INT && u->kind != TK_FLOAT))
+    return ct;
+  if (u->kind == TK_FLOAT)
+    {
+      const Value &o = ct == a.type ? b : a;
+      VType *ot = unalias (o.type);
+      if (ot->kind == TK_INT_LIT
+	  || (ot->kind == TK_INT
+	      && (ct == a.type
+		  || (ot == bt.int_ && TREE_CODE (o.t) == INTEGER_CST))))
+	return ct;
+    }
+  return u;
+}
+
+/* Whether X is an operation on numbers: the official compiler leaves the
+   alias out of the type that it gives some uses of one.  Only one of two
+   operands if INFIX.  */
+
+static bool
+arith_on_alias_p (Expr *x, bool infix)
+{
+  if (x->kind == E_INFIX)
+    return x->op == T_PLUS || x->op == T_MINUS || x->op == T_STAR
+	   || x->op == T_SLASH || x->op == T_PERCENT || x->op == T_AMP
+	   || x->op == T_PIPE || x->op == T_CARET
+	   || (!infix && (x->op == T_SHL || x->op == T_SHR));
+  return !infix && (x->kind == E_PREFIX || x->kind == E_PAREN);
+}
+
+/* The type that the official compiler has for X, of type T, in typeof, as
+   the value of a cast to a sum or an interface and as a type argument.  */
+
+VType *
+issue_arith_type (Expr *x, VType *t)
+{
+  if (!flag_v_issue_compatible || !x || !t || t->kind != TK_ALIAS
+      || !arith_on_alias_p (x, false))
+    return t;
+  VType *u = unalias (t);
+  return u->kind == TK_INT || u->kind == TK_FLOAT ? u : t;
 }
 
 VType *
@@ -1247,6 +1300,33 @@ Value
 lower_print_operand (FnCtx &fc, Expr *e)
 {
   std::string p;
+  /* The official compiler prints arithmetic that gives the type that an
+     alias names as that alias, where the left operand is a variable or a
+     field of it, and as signed where that one is.  */
+  Expr *x = strip_parens (e);
+  if (flag_v_issue_compatible && arith_on_alias_p (x, true))
+    {
+      Value v = lower_expr (fc, e);
+      Expr *l = strip_parens (x->a), *root = l;
+      while (root->kind == E_SELECTOR && root->a)
+	root = strip_parens (root->a);
+      if (!v.ok () || v.type->kind == TK_ALIAS || root->kind != E_IDENT
+	  || !fc.lookup_var (root->name))
+	return v;
+      VType *lt = expr_type_quiet (fc, l);
+      if (!lt || lt->kind != TK_ALIAS)
+	return v;
+      VType *lu = unalias (lt);
+      if (lu == v.type)
+	return Value (v.t, lt);
+      if (lu->kind == TK_INT && lu->is_signed && v.type->kind == TK_INT
+	  && !v.type->is_signed && v.type->bits <= 64)
+	return Value (fold_convert (gcc_type (bt.i64),
+				    fold_convert (signed_type_for
+						  (TREE_TYPE (v.t)), v.t)),
+		      bt.i64);
+      return v;
+    }
   if (!expr_path (e, p) || !fc.find_cast (p))
     return lower_expr (fc, e);
   VType *declared = nullptr;
@@ -4562,7 +4642,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	      && strip_parens (a->a)->kind == E_STRUCT_INIT)
 	    t = unalias (t);
 	  if (v.ok ())
-	    t = typeof_narrowed (fc, a->a, t);
+	    t = issue_arith_type (a->a, typeof_narrowed (fc, a->a, t));
 	}
       if (is_error (t))
 	return error_value ();
@@ -5076,8 +5156,24 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       if (!want && generic_operand (e->b))
 	want = bt.int_;
     }
+  /* In arithmetic, a literal is not of the alias that the type of the other
+     operand is, as that of two values of the alias is the alias (see
+     arith_type).  */
+  bool arith = e->op == T_PLUS || e->op == T_MINUS || e->op == T_STAR
+	       || e->op == T_SLASH || e->op == T_PERCENT || e->op == T_AMP
+	       || e->op == T_PIPE || e->op == T_CARET || e->op == T_POW;
+  auto number_alias = [&] (VType *t) {
+    return arith && t && t->kind == TK_ALIAS
+	   && (unalias (t)->kind == TK_INT || unalias (t)->kind == TK_FLOAT);
+  };
+  if (number_alias (want))
+    {
+      VType *lt = expr_type_quiet (fc, e->b);
+      want = lt && (lt->kind == TK_INT_LIT || lt->kind == TK_FLOAT_LIT)
+	     ? nullptr : unalias (want);
+    }
   b = lower_expr (fc, e->b, want);
-  if (a.ok ()
+  if (a.ok () && b.ok () && !number_alias (b.type)
       && (a.type->kind == TK_INT_LIT || a.type->kind == TK_FLOAT_LIT)
       && b.ok ()
       && b.type->kind != TK_INT_LIT && b.type->kind != TK_FLOAT_LIT
@@ -7005,7 +7101,7 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     }
   /* The result has the type that the official compiler gives it, and a
      quotient or a remainder is computed without a sign where that type and
-     the left operand have none.  */
+     the left operand have none, but for that of a u64 by an i64.  */
   if (VType *mt = flag_v_issue_compatible
 		  && (op == T_PLUS || op == T_MINUS || op == T_STAR
 		      || op == T_SLASH || op == T_PERCENT || op == T_AMP
@@ -7015,7 +7111,7 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
       VType *calc = mt;
       if (op == T_SLASH || op == T_PERCENT)
 	calc = TYPE_UNSIGNED (gcc_type (mt)) && TYPE_UNSIGNED (gcc_type (ta))
-	       ? bt.u64 : bt.i64;
+	       && !(ta == bt.u64 && tb == bt.i64) ? bt.u64 : bt.i64;
       Value r = build_binop (fc, op,
 			     Value (fold_convert (gcc_type (calc), a.t), calc),
 			     Value (fold_convert (gcc_type (calc), b.t), calc),
@@ -7029,6 +7125,7 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 		b.type->name.c_str ());
       return error_value ();
     }
+  ct = arith_type (a, b, ct);
   /* Two untyped literals: fold in a wide type and stay untyped.  */
   bool lit = ct->kind == TK_INT_LIT || ct->kind == TK_FLOAT_LIT;
   VType *calc = ct;
@@ -7865,6 +7962,8 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 				NULL_TREE), to);
 	}
     }
+  if (v.ok () && (ut->kind == TK_SUM || ut->kind == TK_IFACE))
+    v.type = issue_arith_type (arg, v.type);
   return cast_value (fc, to, v, arg, loc);
 }
 
@@ -9447,7 +9546,7 @@ lower_typeof (FnCtx &fc, Expr *e)
 	  && strip_parens (e->a)->kind == E_STRUCT_INIT)
 	t = unalias (t);
       if (v.ok ())
-	t = typeof_narrowed (fc, e->a, t);
+	t = issue_arith_type (e->a, typeof_narrowed (fc, e->a, t));
     }
   if (is_error (t))
     return error_value ();

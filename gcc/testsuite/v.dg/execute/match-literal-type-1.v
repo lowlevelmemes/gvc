@@ -1,7 +1,8 @@
 // As with the official compiler, a match whose first branch gives an
 // integer literal has the type of the first later branch that gives
 // something else, if that is a builtin integer of 32 bits or more, and
-// is an int otherwise.
+// is an int otherwise.  An alias of int is the type too, though typeof says
+// int there with the official compiler.
 enum Key {
 	a
 	b
@@ -56,4 +57,4 @@ fn main() {
 }
 
 // { dg-do run }
-// { dg-output "i32 i64 int rune(\r\n|\n|\r)u32 int f64 int(\r\n|\n|\r)7 5 9 x 9 4 7\\.0 7" }
+// { dg-output "i32 i64 int rune(\r\n|\n|\r)u32 MyInt f64 int(\r\n|\n|\r)7 5 9 x 9 4 7\\.0 7" }

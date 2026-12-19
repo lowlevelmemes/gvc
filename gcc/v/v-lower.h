@@ -685,6 +685,7 @@ tree iface_holds_type (tree ti, VType *ct);
    one narrowed from an alias of a sum that declares str(), itself or
    through an alias, or of a shared variable, prints whole.  */
 Value lower_print_operand (FnCtx &fc, Expr *e);
+VType *issue_arith_type (Expr *x, VType *t);
 bool iface_narrowed_p (FnCtx &fc, Expr *x);
 tree itab_decl (VType *concrete, VType *iface, bool of_ref = false);
 tree itab_of_ref (tree itab);
