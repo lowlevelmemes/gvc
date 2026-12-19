@@ -8201,6 +8201,12 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     case E_LAMBDA:
       if (expected && unalias (expected)->kind == TK_FN)
 	r = lower_lambda_as_fn (fc, e, unalias (expected));
+      /* Of the function of an option, `?fn ()`, which then holds it, as
+	 with the official compiler.  */
+      else if (expected && unalias (expected)->kind == TK_OPTION
+	       && unalias (expected)->elem
+	       && unalias (unalias (expected)->elem)->kind == TK_FN)
+	r = lower_lambda_as_fn (fc, e, unalias (unalias (expected)->elem));
       else
 	{
 	  error_at (e->loc, "lambda expressions can only be used where a "
