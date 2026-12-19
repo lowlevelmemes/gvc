@@ -5404,8 +5404,19 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   tree env = fc.tmp (ept);
   fc.add (build2 (MODIFY_EXPR, ept, env,
 		  fold_convert (ept, build_alloc (TYPE_SIZE_UNIT (env_type)))));
+  /* The capture of the variable that the closure is assigned to, which
+     is the closure itself (see self_capture).  */
+  tree self_field = NULL_TREE;
+  std::string self = fc.self_capture;
+  fc.self_capture.clear ();
   for (auto &c : caps)
     {
+      if (!self.empty () && c.name == self && !c.by_ref && !c.is_shared
+	  && unalias (c.type)->kind == TK_FN)
+	{
+	  self_field = c.field;
+	  continue;
+	}
       LocalVar *lv = fc.lookup_var (c.name);
       Value v;
       if (c.by_ref)
@@ -5431,7 +5442,17 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 			      build_simple_mem_ref (env), c.field, NULL_TREE),
 		      v.t));
     }
-  return Value (closure_tramp (fc, fnaddr, env, ft), ft);
+  Value clo (closure_tramp (fc, fnaddr, env, ft), ft);
+  if (self_field)
+    {
+      clo.t = save_to_tmp (fc, clo.t);
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (self_field),
+		      build3 (COMPONENT_REF, TREE_TYPE (self_field),
+			      build_simple_mem_ref (env), self_field,
+			      NULL_TREE),
+		      fold_convert (TREE_TYPE (self_field), clo.t)));
+    }
+  return clo;
 }
 
 /* The method NAME of OBJ as a value, of parameters PS (PM: mut), result

@@ -4713,7 +4713,14 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	      target = pre_evaluate_indexes (fc, target);
 	    }
 	  VType *lt = expr_static_type (fc, target);
+	  /* A closure assigned to a variable that it captures, `f = fn [f]
+	     ...`, captures itself, as with the official compiler.  */
+	  std::string saved_self = fc.self_capture;
+	  fc.self_capture = target->kind == E_IDENT
+			    && strip_parens (s->rhs[0])->kind == E_FN_LIT
+			    ? target->name : std::string ();
 	  Value v = lower_expr (fc, s->rhs[0], lt);
+	  fc.self_capture = saved_self;
 	  if (v.ok ())
 	    {
 	      if (late)

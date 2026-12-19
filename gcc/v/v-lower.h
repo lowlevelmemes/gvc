@@ -218,6 +218,9 @@ public:
   std::vector<LoopInfo> loops;
   std::vector<tree> vars;	/* All locals.  */
   int unsafe_depth = 0;
+  /* The variable that the closure being lowered is assigned to, which
+     it captures as itself.  */
+  std::string self_capture;
   /* What of UNSAFE_DEPTH a translated file gives its functions, for
      what still needs an unsafe block of its own there.  */
   int unsafe_auto = 0;
