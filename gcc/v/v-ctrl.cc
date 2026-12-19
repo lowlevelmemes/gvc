@@ -4733,22 +4733,26 @@ make_array_from (FnCtx &fc, VType *arr_type, const std::vector<tree> &elems)
 		arr_type);
 }
 
+/* Whether E, the initializer of the elements of an array, mentions their
+   index: `index', and with IT also `it'.  */
+
 static bool
-mentions_index (Expr *e)
+mentions_index (Expr *e, bool it)
 {
   if (!e)
     return false;
-  if (e->kind == E_IDENT && e->name == "index")
+  if (e->kind == E_IDENT && (e->name == "index" || (it && e->name == "it")))
     return true;
   if (e->kind == E_FN_LIT)
     return false;
-  if (mentions_index (e->a) || mentions_index (e->b) || mentions_index (e->c))
+  if (mentions_index (e->a, it) || mentions_index (e->b, it)
+      || mentions_index (e->c, it))
     return true;
   for (auto *x : e->args)
-    if (mentions_index (x))
+    if (mentions_index (x, it))
       return true;
   for (auto *x : e->rargs)
-    if (mentions_index (x))
+    if (mentions_index (x, it))
       return true;
   return false;
 }
@@ -5013,7 +5017,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
      references) or calls, as the official compiler does.  */
   VType *uet0 = unalias (et);
   bool per_elem = init_e
-		  && (mentions_index (init_e) || init_evaluates_each (init_e)
+		  && (mentions_index (init_e, true)
+		      || init_evaluates_each (init_e)
 		      || uet0->kind == TK_ARRAY || uet0->kind == TK_MAP
 		      || uet0->kind == TK_CHAN
 		      || (uet0->kind == TK_STRUCT && type_contains_pointers (et)));
@@ -5037,8 +5042,11 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 		      build1 (GOTO_EXPR, void_type_node, brk),
 		      build_empty_stmt (e->loc)));
       fc.push_scope ();
+      /* As with the official compiler, `it' is the index too, though not
+	 in the initializers of fixed arrays.  */
       if (init_e)
-	fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
+	for (const char *n : { "index", "it" })
+	  fc.declare (n, bt.int_, idx, false, e->loc)->implicit = true;
       Value v = init_e ? lower_expr (fc, init_e, et)
 			: element_default (fc, et, e->loc);
       fc.pop_scope ();
