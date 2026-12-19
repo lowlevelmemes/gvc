@@ -161,6 +161,9 @@ struct VType
   VType *ret = nullptr;
   bool variadic = false;	/* Last parameter is ...T (an array).  */
   bool c_variadic = false;
+  /* The type argument `atomic fn (...) ...', an alias of the function type
+     that conditions on types tell from it.  */
+  bool atomic_arg = false;
   /* The names of the parameters of the first function literal that has
      the type.  */
   std::vector<std::string> param_names;
@@ -433,6 +436,7 @@ struct TypeCtx
 
 /* The type that `typeof(E)`, written as a type at LOC, names in FC.  */
 VType *typeof_type (FnCtx &fc, Expr *e, location_t loc);
+VType *type_argument (FnCtx &fc, TypeRef *t);
 
 VType *resolve_type (TypeRef *t, const TypeCtx &ctx);
 VType *lookup_type_name (const std::string &mod_alias,

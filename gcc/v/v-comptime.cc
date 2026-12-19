@@ -259,6 +259,8 @@ type_matches (VType *t, TypeRef *tr, FnCtx &fc)
     return false;
   if (want == t)
     return true;
+  if (t->atomic_arg)
+    return false;
   /* Function types, which V types by their signatures: an alias of one is
      any function of the signature, as with the official compiler.  */
   if (unalias (want)->kind == TK_FN && unalias (want) == unalias (t))

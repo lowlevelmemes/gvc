@@ -2099,7 +2099,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		return error_value ();
 	      }
 	  for (auto *t : call->targs)
-	    targs.push_back (fc.resolve (t));
+	    targs.push_back (type_argument (fc, t));
 	  /* The type arguments of a method's whole list, which repeats
 	     type parameters of its receiver, `pair[T, U]` of `Box[T]`, as
 	     with the official compiler: those of the receiver must be its

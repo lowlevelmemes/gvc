@@ -3267,7 +3267,8 @@ Parser::looks_like_generic_args () const
 	    }
 	  else if (!(t.kind == T_AMP || t.kind == T_LBRACKET
 		     || t.kind == T_QUESTION || t.kind == K_FN
-		     || t.kind == T_AND || t.kind == K_SHARED))
+		     || t.kind == T_AND || t.kind == K_SHARED
+		     || t.kind == K_ATOMIC))
 	    all_types = false;
 	  first = false;
 	}

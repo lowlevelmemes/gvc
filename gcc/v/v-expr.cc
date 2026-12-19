@@ -4609,6 +4609,30 @@ expr_static_type (FnCtx &fc, Expr *e)
   return v.ok () ? v.type : nullptr;
 }
 
+/* The type argument that T names.  As with the official compiler, an atomic
+   function type is another type than the function type.  */
+
+VType *
+type_argument (FnCtx &fc, TypeRef *t)
+{
+  VType *r = fc.resolve (t);
+  if (t->kind != TR_ATOMIC || is_error (r) || unalias (r)->kind != TK_FN)
+    return r;
+  static std::map<VType *, VType *> atomic_args;
+  VType *&a = atomic_args[r];
+  if (!a)
+    {
+      a = new VType ();
+      a->kind = TK_ALIAS;
+      a->elem = r;
+      a->name = "atomic " + r->name;
+      a->cname = "atomic_" + r->cname;
+      a->mod = r->mod;
+      a->atomic_arg = true;
+    }
+  return a;
+}
+
 /* The type that `typeof(E)`, written as a type at LOC, names in FC, as
    with the official compiler: that of E, which is not evaluated, an
    integer or a float literal being an int or an f64; null on errors.  */
