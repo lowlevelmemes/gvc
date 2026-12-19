@@ -1075,9 +1075,91 @@ mentions_arity (FnCtx &fc, Expr *e)
   return false;
 }
 
+/* Whether evaluating E calls or changes something.  */
+
+static bool
+calls_something (Expr *e)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_CALL || e->kind == E_POSTFIX
+      || calls_something (e->a) || calls_something (e->b)
+      || calls_something (e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (calls_something (x))
+      return true;
+  return false;
+}
+
+/* What the condition E of an `if` in a reflection loop over methods is at
+   compile time, where it compares the name of the method with a string:
+   1 or 0, or -1 if only the program can tell.  */
+
+static int
+method_name_cond (FnCtx &fc, Expr *e)
+{
+  e = strip_parens (e);
+  if (!e || e->kind != E_INFIX)
+    return -1;
+  if (e->op == T_AND || e->op == T_OR)
+    {
+      int stop = e->op == T_OR;
+      int a = method_name_cond (fc, e->a), b = method_name_cond (fc, e->b);
+      if (a == stop || (b == stop && !calls_something (e->a)))
+	return stop;
+      return a < 0 || b < 0 ? -1 : !stop;
+    }
+  if (e->op != T_EQ && e->op != T_NE)
+    return -1;
+  Expr *n = strip_parens (e->a), *o = strip_parens (e->b);
+  if (n->kind == E_STRING)
+    std::swap (n, o);
+  if (n->kind != E_SELECTOR || n->name != "name" || !n->a
+      || n->a->kind != E_IDENT || o->kind != E_STRING)
+    return -1;
+  auto it = fc.ct.find (n->a->name);
+  std::string sn, so;
+  if (it == fc.ct.end () || it->second.kind != "method"
+      || !comptime_string (fc, n, sn) || !comptime_string (fc, o, so))
+    return -1;
+  return (sn == so) == (e->op == T_EQ);
+}
+
 Value
 lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
+  /* As with the official compiler, the branches for methods of other names
+     in a reflection loop over methods are left out, with the calls in them
+     that the method cannot take.  */
+  if (!e->is_comptime && !fc.ct.empty ())
+    {
+      std::vector<IfBranch> ifs;
+      bool folded = false;
+      for (auto &br : e->ifs)
+	{
+	  int r = br.cond && !br.is_guard ? method_name_cond (fc, br.cond)
+		  : -1;
+	  folded |= r >= 0;
+	  if (r == 0)
+	    continue;
+	  ifs.push_back (br);
+	  if (r == 1)
+	    {
+	      ifs.back ().cond = nullptr;
+	      break;
+	    }
+	}
+      if (folded && ifs.empty ())
+	return Value (build_empty_stmt (e->loc), bt.void_);
+      if (folded)
+	{
+	  Expr *d = new Expr (*e);
+	  d->ifs = ifs;
+	  d->is_comptime = !ifs[0].cond;
+	  return lower_if (fc, d, expected, as_stmt);
+	}
+    }
   /* The branches of an `if` that tests the number of parameters of a
      reflected method leave out the reflected calls that it cannot take,
      as V's documentation has it.  */
