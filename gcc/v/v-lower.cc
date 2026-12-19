@@ -4017,6 +4017,61 @@ finish_recover (FnCtx &fc, tree body, VType *ret)
   return build2 (TRY_CATCH_EXPR, void_type_node, body, cond);
 }
 
+/* As with the official compiler, a function that returns a reference, or an
+   option or a result of one, returns the address of the variable, the field
+   or the element X of the type that it refers to.  RET is what it returns.
+   Of a local variable or a constant it is that of a copy.  No value where X
+   is none of these, as that of a map is not.  */
+
+static Value
+returned_place (FnCtx &fc, Expr *x, VType *ret)
+{
+  VType *p = ret ? unalias (ret) : nullptr;
+  if (p && (p->kind == TK_OPTION || p->kind == TK_RESULT) && p->elem)
+    p = unalias (p->elem);
+  Expr *sx = strip_parens (x);
+  if (!p || p->kind != TK_PTR || !p->elem || !sx
+      || (sx->kind != E_IDENT && sx->kind != E_SELECTOR
+	  && sx->kind != E_INDEX)
+      || is_slice_expr (sx))
+    return Value ();
+  VType *t = expr_type_quiet (fc, sx);
+  if (!t || unalias (t) != unalias (p->elem) || unalias (t)->kind == TK_PTR)
+    return Value ();
+  Expr *root = sx;
+  while (root && (root->kind == E_SELECTOR || root->kind == E_INDEX
+		  || root->kind == E_PAREN))
+    {
+      if (root->kind == E_INDEX)
+	{
+	  VType *bt_ = expr_type_quiet (fc, root->a);
+	  while (bt_ && unalias (bt_)->kind == TK_PTR)
+	    bt_ = unalias (bt_)->elem;
+	  if (!bt_ || (unalias (bt_)->kind != TK_ARRAY
+		       && unalias (bt_)->kind != TK_FIXED))
+	    return Value ();
+	}
+      root = root->a;
+    }
+  LocalVar *lv = root && root->kind == E_IDENT ? fc.lookup_var (root->name)
+		 : nullptr;
+  /* The name of a `mut` parameter refers to the caller's value.  */
+  if (sx == root && lv && (lv->is_mut_param || lv->captured_ref))
+    return Value ();
+  bool saved = fc.lvalue_for_read;
+  fc.lvalue_for_read = true;
+  Value v = sx == root && lv ? lower_expr (fc, sx) : lower_lvalue (fc, sx);
+  fc.lvalue_for_read = saved;
+  if (!v.ok ())
+    return v;
+  tree base = v.lvalue ? get_base_address (v.t) : NULL_TREE;
+  if ((sx == root && lv) || !base
+      || (DECL_P (base) && (TREE_READONLY (base) || !is_global_var (base))))
+    return heap_box (fc, v);
+  v_mark_addressable (v.t);
+  return Value (build_fold_addr_expr (v.t), ptr_to (v.type));
+}
+
 /* End the casts that assignments in the statements before ended, in
    scopes inside the current one.  */
 
@@ -6187,7 +6242,9 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    bool bad = false;
 	    for (size_t i = 0; i < s->rhs.size (); i++, f = DECL_CHAIN (f))
 	      {
-		Value x = lower_expr (fc, s->rhs[i], tt->elems[i]);
+		Value x = returned_place (fc, s->rhs[i], tt->elems[i]);
+		if (!x.type)
+		  x = lower_expr (fc, s->rhs[i], tt->elems[i]);
 		x = convert_to (fc, x, tt->elems[i], s->rhs[i]->loc,
 				"return value");
 		if (!x.ok ())
@@ -6208,7 +6265,9 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    fc.return_value = s->rhs[0];
 	    bool saved_rm = fc.returned_match;
 	    fc.returned_match = strip_parens (s->rhs[0])->kind == E_MATCH;
-	    v = lower_expr (fc, s->rhs[0], want);
+	    v = returned_place (fc, s->rhs[0], want);
+	    if (!v.type)
+	      v = lower_expr (fc, s->rhs[0], want);
 	    fc.returned_match = saved_rm;
 	    fc.return_value = saved_rv;
 	    if (!v.ok ())
