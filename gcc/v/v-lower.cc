@@ -5971,13 +5971,46 @@ lower_for_in (FnCtx &fc, Stmt *s)
       && (unalias (ct->elem)->kind == TK_ARRAY
 	  || unalias (ct->elem)->kind == TK_FIXED))
     {
-      tree o = need_lvalue ? coll.t : save_to_tmp (fc, coll.t);
+      /* As with the official compiler, each iteration over the array that
+	 an option variable holds, or a `mut a ?[]T` parameter refers to,
+	 reads the option again: a new array is the one that goes on, and
+	 none ends the loop.  */
+      tree place = NULL_TREE;
+      bool again = coll.lvalue && unalias (ct->elem)->kind == TK_ARRAY;
+      if (again)
+	{
+	  tree at = gcc_type (ct->elem), none = fc.tmp (at), cond, held;
+	  v_mark_addressable (none);
+	  fc.add (build2 (MODIFY_EXPR, at, none, zero_val (ct->elem).t));
+	  if (coll.mut_opt)
+	    {
+	      held = mut_opt_value (coll.mut_opt, coll.type);
+	      cond = build2 (NE_EXPR, boolean_type_node, held,
+			     build_zero_cst (TREE_TYPE (held)));
+	    }
+	  else
+	    {
+	      tree h = save_to_tmp (fc, addr_of (fc, coll));
+	      tree m = build_simple_mem_ref (h);
+	      held = build_fold_addr_expr (opt_data (m));
+	      cond = build2 (EQ_EXPR, boolean_type_node, opt_state (m),
+			     build_int_cst (unsigned_char_type_node, 0));
+	    }
+	  place = build3 (COND_EXPR, TREE_TYPE (held), cond, held,
+			  build_fold_addr_expr (none));
+	}
+      else if (need_lvalue && coll.mut_opt)
+	place = mut_opt_payload (fc, coll.mut_opt, coll.type);
+      tree o = need_lvalue || again ? coll.t : save_to_tmp (fc, coll.t);
       static unsigned counter;
-      std::string name = "\x01forin" + std::to_string (counter++);
+      std::string name = "\x01" "forin" + std::to_string (counter++);
       fc.push_stmts ();
       fc.push_scope ();
-      fc.declare (name, ct->elem, opt_data (o), s->val_mut,
-		  it->loc)->implicit = true;
+      LocalVar *elv = fc.declare (name, ct->elem,
+				  place ? place : opt_data (o), s->val_mut,
+				  it->loc);
+      elv->implicit = true;
+      elv->is_ref = place != NULL_TREE;
       Expr *id = new Expr ();
       id->kind = E_IDENT;
       id->name = name;
@@ -5987,10 +6020,13 @@ lower_for_in (FnCtx &fc, Stmt *s)
       lower_for_in (fc, &inner);
       fc.pop_scope ();
       tree loop = fc.pop_stmts ();
-      fc.add (build3 (COND_EXPR, void_type_node,
-		      build2 (EQ_EXPR, boolean_type_node, opt_state (o),
-			      build_int_cst (unsigned_char_type_node, 0)),
-		      loop, build_empty_stmt (s->loc)));
+      if (again)
+	fc.add (loop);
+      else
+	fc.add (build3 (COND_EXPR, void_type_node,
+			build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+				build_int_cst (unsigned_char_type_node, 0)),
+			loop, build_empty_stmt (s->loc)));
       fc.pop_scope ();
       return;
     }
@@ -6056,7 +6092,9 @@ lower_for_in (FnCtx &fc, Stmt *s)
       else
 	{
 	  elem = ct->elem;
-	  base = save_to_tmp (fc, coll.t);
+	  /* That of an option is read each time (see above).  */
+	  bool again = src->kind == E_IDENT && src->name[0] == '\x01';
+	  base = again ? coll.t : save_to_tmp (fc, coll.t);
 	  len = arr_field (base, "len");
 	}
       for_loop_frame (fc, s, top, brk, cont);
