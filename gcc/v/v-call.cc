@@ -2982,8 +2982,13 @@ lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
       VType *at = expr_type_quiet (fc, arg);
       fn_selector = at && unalias (at)->kind == TK_FN;
     }
+  /* A variable holding a function, as with the official compiler.  */
+  bool fn_var = false;
+  if (arg->kind == E_IDENT && arg->name != name)
+    if (LocalVar *lv = fc.lookup_var (arg->name))
+      fn_var = lv->type && unalias (lv->type)->kind == TK_FN;
   /* A function value or a lambda: call it with the element.  */
-  if (arg->kind == E_FN_LIT || arg->kind == E_LAMBDA || fn_selector
+  if (arg->kind == E_FN_LIT || arg->kind == E_LAMBDA || fn_selector || fn_var
       || (arg->kind == E_IDENT && !fc.lookup_var (arg->name)
 	  && find_fn_named (fc, arg->name)))
     {
