@@ -236,7 +236,9 @@ add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
 {
   if (!cond)
     return;
-  while (cond->kind == E_PAREN)
+  /* Also through _likely_ and _unlikely_, as with the official
+     compiler.  */
+  while (cond->kind == E_PAREN || cond->kind == E_LIKELY)
     cond = cond->a;
   if (cond->kind == E_INFIX && cond->op == T_AND && when)
     {
