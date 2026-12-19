@@ -294,6 +294,17 @@ __v_map_keys (void *mp)
   return a;
 }
 
+/* Call FN for each value of the map MP, to release it.  */
+
+void
+__v_drop_map (void *mp, void (*fn) (void *))
+{
+  v_map *m = (v_map *) mp;
+  for (v_int i = 0; m && i < m->used; i++)
+    if (!m->deleted[i])
+      fn (m->vals + i * m->val_size);
+}
+
 v_array
 __v_map_values (void *mp)
 {

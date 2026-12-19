@@ -276,6 +276,8 @@ struct Expr
   bool is_comptime = false;	/* $if.  */
   /* For struct init: positional fields; update base in c.  */
   bool positional = false;
+  /* Of a spawn: nothing keeps the handle of the thread.  */
+  bool discarded = false;
   /* Lock expression: lock names / rlock names.  */
   std::vector<Expr *> rargs;
 };

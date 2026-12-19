@@ -635,6 +635,7 @@ Value call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 Value call_method_value (FnCtx &fc, FnInfo *f, Value recv,
 			 std::vector<Value> args, location_t loc);
 Value lower_spawn (FnCtx &fc, Expr *e);
+void discard_threads (Expr *e);
 Value builtin_method (FnCtx &fc, Value recv, Expr *call,
 		      const std::string &name, std::vector<Expr *> &args,
 		      VType *expected, bool *handled);

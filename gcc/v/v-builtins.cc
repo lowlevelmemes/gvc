@@ -186,6 +186,9 @@ static const RtDecl rt_table[] = {
   /* Threads, locks and channels.  */
   { "__v_thread_spawn", "P:PP" },
   { "__v_thread_join", "V:P" },
+  { "__v_drop_elems", "V:PIIP" },
+  { "__v_drop_map", "V:PP" },
+  { "__v_drop_iface", "V:P" },
   { "__v_mutex_new", "P:" },
   { "__v_mutex_lock", "V:P" },
   { "__v_mutex_unlock", "V:P" },

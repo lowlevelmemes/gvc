@@ -9668,6 +9668,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       r = lower_postfix (fc, e);
       break;
     case E_INFIX:
+      /* A comparison keeps no handle.  */
+      if (e->op == T_EQ || e->op == T_NE)
+	discard_threads (e);
       {
 	if (e->op == T_AND || e->op == T_OR)
 	  {

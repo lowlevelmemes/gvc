@@ -4723,6 +4723,10 @@ lower_local_struct (FnCtx &fc, Stmt *s)
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
+  if (s->lhs.size () == s->rhs.size ())
+    for (size_t i = 0; i < s->lhs.size (); i++)
+      if (s->lhs[i]->kind == E_IDENT && s->lhs[i]->name == "_")
+	discard_threads (s->rhs[i]);
   /* C.errno, which is a macro in C, unless the program declares it.  */
   if (s->kind == S_ASSIGN && s->op == T_ASSIGN && s->lhs.size () == 1
       && s->rhs.size () == 1 && !comp.c_globals.count ("errno"))
@@ -5629,6 +5633,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
     case S_EXPR:
       {
 	Expr *e = s->expr;
+	discard_threads (e);
 	if (e->kind == E_IF)
 	  {
 	    if (e->is_comptime)

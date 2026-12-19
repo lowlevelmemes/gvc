@@ -5836,6 +5836,265 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 /* ---------------------------------------------------------------------
    spawn.  */
 
+/* Mark the threads that E starts whose handles are discarded with the value
+   of E, also inside of arrays and structs.  */
+
+void
+discard_threads (Expr *e)
+{
+  if (!e)
+    return;
+  auto last = [] (Block *b) {
+    if (b && !b->stmts.empty () && b->stmts.back ()->kind == S_EXPR)
+      discard_threads (b->stmts.back ()->expr);
+  };
+  switch (e->kind)
+    {
+    case E_SPAWN:
+      e->discarded = true;
+      break;
+    case E_PAREN: case E_DUMP: case E_PREFIX:
+      discard_threads (e->a);
+      break;
+    case E_INFIX:
+      discard_threads (e->a);
+      discard_threads (e->b);
+      break;
+    case E_ARRAY_LIT: case E_STRUCT_INIT:
+      for (Expr *a : e->args)
+	discard_threads (a);
+      break;
+    case E_UNSAFE:
+      last (e->block);
+      break;
+    case E_IF:
+      for (auto &b : e->ifs)
+	last (b.body);
+      break;
+    case E_MATCH:
+      for (auto &b : e->matches)
+	last (b.body);
+      break;
+    default:
+      break;
+    }
+}
+
+/* The method drop() of T, which releases what a value of it holds, or
+   null.  */
+
+static FnInfo *
+drop_method (VType *t)
+{
+  if (t->kind != TK_ALIAS && t->kind != TK_STRUCT && t->kind != TK_SUM
+      && t->kind != TK_ENUM)
+    return nullptr;
+  std::vector<std::string> path;
+  FnInfo *m = find_method (t, "drop", nullptr, &path);
+  if (!m || !path.empty () || (m->is_generic && !m->generic_of))
+    return nullptr;
+  resolve_fn (m);
+  return m->params.empty () && m->recv_ptr
+	 && (!m->ret || unalias (m->ret)->kind == TK_VOID) ? m : nullptr;
+}
+
+/* Whether a value of T has something to release: a method drop(), or a part
+   with one, or a thread to join.  References own nothing.  */
+
+static bool
+needs_drop (VType *t, std::set<VType *> &seen)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || is_error (u) || !seen.insert (t).second)
+    return false;
+  if (drop_method (t))
+    return true;
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      if (u->is_c || !u->st || u->st->is_union)
+	return false;
+      resolve_struct (u);
+      for (auto &f : u->st->fields)
+	if (needs_drop (f.type, seen))
+	  return true;
+      return false;
+    case TK_SUM:
+      for (VType *v : sum_variants (u))
+	if (needs_drop (v, seen))
+	  return true;
+      return false;
+    case TK_ARRAY: case TK_FIXED: case TK_OPTION: case TK_RESULT:
+      return needs_drop (u->elem, seen);
+    case TK_MAP:
+      return needs_drop (u->elem2, seen);
+    case TK_TUPLE:
+      for (VType *x : u->elems)
+	if (needs_drop (x, seen))
+	  return true;
+      return false;
+    case TK_THREAD: case TK_IFACE:
+      return true;
+    default:
+      return false;
+    }
+}
+
+static bool
+needs_drop (VType *t)
+{
+  std::set<VType *> seen;
+  return needs_drop (t, seen);
+}
+
+/* A function that releases the value of T that its argument refers to, as
+   the official compiler does: with the method drop() of T, or else those
+   of its parts.  */
+
+static tree
+drop_fn (VType *t)
+{
+  static std::map<VType *, tree> known;
+  static int counter;
+  tree &fn = known[t];
+  if (fn)
+    return fn;
+  fn = new_function ("__v_drop_" + std::to_string (++counter),
+		     build_function_type_list (void_type_node, ptr_type_node,
+					       NULL_TREE), false, false);
+  tree decl = fn;
+  queue_job ([=] () {
+    current_function_decl = decl;
+    allocate_struct_function (decl, false);
+    tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL, get_identifier ("p"),
+			 ptr_type_node);
+    DECL_ARG_TYPE (p) = ptr_type_node;
+    DECL_CONTEXT (p) = decl;
+    DECL_ARGUMENTS (decl) = p;
+    VType *u = unalias (t);
+    tree ref = build_simple_mem_ref (fold_convert
+				       (build_pointer_type (gcc_type (t)), p));
+    tree body = alloc_stmt_list ();
+    auto add = [&] (tree s) {
+      append_to_statement_list_force (s, &body);
+    };
+    auto part = [&] (tree place, VType *pt) -> tree {
+      return build_call_expr (drop_fn (pt), 1,
+			      fold_convert (ptr_type_node,
+					    build_fold_addr_expr (place)));
+    };
+    auto when = [&] (tree cond, tree s) {
+      add (build3 (COND_EXPR, void_type_node, cond, s,
+		   build_empty_stmt (UNKNOWN_LOCATION)));
+    };
+    if (FnInfo *m = drop_method (t))
+      {
+	tree d = get_fn_decl (m);
+	tree at = TREE_VALUE (TYPE_ARG_TYPES (TREE_TYPE (d)));
+	add (build_call_expr (d, 1, fold_convert (at, p)));
+      }
+    else
+      switch (u->kind)
+	{
+	case TK_STRUCT:
+	  complete_struct (u);
+	  for (auto &f : u->st->fields)
+	    if (f.field && needs_drop (f.type))
+	      add (part (build3 (COMPONENT_REF, TREE_TYPE (f.field), ref,
+				 f.field, NULL_TREE), f.type));
+	  break;
+	case TK_SUM:
+	  {
+	    const std::vector<VType *> &vs = sum_variants (u);
+	    for (size_t i = 0; i < vs.size (); i++)
+	      if (vs[i] && needs_drop (vs[i]))
+		if (tree pl = v_sum_payload (ref, u, (int) i))
+		  when (build2 (EQ_EXPR, boolean_type_node, v_sum_tag (ref),
+				build_int_cst (unsigned_type_node, i)),
+			part (pl, vs[i]));
+	    break;
+	  }
+	case TK_ARRAY:
+	  add (build_call_n (rt ("__v_drop_elems"), 4,
+			     component (ref, "data"), component (ref, "len"),
+			     elem_size_tree (u->elem),
+			     build_fold_addr_expr (drop_fn (u->elem))));
+	  break;
+	case TK_FIXED:
+	  add (build_call_n (rt ("__v_drop_elems"), 4, p, isize_cst (u->len),
+			     elem_size_tree (u->elem),
+			     build_fold_addr_expr (drop_fn (u->elem))));
+	  break;
+	case TK_MAP:
+	  add (build_call_n (rt ("__v_drop_map"), 2,
+			     fold_convert (ptr_type_node, ref),
+			     build_fold_addr_expr (drop_fn (u->elem2))));
+	  break;
+	case TK_OPTION: case TK_RESULT:
+	  {
+	    tree st = component (ref, "state");
+	    when (build2 (EQ_EXPR, boolean_type_node, st,
+			  build_int_cst (TREE_TYPE (st), 0)),
+		  part (component (ref, "data"), u->elem));
+	    break;
+	  }
+	case TK_TUPLE:
+	  {
+	    tree f = TYPE_FIELDS (gcc_type (u));
+	    for (size_t i = 0; i < u->elems.size () && f;
+		 i++, f = DECL_CHAIN (f))
+	      if (needs_drop (u->elems[i]))
+		add (part (build3 (COMPONENT_REF, TREE_TYPE (f), ref, f,
+				   NULL_TREE), u->elems[i]));
+	    break;
+	  }
+	case TK_IFACE:
+	  add (build_call_n (rt ("__v_drop_iface"), 1, p));
+	  break;
+	case TK_THREAD:
+	  {
+	    /* Joined, and its result released: what the handle refers to
+	       starts like the context that lower_spawn makes.  */
+	    tree hdr = make_node (RECORD_TYPE);
+	    tree th = build_decl (UNKNOWN_LOCATION, FIELD_DECL,
+				  get_identifier ("th"), ptr_type_node);
+	    DECL_CONTEXT (th) = hdr;
+	    VType *rt_ = u->elem;
+	    tree res = NULL_TREE;
+	    if (rt_ && unalias (rt_)->kind != TK_VOID)
+	      {
+		res = build_decl (UNKNOWN_LOCATION, FIELD_DECL,
+				  get_identifier ("res"), gcc_type (rt_));
+		DECL_CONTEXT (res) = hdr;
+		DECL_CHAIN (th) = res;
+	      }
+	    TYPE_FIELDS (hdr) = th;
+	    layout_type (hdr);
+	    tree h = build_simple_mem_ref (fold_convert
+					     (build_pointer_type (hdr), ref));
+	    tree some = alloc_stmt_list ();
+	    append_to_statement_list_force
+	      (build_call_n (rt ("__v_thread_join"), 1,
+			     build3 (COMPONENT_REF, ptr_type_node, h, th,
+				     NULL_TREE)), &some);
+	    if (res && needs_drop (rt_))
+	      append_to_statement_list_force
+		(part (build3 (COMPONENT_REF, TREE_TYPE (res), h, res,
+			       NULL_TREE), rt_), &some);
+	    when (build2 (NE_EXPR, boolean_type_node,
+			  fold_convert (ptr_type_node, ref),
+			  null_pointer_node), some);
+	    break;
+	  }
+	default:
+	  break;
+	}
+    std::vector<tree> vars;
+    finish_function (decl, body, vars);
+  });
+  return decl;
+}
+
 Value
 lower_spawn (FnCtx &fc, Expr *e)
 {
@@ -6088,6 +6347,10 @@ lower_spawn (FnCtx &fc, Expr *e)
 					 NULL_TREE);
   tree wrapper = new_function ("__v_spawn_wrapper_" + std::to_string
 			       (++counter), wtype, false, false);
+  /* As V's documentation has it, a thread whose handle is discarded releases
+     what its function returns.  */
+  tree release = e->discarded && f_res && needs_drop (ret) ? drop_fn (ret)
+		 : NULL_TREE;
   queue_job ([=] () {
     current_function_decl = wrapper;
     allocate_struct_function (wrapper, false);
@@ -6111,6 +6374,14 @@ lower_spawn (FnCtx &fc, Expr *e)
 			 NULL_TREE), call), &body);
     else
       append_to_statement_list_force (call, &body);
+    if (release)
+      append_to_statement_list_force
+	(build_call_expr (release, 1,
+			  fold_convert (ptr_type_node, build_fold_addr_expr
+					  (build3 (COMPONENT_REF,
+						   TREE_TYPE (f_res), cr,
+						   f_res, NULL_TREE)))),
+	 &body);
     std::vector<tree> vars;
     finish_function (wrapper, body, vars);
   });

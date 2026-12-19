@@ -266,6 +266,36 @@ __v_thread_spawn (void (*fn) (void *), void *ctx)
   return t;
 }
 
+/* Call FN for each of the N elements of SIZE bytes at P, to release it.  */
+
+void
+__v_drop_elems (void *p, v_int n, v_int size, void (*fn) (void *))
+{
+  for (v_int i = 0; i < n; i++)
+    fn ((char *) p + i * size);
+}
+
+/* Release what the interface value at P holds, with the method drop() of its
+   type, if it has one.  */
+
+void
+__v_drop_iface (void *p)
+{
+  const v_iface *v = (const v_iface *) p;
+  if (!v->object || !v->itab)
+    return;
+  const v_typeinfo *t = *(const v_typeinfo *const *) v->itab;
+  for (v_int i = 0; i < t->nmethods; i++)
+    {
+      const v_method_entry *m = &t->methods[i];
+      if (m->name.len == 4 && !__builtin_memcmp (m->name.str, "drop", 4)
+	  && (m->flags & V_METHOD_MUT) && m->sig && m->sig[0] == '('
+	  && m->sig[1] == ')'
+	  && (!m->sig[2] || __builtin_strcmp (m->sig + 2, "void") == 0))
+	((void (*) (void *)) m->fn) (v->object);
+    }
+}
+
 void
 __v_thread_join (void *th)
 {
