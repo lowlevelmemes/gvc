@@ -5608,6 +5608,15 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     const char *opname = tok_kind_name (op);
     if (FnInfo *ov = operator_method (a.type, opname))
       return call_operator (fc, ov, a, b, loc);
+    /* Of references to a type whose operator takes references, as
+       `fn (a &Sum) + (b &Sum) &Sum`, as with the official compiler, for
+       which `-` of references stays their difference.  */
+    if (op != T_MINUS && ta->kind == TK_PTR && tb->kind == TK_PTR
+	&& ta->elem && tb->elem
+	&& unalias (ta->elem) == unalias (tb->elem))
+      if (FnInfo *ov = operator_method (ta->elem, opname))
+	if (ov->recv_ptr)
+	  return call_operator (fc, ov, a, b, loc);
   }
   if (op == T_SHL || op == T_SHR || op == T_USHR)
     {
