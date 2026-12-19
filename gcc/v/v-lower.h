@@ -749,7 +749,8 @@ void before_vinit_check_rt (const char *name);
 
 /* Null zero values (v-ctrl.cc).  */
 const char *null_zero_kind (VType *t);
-bool zero_struct_null_field (VType *u, std::string *field, const char **kind);
+bool zero_struct_null_field (VType *u, std::string *field, const char **kind,
+			     bool locks = false);
 
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);

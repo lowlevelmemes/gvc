@@ -145,6 +145,9 @@ official compiler leaves some of those references dangling.
 - Arithmetic promotes an integer only to a type that holds all its
   values, as V's documentation has it, so `u64 * i64` needs a cast, where
   the official compiler takes the type of the wider or the left operand.
+- A global that is an array of structs starts out with the defaults of
+  their fields, as other arrays do, where the official compiler leaves the
+  elements zero, without locks for their shared fields.
 - Arithmetic on two values of an alias gives the alias, and that of one
   with other numbers the type that it names, wherever the result goes; the
   official compiler has it so for variables, but prints `a * 2` as the
@@ -205,9 +208,6 @@ what such programs do is undefined.
 
 ## Known gaps
 
-- Zero values of structs with `shared` fields that would get no lock, from
-  `len:` without `init:` and from globals without an initialiser, are
-  refused.
 - A method of a generic interface used without type arguments, as the
   values of a `map[string]Store` of `Store[A]` and `Store[B]`, cannot be
   called where its arguments do not give the type parameters.

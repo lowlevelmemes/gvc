@@ -3921,7 +3921,7 @@ new_shared_block (FnCtx &fc, VType *sh, tree val)
 
 /* Whether the V default of T is more than its zero value: a struct
    whose fields have defaults or start out as maps or channels of their
-   own, also as the elements of fixed arrays and as the first variant of
+   own, or with a lock if shared, also as the elements of fixed arrays and as the first variant of
    a sum, which the official compiler gives these defaults.  */
 
 bool
@@ -3958,7 +3958,9 @@ type_has_defaults (VType *t, int depth)
       for (auto &f : u->st->fields)
 	{
 	  VType *ft = f.type ? unalias (f.type) : nullptr;
-	  if (f.def || (ft && (ft->kind == TK_MAP || ft->kind == TK_CHAN))
+	  if (f.def
+	      || (ft && (ft->kind == TK_MAP || ft->kind == TK_CHAN
+			 || ft->kind == TK_SHARED))
 	      || type_has_defaults (f.type, depth + 1))
 	    return true;
 	}
@@ -4947,10 +4949,12 @@ null_zero_kind (VType *t)
 /* Whether the zero value of the struct type U has a null field: a
    reference, a function or an interface without a default value, in U or
    in what it holds by value, named in *FIELD as Struct.field, of the kind
-   *KIND (see null_zero_kind).  */
+   *KIND (see null_zero_kind).  A shared field, which the default of U
+   gives a lock, counts only if LOCKS.  */
 
 bool
-zero_struct_null_field (VType *u, std::string *field, const char **kind)
+zero_struct_null_field (VType *u, std::string *field, const char **kind,
+			bool locks)
 {
   if (!u || u->kind != TK_STRUCT || u->is_c || !u->st)
     return false;
@@ -4960,6 +4964,8 @@ zero_struct_null_field (VType *u, std::string *field, const char **kind)
       if (f.def || !f.type)
 	continue;
       VType *ft = unalias (f.type);
+      if (ft->kind == TK_SHARED && !locks)
+	continue;
       while (ft->kind == TK_FIXED)
 	ft = unalias (ft->elem);
       if (const char *k = null_zero_kind (ft))
@@ -4968,7 +4974,7 @@ zero_struct_null_field (VType *u, std::string *field, const char **kind)
 	  *kind = k;
 	  return true;
 	}
-      if (zero_struct_null_field (ft, field, kind))
+      if (zero_struct_null_field (ft, field, kind, locks))
 	return true;
     }
   return false;

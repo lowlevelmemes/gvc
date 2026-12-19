@@ -9399,7 +9399,8 @@ lower_as (FnCtx &fc, Expr *e)
       const char *kind;
       VType *ue = unalias (t);
       tree none_v;
-      if (null_zero_kind (ue) || zero_struct_null_field (ue, &fld, &kind))
+      if (null_zero_kind (ue)
+	  || zero_struct_null_field (ue, &fld, &kind, true))
 	{
 	  none_v = build_panic ("an option that is none cast with `as`",
 				e->loc);

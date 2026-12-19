@@ -6902,6 +6902,26 @@ global_value (GlobalInfo *g)
   return g->var;
 }
 
+/* Whether a global of type T, a fixed array or a sum, starts out with the
+   defaults of what it holds, as variables do.  The official compiler leaves
+   them zero, so that its programs crash where they lock a shared field.  */
+
+static bool
+global_elem_defaults (VType *t)
+{
+  if (!t || (t->kind != TK_FIXED && t->kind != TK_SUM)
+      || !type_has_defaults (t))
+    return false;
+  if (!flag_v_issue_compatible)
+    return true;
+  while (t->kind == TK_FIXED)
+    t = unalias (t->elem);
+  std::string field;
+  const char *kind;
+  return zero_struct_null_field (t, &field, &kind, true)
+	 && !strcmp (kind, "shared");
+}
+
 /* Lower in FC, into *OUT, the value that initializes the global G: its
    initializer, or without one, the defaults of its fields if it is a
    struct, as T{} has them, or else its zero value.  Return false if G
@@ -6915,7 +6935,8 @@ global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
   if (gd->value
       || (ugt && ugt->kind == TK_STRUCT && !ugt->is_c && ugt->st
 	  && !ugt->st->is_noinit)
-      || (ugt && ugt->kind == TK_CHAN && ugt->elem))
+      || (ugt && ugt->kind == TK_CHAN && ugt->elem)
+      || global_elem_defaults (ugt))
     {
       Value v;
       if (gd->value)
@@ -6932,6 +6953,8 @@ global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
 	v = Value (build_call_n (rt ("__v_chan_new"), 2,
 				 elem_size_tree (ugt->elem), isize_cst (0)),
 		   g->type);
+      else if (ugt->kind != TK_STRUCT)
+	v = default_value (fc, g->type, gd->loc);
       else
 	{
 	  Expr fake;
@@ -7163,21 +7186,7 @@ emit_module_init (Module *m)
 		}
 	      else if (zero_struct_null_field (ug, &field, &kind))
 		{
-		  /* As with the official compiler, a struct gets the locks
-		     of its shared fields, as `T{}` gives them.  */
-		  if (!strcmp (kind, "shared"))
-		    {
-		      if (array)
-			{
-			  error_at (gd->loc, "global %qs needs an "
-				    "initializer: its shared field %qs would "
-				    "have no lock; %<%s{}%> gives it one",
-				    gd->name.c_str (), field.c_str (),
-				    tn.c_str ());
-			  continue;
-			}
-		    }
-		  else if (stricter_rule (gd->loc, Upstream::none,
+		  if (stricter_rule (gd->loc, Upstream::none,
 				     "global %qs needs an initializer: its %s "
 				     "field %qs would be null; initialize the "
 				     "field, with %<unsafe { nil }%> for a null "
