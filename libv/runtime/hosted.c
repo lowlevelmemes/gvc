@@ -1242,9 +1242,9 @@ signal_trampoline (int sig)
     h ((v_int) sig);
 }
 
-/* Makes the V function H the handler of SIG.  Returns the previous V
-   handler, or the previous C handler if there was none (such as SIG_DFL),
-   and sets *ERR on errors.  */
+/* Makes the V function H, or the system's SIG_DFL or SIG_IGN, the handler of
+   SIG.  Returns the previous V handler, or the previous C handler if there
+   was none (such as SIG_DFL), and sets *ERR on errors.  */
 void *
 __v_os_signal (int sig, void *h, v_int *err)
 {
@@ -1255,8 +1255,11 @@ __v_os_signal (int sig, void *h, v_int *err)
       return 0;
     }
   void *prev_v = signal_handlers[sig];
-  signal_handlers[sig] = h;
-  void (*prev) (int) = signal (sig, signal_trampoline);
+  bool plain = h == (void *) SIG_DFL || h == (void *) SIG_IGN;
+  if (!plain)
+    signal_handlers[sig] = h;
+  void (*prev) (int)
+    = signal (sig, plain ? (void (*) (int)) h : signal_trampoline);
   if (prev == SIG_ERR)
     {
       signal_handlers[sig] = prev_v;
