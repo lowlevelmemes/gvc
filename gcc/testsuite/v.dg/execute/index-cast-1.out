@@ -1,0 +1,5 @@
+seen
+a []string
+b map[string]int
+c []int
+d []string

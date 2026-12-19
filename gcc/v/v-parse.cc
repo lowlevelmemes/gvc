@@ -208,6 +208,7 @@ private:
   Expr *parse_comptime_match ();
   Expr *comptime_match_cond (Expr *subject, MatchBranch &br);
   void skip_braced ();
+  TypeRef *parse_type_arg ();
   bool keyword_call_p () const;
   bool shared_name_p () const;
   bool typed_fixed_lit_ahead ();
@@ -3277,9 +3278,29 @@ Parser::looks_like_generic_args () const
   int depth = 1, parens = 0;
   bool all_types = true;
   bool first = true;
+  bool literal = false;
   while (i < toks_.size () && depth > 0)
     {
       const Token &t = toks_[i];
+      /* As with the official compiler, a literal of a type stands for the
+	 type as a type argument, `decode[[]string{}](s)'.  */
+      if (t.kind == T_LBRACE && depth == 1 && parens == 0 && !first)
+	{
+	  for (int braces = 0; i < toks_.size () && toks_[i].kind != T_EOF;
+	       i++)
+	    if (toks_[i].kind == T_LBRACE)
+	      braces++;
+	    else if (toks_[i].kind == T_RBRACE && --braces == 0)
+	      break;
+	  literal = true;
+	  i++;
+	  continue;
+	}
+      /* A value that is cast, `seen[int(b)]', but not the results of a
+	 `thread (int, int)'.  */
+      if (depth == 1 && parens == 0 && t.kind == T_NAME && t.val != "thread"
+	  && i + 1 < toks_.size () && toks_[i + 1].kind == T_LPAREN)
+	all_types = false;
       if (depth == 1 && first)
 	{
 	  if (t.kind == T_NAME)
@@ -3338,7 +3359,8 @@ Parser::looks_like_generic_args () const
   if (!all_types || i + 1 >= toks_.size ())
     return false;
   TokKind after = toks_[i + 1].kind;
-  return (after == T_LPAREN || after == T_LBRACE || after == T_DOT)
+  return (after == T_LPAREN || ((after == T_LBRACE || after == T_DOT)
+				&& !literal))
 	 && !toks_[i + 1].nl_before;
 }
 
@@ -3808,7 +3830,7 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 		next ();
 		while (!at (T_RBRACKET) && !at (T_EOF))
 		  {
-		    s->targs.push_back (parse_type ());
+		    s->targs.push_back (parse_type_arg ());
 		    if (!accept (T_COMMA))
 		      break;
 		  }
@@ -3868,7 +3890,7 @@ Parser::parse_postfix (Expr *e, bool stop_or)
 		next ();
 		while (!at (T_RBRACKET) && !at (T_EOF))
 		  {
-		    e->targs.push_back (parse_type ());
+		    e->targs.push_back (parse_type_arg ());
 		    if (!accept (T_COMMA))
 		      break;
 		  }
@@ -4241,6 +4263,20 @@ Parser::comptime_match_cond (Expr *subject, MatchBranch &br)
   c->a = subject;
   c->b = list;
   return c;
+}
+
+/* A type argument: a type, or a literal of one that stands for it.  */
+
+TypeRef *
+Parser::parse_type_arg ()
+{
+  TypeRef *t = parse_type ();
+  if (accept (T_LBRACE))
+    {
+      skip_braced ();
+      expect (T_RBRACE);
+    }
+  return t;
 }
 
 /* Skip the tokens up to the `}' that closes the block just opened.  */
@@ -4939,7 +4975,7 @@ Parser::parse_primary ()
 	  next ();
 	  while (!at (T_RBRACKET) && !at (T_EOF))
 	    {
-	      e->targs.push_back (parse_type ());
+	      e->targs.push_back (parse_type_arg ());
 	      if (!accept (T_COMMA))
 		break;
 	    }
