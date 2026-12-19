@@ -1225,8 +1225,41 @@ part_address_root (Expr *v)
 static void
 note_stored_part (Expr *v, std::set<std::string> &out)
 {
+  if (!v)
+    return;
   if (Expr *r = part_address_root (v))
-    out.insert (r->name);
+    {
+      out.insert (r->name);
+      return;
+    }
+  /* What the last statements of blocks and branches give.  */
+  auto tail = [&] (Block *b) {
+    if (b && !b->stmts.empty () && b->stmts.back ()->kind == S_EXPR)
+      note_stored_part (b->stmts.back ()->expr, out);
+  };
+  switch (v->kind)
+    {
+    case E_PAREN:
+      note_stored_part (v->a, out);
+      break;
+    case E_UNSAFE:
+      tail (v->block);
+      break;
+    case E_OR:
+      note_stored_part (v->a, out);
+      tail (v->block);
+      break;
+    case E_IF:
+      for (auto &br : v->ifs)
+	tail (br.body);
+      break;
+    case E_MATCH:
+      for (auto &br : v->matches)
+	tail (br.body);
+      break;
+    default:
+      break;
+    }
 }
 
 static void
@@ -2892,6 +2925,50 @@ end_closure_heap_locals (HeapLocalsState *s)
   heap_locals = s->saved_heap;
   borrowed_locals = s->saved_borrowed;
   delete s;
+}
+
+/* The locals of blocks in the initializer VALUE of a constant or a global
+   of MOD, in FILE, that live on the heap, as those of a function that
+   returns VALUE do, while the initializer is lowered.  */
+
+struct InitHeapLocals
+{
+  InitHeapLocals (Expr *value, Module *mod, FileUnit *file)
+  {
+    if (!value)
+      return;
+    ret.kind = S_RETURN;
+    ret.loc = value->loc;
+    ret.rhs.push_back (value);
+    body.stmts.push_back (&ret);
+    fd.body = &body;
+    fd.mod = mod;
+    fd.file = file;
+    state = begin_closure_heap_locals (&fd, mod, std::vector<VType *> ());
+  }
+  ~InitHeapLocals ()
+  {
+    if (state)
+      end_closure_heap_locals (state);
+    fd.body = nullptr;
+  }
+  Stmt ret;
+  Block body;
+  FnDecl fd;
+  HeapLocalsState *state = nullptr;
+};
+
+/* The expression whose value that of the initializer E is, that of the
+   last statement of an unsafe block.  */
+
+static Expr *
+init_tail (Expr *e)
+{
+  while (e && (e->kind == E_PAREN
+	       || (e->kind == E_UNSAFE && e->block && !e->block->stmts.empty ()
+		   && e->block->stmts.back ()->kind == S_EXPR)))
+    e = e->kind == E_PAREN ? e->a : e->block->stmts.back ()->expr;
+  return e;
 }
 
 static bool
@@ -6264,6 +6341,8 @@ resolve_const (ConstInfo *c)
   fc.discard = true;
   fc.push_scope ();
   fc.push_stmts ();
+  InitHeapLocals heap (c->decl->value, c->mod, c->decl->file);
+  fc.init_tail = init_tail (c->decl->value);
   Value v = lower_expr (fc, c->decl->value);
   tree st = fc.pop_stmts ();
   /* A constant declared with an untyped integer or float literal
@@ -6348,6 +6427,8 @@ resolve_global (GlobalInfo *g)
       fc.discard = true;
       fc.push_scope ();
       fc.push_stmts ();
+      InitHeapLocals heap (gd->value, g->mod, gd->file);
+      fc.init_tail = init_tail (gd->value);
       Value v = default_literal (lower_expr (fc, gd->value));
       fc.pop_stmts ();
       g->type = v.ok () ? v.type : bt.err;
@@ -6427,7 +6508,13 @@ global_initial_value (FnCtx &fc, GlobalInfo *g, Value *out)
     {
       Value v;
       if (gd->value)
-	v = lower_expr (fc, gd->value, g->type);
+	{
+	  InitHeapLocals heap (gd->value, g->mod, gd->file);
+	  Expr *saved = fc.init_tail;
+	  fc.init_tail = init_tail (gd->value);
+	  v = lower_expr (fc, gd->value, g->type);
+	  fc.init_tail = saved;
+	}
       else if (ugt->kind == TK_CHAN)
 	/* An unbuffered channel, as with the official compiler, as for a
 	   field.  */
@@ -6542,7 +6629,11 @@ init_const (FnCtx &fc, ConstInfo *c, std::set<ConstInfo *> &done)
     }
   FileUnit *saved_file = fc.file;
   fc.file = c->decl->file;
+  InitHeapLocals heap (c->decl->value, c->mod, c->decl->file);
+  Expr *saved_tail = fc.init_tail;
+  fc.init_tail = init_tail (c->decl->value);
   Value v = lower_expr (fc, c->decl->value, c->type);
+  fc.init_tail = saved_tail;
   v = convert_to (fc, v, c->type, c->decl->loc);
   fc.file = saved_file;
   if (v.ok ())

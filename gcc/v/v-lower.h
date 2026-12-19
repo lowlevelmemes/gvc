@@ -368,6 +368,8 @@ public:
   /* Lowering the initializers of constants and globals, where a failed
      `!` or `?` panics, as in main.  */
   bool in_init = false;
+  /* The expression that gives the value of the initializer.  */
+  Expr *init_tail = nullptr;
 
   TypeCtx tctx () const
   {

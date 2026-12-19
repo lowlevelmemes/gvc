@@ -7905,6 +7905,29 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    v = default_literal (v);
 	    return heap_box (fc, v);
 	  }
+	/* The official compiler gives a constant or a global whose
+	   initializer is the address of a part of one of its locals
+	   storage of its own, a copy of that part.  */
+	if (flag_v_strictly_conforming && fc.in_init && e == fc.init_tail
+	    && x->kind != E_IDENT)
+	  {
+	    Expr *root = x;
+	    while (root && (root->kind == E_INDEX || root->kind == E_SELECTOR
+			    || root->kind == E_PAREN))
+	      root = root->a;
+	    LocalVar *lv = root && root->kind == E_IDENT
+			   ? fc.lookup_var (root->name) : nullptr;
+	    tree base = v.t;
+	    while (handled_component_p (base))
+	      base = TREE_OPERAND (base, 0);
+	    if (lv && (base == lv->decl
+		       || ((TREE_CODE (base) == MEM_REF
+			    || INDIRECT_REF_P (base))
+			   && lv->is_ref
+			   && tree_strip_nop_conversions
+				(TREE_OPERAND (base, 0)) == lv->decl)))
+	      return heap_box (fc, v);
+	  }
 	VType *pt = ptr_to (v.type);
 	Value r (addr_of (fc, v), pt);
 	r.t = fold_convert (gcc_type (pt), r.t);
