@@ -602,6 +602,12 @@ extern std::set<Expr *> bound_mut_ref_sites;
    panic or exit.  */
 bool block_exits (Block *b);
 
+/* See begin_closure_heap_locals.  */
+struct HeapLocalsState;
+HeapLocalsState *begin_closure_heap_locals (FnDecl *fd, Module *mod,
+					    const std::vector<VType *> &ptypes);
+void end_closure_heap_locals (HeapLocalsState *s);
+
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
 tree typeinfo_base (tree ti);

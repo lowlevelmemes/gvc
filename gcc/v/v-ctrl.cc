@@ -5032,6 +5032,9 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	    }
 	}
     }
+  /* Its locals whose address escapes live on the heap, as those of a
+     function do.  */
+  HeapLocalsState *heap_locals = begin_closure_heap_locals (fd, mod, ptypes);
   fc.push_scope ();
   if (lambda_body)
     {
@@ -5064,6 +5067,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	}
     }
   fc.pop_scope ();
+  end_closure_heap_locals (heap_locals);
   tree body = fc.pop_stmts ();
   body = finish_recover (fc, body, ret);
   finish_function (fndecl, body, fc.vars);

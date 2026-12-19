@@ -2839,6 +2839,52 @@ borrow_applies (const BorrowSite &b, VType *t)
 static std::set<std::string> *heap_locals;
 static BorrowMap *borrowed_locals;
 
+/* Those of a function literal, while its body is lowered, and those of
+   what was lowered before it, which they replace.  */
+
+struct HeapLocalsState
+{
+  std::set<std::string> heap;
+  BorrowMap borrowed;
+  std::set<std::string> *saved_heap = nullptr;
+  BorrowMap *saved_borrowed = nullptr;
+};
+
+/* The locals of the function literal FD, of parameters of types PTYPES,
+   in MOD, that live on the heap, as those of a function do, for the
+   lowering of its body, up to end_closure_heap_locals.  */
+
+HeapLocalsState *
+begin_closure_heap_locals (FnDecl *fd, Module *mod,
+			   const std::vector<VType *> &ptypes)
+{
+  HeapLocalsState *s = new HeapLocalsState ();
+  if (fd && fd->body)
+    {
+      collect_addr_taken_block (fd->body, s->heap);
+      collect_escaping_part_aliases (fd->body, s->heap);
+      FnInfo f;
+      f.decl = fd;
+      f.mod = mod;
+      f.params = ptypes;
+      collect_bound_mut_refs (&f, s->heap);
+      collect_borrowed_heap (&f, s->heap, s->borrowed);
+    }
+  s->saved_heap = heap_locals;
+  s->saved_borrowed = borrowed_locals;
+  heap_locals = &s->heap;
+  borrowed_locals = &s->borrowed;
+  return s;
+}
+
+void
+end_closure_heap_locals (HeapLocalsState *s)
+{
+  heap_locals = s->saved_heap;
+  borrowed_locals = s->saved_borrowed;
+  delete s;
+}
+
 static bool
 is_heap_local (const std::string &name, VType *t)
 {
