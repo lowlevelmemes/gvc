@@ -6923,9 +6923,23 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	  }
 	if (!call_borrowed_addr_p (e) && !fixed_array_ref_ok (fc, x))
 	  return error_value ();
+	/* `&s[i]`: the address of a byte of a string, to read it through, as
+	   with the official compiler.  */
+	bool string_byte = false;
+	if (x->kind == E_INDEX && x->b && x->b->kind != E_RANGE)
+	  {
+	    VType *st = expr_static_type (fc, strip_parens (x->a));
+	    string_byte = st && unalias (st)->kind == TK_STRING;
+	  }
+	bool saved_lfr = fc.lvalue_for_read;
+	if (string_byte)
+	  fc.lvalue_for_read = true;
 	Value v = lower_lvalue (fc, x);
+	fc.lvalue_for_read = saved_lfr;
 	if (!v.ok ())
 	  return v;
+	if (string_byte)
+	  v.is_mut = false;
 	if (!element_address_ok (fc, x))
 	  return error_value ();
 	if (!union_read_ok (fc, v, x->loc))
