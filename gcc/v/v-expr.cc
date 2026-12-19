@@ -1531,6 +1531,89 @@ cast_elems_alike (VType *from, VType *to, bool *reads_refs)
   return false;
 }
 
+/* The conversions of a translated file that C has: the scalars convert
+   to one another, references and functions are bools, a voidptr is a
+   function, pointers to bytes of any sign are pointers to chars, a C
+   string literal fills an array of chars, and a fixed array decays to a
+   reference to its first element.  */
+
+static bool
+c_conversion (FnCtx &fc, Value v, VType *to, Value &out)
+{
+  VType *f = unalias (v.type), *t = unalias (to);
+  if (c_scalar (f) && c_scalar (t) && t->kind != TK_INT_LIT
+      && t->kind != TK_FLOAT_LIT)
+    {
+      out = c_convert (fc, v, to);
+      return true;
+    }
+  if (t->kind == TK_BOOL
+      && (f->kind == TK_PTR || f->kind == TK_VOIDPTR || f->kind == TK_FN
+	  || f->kind == TK_NIL))
+    {
+      out = Value (c_truth (fc, v).t, to);
+      return true;
+    }
+  if (t->kind == TK_FN && f->kind == TK_VOIDPTR)
+    {
+      out = Value (fold_convert (gcc_type (to), v.t), to);
+      return true;
+    }
+  auto bytes = [] (VType *x) {
+    x = unalias (x);
+    return x->kind == TK_INT && c_bits (x) == 8;
+  };
+  if (t->kind == TK_PTR && f->kind == TK_PTR)
+    {
+      VType *a = unalias (f->elem), *b = unalias (t->elem);
+      while (a->kind == TK_PTR && b->kind == TK_PTR)
+	{
+	  a = unalias (a->elem);
+	  b = unalias (b->elem);
+	}
+      if (a != b && bytes (a) && bytes (b))
+	{
+	  out = Value (fold_convert (gcc_type (to), v.t), to);
+	  return true;
+	}
+    }
+  tree s = v.t;
+  STRIP_NOPS (s);
+  if (f->kind == TK_PTR && TREE_CODE (s) == ADDR_EXPR
+      && TREE_CODE (TREE_OPERAND (s, 0)) == STRING_CST)
+    {
+      tree str = TREE_OPERAND (s, 0);
+      if (t->kind == TK_FIXED && bytes (t->elem))
+	{
+	  tree et = gcc_type (t->elem);
+	  const char *p = TREE_STRING_POINTER (str);
+	  long long n = TREE_STRING_LENGTH (str);
+	  vec<constructor_elt, va_gc> *els = NULL;
+	  for (long long i = 0; i < t->len; i++)
+	    CONSTRUCTOR_APPEND_ELT (els, size_int (i),
+				    build_int_cst (et, i < n
+						   ? (unsigned char) p[i]
+						   : 0));
+	  out = Value (build_constructor (gcc_type (to), els), to);
+	  return true;
+	}
+      if (t->kind == TK_PTR && unalias (t->elem)->kind == TK_FIXED
+	  && bytes (unalias (t->elem)->elem))
+	{
+	  out = Value (fold_convert (gcc_type (to), v.t), to);
+	  return true;
+	}
+    }
+  if (t->kind == TK_PTR && f->kind == TK_FIXED && v.lvalue
+      && (unalias (f->elem) == unalias (t->elem)
+	  || (bytes (f->elem) && bytes (t->elem))))
+    {
+      out = Value (fold_convert (gcc_type (to), addr_of (fc, v)), to);
+      return true;
+    }
+  return false;
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -1554,6 +1637,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       r.is_mut = v.is_mut;
       r.mut_ref = v.mut_ref;
       return r;
+    }
+  if (translated_code (fc))
+    {
+      Value c;
+      if (c_conversion (fc, v, to, c))
+	return c;
     }
   /* A mut parameter or receiver refers to the caller's value: it passes
      where a reference to it, or a voidptr, is expected, as with the
@@ -4614,11 +4703,12 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
     }
   VType *t = unalias (base.type);
   /* As with the official V compiler, a negative literal does not index an
-     array, a string or a pointer (a#[-1..] slices from the end).  */
+     array, a string or a pointer (a#[-1..] slices from the end), but for
+     a pointer in a translated file, as in C.  */
   if (!e->flag && e->b && e->b->kind == E_PREFIX && e->b->op == T_MINUS
       && e->b->a && e->b->a->kind == E_INT
       && (t->kind == TK_ARRAY || t->kind == TK_FIXED || t->kind == TK_STRING
-	  || t->kind == TK_PTR))
+	  || (t->kind == TK_PTR && !translated_code (fc))))
     {
       error_at (e->b->loc, "negative index %<-%s%>", e->b->a->name.c_str ());
       return error_value ();
@@ -5749,11 +5839,175 @@ build_shift (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
   return Value (build3 (COND_EXPR, gt, big, over, normal), a.type);
 }
 
+/* The binary operation OP of A and B in a translated file, as C has it,
+   into OUT, if C has its own rules for it: of scalars of other types, or
+   of bools, enums or integers narrower than an int, by C's usual
+   arithmetic conversions; shifts of integers at the width of the type
+   that C promotes them to; `&&` and `||` of scalars and references; and
+   functions compared with integers.  Otherwise A and B may be made what
+   V's rules take: the integer scalar that offsets a reference an i64, and
+   a reference that a scalar is added to the left operand.  */
+
+static bool
+c_binop (FnCtx &fc, TokKind op, Value &a, Value &b, location_t loc,
+	 Value &out)
+{
+  VType *ta = unalias (a.type), *tb = unalias (b.type);
+  auto ref = [] (VType *t) {
+    return t->kind == TK_PTR || t->kind == TK_VOIDPTR || t->kind == TK_FN
+	   || t->kind == TK_NIL;
+  };
+  if (op == T_AND || op == T_OR)
+    {
+      if ((ta->kind == TK_BOOL && tb->kind == TK_BOOL)
+	  || !(c_scalar (ta) || ref (ta)) || !(c_scalar (tb) || ref (tb)))
+	return false;
+      Value x = c_truth (fc, a), y = c_truth (fc, b);
+      out = Value (fold_build2 (op == T_AND ? TRUTH_ANDIF_EXPR
+				: TRUTH_ORIF_EXPR, boolean_type_node,
+				fold_convert (boolean_type_node, x.t),
+				fold_convert (boolean_type_node, y.t)),
+		   bt.bool_);
+      return true;
+    }
+  auto integral = [] (VType *t) {
+    return c_scalar (t) && !c_floating (t);
+  };
+  /* A reference offset by an integer scalar.  */
+  if ((op == T_PLUS || op == T_MINUS)
+      && (ta->kind == TK_PTR || ta->kind == TK_VOIDPTR) && integral (tb))
+    {
+      b = Value (fold_convert (gcc_type (bt.i64), b.t), bt.i64);
+      return false;
+    }
+  if (op == T_PLUS && (tb->kind == TK_PTR || tb->kind == TK_VOIDPTR)
+      && integral (ta))
+    {
+      Value x = a;
+      a = b;
+      b = Value (fold_convert (gcc_type (bt.i64), x.t), bt.i64);
+      return false;
+    }
+  /* A function compared with an integer, as its address.  */
+  if ((op == T_EQ || op == T_NE)
+      && ((ta->kind == TK_FN && integral (tb))
+	  || (tb->kind == TK_FN && integral (ta))))
+    {
+      tree it = gcc_type (bt.i64);
+      out = Value (fold_build2 (op == T_EQ ? EQ_EXPR : NE_EXPR,
+				boolean_type_node, fold_convert (it, a.t),
+				fold_convert (it, b.t)), bt.bool_);
+      return true;
+    }
+  if (!c_scalar (ta) || !c_scalar (tb))
+    return false;
+  if (op == T_SHL || op == T_SHR || op == T_USHR)
+    {
+      if (!integral (ta) || !integral (tb))
+	return false;
+      VType *lt = c_promote (ta);
+      if (op == T_USHR)
+	lt = c_unsigned_of (lt);
+      int w = c_bits (lt);
+      /* As with the official compiler, a literal count of the width of
+	 a shifted integer that is no literal or more is refused.  */
+      if (ta->kind != TK_INT_LIT && tb->kind == TK_INT_LIT
+	  && TREE_CODE (b.t) == INTEGER_CST && tree_int_cst_sgn (b.t) >= 0
+	  && fc.subst.empty () && !fc.discard
+	  && (!tree_fits_uhwi_p (b.t) || tree_to_uhwi (b.t) >= (unsigned) w))
+	{
+	  error_at (loc, "shift count for type %qs too large (maximum: %d "
+		    "bits)", a.type->name.c_str (), w - 1);
+	  out = error_value ();
+	  return true;
+	}
+      tree wt = gcc_type (lt);
+      if (lt == bt.int_)
+	wt = gcc_type (bt.i32);
+      tree x = save_to_tmp (fc, fold_convert (wt, a.t));
+      tree it = gcc_type (bt.i64);
+      tree n = save_to_tmp (fc, fold_convert (it, b.t));
+      /* Counts that are negative or not less than the width give 0.  */
+      tree out_of_range
+	= fold_build2 (TRUTH_ORIF_EXPR, boolean_type_node,
+		       fold_build2 (LT_EXPR, boolean_type_node, n,
+				    build_int_cst (it, 0)),
+		       fold_build2 (GE_EXPR, boolean_type_node, n,
+				    build_int_cst (it, w)));
+      tree sh = fold_build2 (op == T_SHL ? LSHIFT_EXPR : RSHIFT_EXPR, wt, x,
+			     fold_convert (unsigned_type_node, n));
+      tree r = fold_build3 (COND_EXPR, wt, out_of_range,
+			    build_int_cst (wt, 0), sh);
+      out = Value (fold_convert (gcc_type (lt), r), lt);
+      return true;
+    }
+  /* Literals of both sides and numbers of a type of their own of 32 bits
+   or more, but V's int, which C's operations keep at its width, keep V's
+   rules, as do floats.  */
+  if (ta->kind == TK_INT_LIT && tb->kind == TK_INT_LIT)
+    return false;
+  if (c_floating (ta) && c_floating (tb))
+    return false;
+  bool plain = ta == tb && ta->kind == TK_INT && c_bits (ta) >= 32
+	       && ta != bt.int_;
+  if (plain || (ta == tb && ta->kind == TK_FLOAT))
+    return false;
+  VType *ct = c_common (ta, tb);
+  tree gt = gcc_type (ct);
+  tree x = fold_convert (gt, a.t), y = fold_convert (gt, b.t);
+  tree_code code = ERROR_MARK;
+  switch (op)
+    {
+    case T_EQ: code = EQ_EXPR; break;
+    case T_NE: code = NE_EXPR; break;
+    case T_LT: code = LT_EXPR; break;
+    case T_LE: code = LE_EXPR; break;
+    case T_GT: code = GT_EXPR; break;
+    case T_GE: code = GE_EXPR; break;
+    default: break;
+    }
+  if (code != ERROR_MARK)
+    {
+      out = Value (fold_build2 (code, boolean_type_node, x, y), bt.bool_);
+      return true;
+    }
+  switch (op)
+    {
+    case T_PLUS: code = PLUS_EXPR; break;
+    case T_MINUS: code = MINUS_EXPR; break;
+    case T_STAR: code = MULT_EXPR; break;
+    case T_AMP: code = BIT_AND_EXPR; break;
+    case T_PIPE: code = BIT_IOR_EXPR; break;
+    case T_CARET: code = BIT_XOR_EXPR; break;
+    default: break;
+    }
+  if ((op == T_SLASH || op == T_PERCENT) && !c_floating (ct))
+    {
+      out = c_narrow_int (int_div (fc, op, x, y, ct, loc));
+      return true;
+    }
+  if (op == T_SLASH)
+    code = RDIV_EXPR;
+  if (code == ERROR_MARK
+      || (c_floating (ct)
+	  && (code == BIT_AND_EXPR || code == BIT_IOR_EXPR
+	      || code == BIT_XOR_EXPR)))
+    return false;
+  out = c_narrow_int (Value (fold_build2 (code, gt, x, y), ct));
+  return true;
+}
+
 Value
 build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 {
   if (!a.ok () || !b.ok ())
     return error_value ();
+  if (translated_code (fc))
+    {
+      Value r;
+      if (c_binop (fc, op, a, b, loc, r))
+	return r;
+    }
   switch (op)
     {
     case T_EQ: case T_NE: case T_LT: case T_LE: case T_GT: case T_GE:
@@ -5999,7 +6253,9 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 bool
 fixed_array_ref_ok (FnCtx &fc, Expr *x)
 {
-  if (fc.unsafe_depth > 0)
+  /* As with the official compiler, a translated file needs an unsafe
+     block of its own for it too.  */
+  if (fc.unsafe_depth > fc.unsafe_auto)
     return true;
   if (fc.file && fc.file->path.size () >= 4
       && fc.file->path.compare (fc.file->path.size () - 4, 4, ".c.v") == 0)
@@ -6628,6 +6884,11 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
   tree gt = gcc_type (to);
   if (uf == ut)
     return Value (v.t, to);
+  /* In a translated file, a cast to V's int is to C's, and one of a
+     scalar to a bool is whether it is not zero.  */
+  if (translated_code (fc) && c_scalar (uf)
+      && (ut == bt.int_ || ut->kind == TK_BOOL))
+    return c_convert (fc, v, to);
   /* ?T(x) of a scalar: x cast to T, in the option, as with the official
      compiler: ?int(false) is 0.  */
   if (ut->kind == TK_OPTION && ut->elem)
@@ -6874,6 +7135,18 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	  {
 	    (void) ov;
 	  }
+	/* In a translated file, as in C, of what C promotes first: an int
+	   of a bool, and of an enum or what is narrower than an int, the
+	   type that C promotes it to.  */
+	if (translated_code (fc) && c_scalar (v.type)
+	    && v.type->kind != TK_INT_LIT && !c_floating (v.type))
+	  {
+	    VType *pt = unalias (v.type)->kind == TK_BOOL ? bt.int_
+			: c_promote (v.type);
+	    tree x = fold_convert (gcc_type (pt), v.t);
+	    return c_narrow_int (Value (fold_build1 (NEGATE_EXPR,
+						     TREE_TYPE (x), x), pt));
+	  }
 	if (!is_numeric (v.type))
 	  {
 	    error_at (e->loc, "cannot negate a value of type %qs",
@@ -6898,6 +7171,15 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	Value v = lower_expr (fc, e->a, expected);
 	if (!v.ok ())
 	  return v;
+	if (translated_code (fc) && c_scalar (v.type)
+	    && v.type->kind != TK_INT_LIT && !c_floating (v.type))
+	  {
+	    VType *pt = unalias (v.type)->kind == TK_BOOL ? bt.int_
+			: c_promote (v.type);
+	    tree x = fold_convert (gcc_type (pt), v.t);
+	    return c_narrow_int (Value (fold_build1 (BIT_NOT_EXPR,
+						     TREE_TYPE (x), x), pt));
+	  }
 	if (!is_integer (v.type) && unalias (v.type)->kind != TK_ENUM)
 	  {
 	    error_at (e->loc, "%<~%> needs an integer");
@@ -6950,8 +7232,13 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	  }
 	/* A mut parameter or receiver is the reference to the caller's
 	   value that it denotes, as with the official V compiler, which a
-	   `mut value T` of a generic T is also when T is a reference.  */
-	if (t->kind != TK_PTR && v.mut_ref && v.lvalue)
+	   `mut value T` of a generic T is also when T is a reference, and
+	   in a translated file, as C's `T **p`, one of a reference too.  */
+	bool c_mut_ref = false;
+	if (translated_code (fc) && strip_parens (e->a)->kind == E_IDENT)
+	  if (LocalVar *lv = fc.lookup_var (strip_parens (e->a)->name))
+	    c_mut_ref = lv->is_mut_param;
+	if ((t->kind != TK_PTR || c_mut_ref) && v.mut_ref && v.lvalue)
 	  return v;
 	if (v.mut_ref && v.lvalue && e->a->kind == E_IDENT)
 	  if (LocalVar *lv = fc.lookup_var (e->a->name))
@@ -7479,6 +7766,20 @@ lower_postfix (FnCtx &fc, Expr *e)
       tree old = save_to_tmp (fc, ref);
       fc.add (build2 (MODIFY_EXPR, gt, ref,
 		      fold_build_pointer_plus (ref, off)));
+      return Value (old, v.type);
+    }
+  /* In a translated file, a bool or an enum steps as the number that C
+   promotes it to, which converts back: a bool is true unless that is
+   zero.  */
+  if (translated_code (fc) && (t->kind == TK_BOOL || t->kind == TK_ENUM))
+    {
+      tree old = save_to_tmp (fc, ref);
+      VType *pt = c_promote (v.type);
+      tree pgt = gcc_type (pt);
+      tree n = fold_build2 (code, pgt, fold_convert (pgt, old),
+			    build_one_cst (pgt));
+      Value nv = c_convert (fc, Value (n, pt), v.type);
+      fc.add (build2 (MODIFY_EXPR, gt, ref, fold_convert (gt, nv.t)));
       return Value (old, v.type);
     }
   if (!is_numeric (t))
@@ -8251,6 +8552,18 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
   switch (e->kind)
     {
     case E_INT:
+      /* In a translated file, a literal too wide for an int has the type
+	 that C gives it, whatever is expected.  */
+      if (translated_code (fc))
+	{
+	  Value l = c_wide_literal (e->name, int_literal (e->name, nullptr,
+							  e->loc));
+	  if (l.ok () && l.type->kind != TK_INT_LIT)
+	    {
+	      r = l;
+	      break;
+	    }
+	}
       r = int_literal (e->name, expected, e->loc);
       if (r.ok () && r.type->kind == TK_INT_LIT && integer_zerop (r.t)
 	  && !null_allowed (fc, e))

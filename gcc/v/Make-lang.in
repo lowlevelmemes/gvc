@@ -65,6 +65,7 @@ V_OBJS = \
    v/v-ctfe.o \
    v/v-asm.o \
    v/v-tmpl.o \
+   v/v-ctrans.o \
    $(END)
 
 V_ALL_OBJS = $(V_OBJS)

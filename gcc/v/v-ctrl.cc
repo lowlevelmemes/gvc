@@ -580,6 +580,26 @@ sum_branch_type (FnCtx &fc, Expr *e, VType *expected)
 	  && !sum)
 	sum = t;
     }
+  /* In a translated file, branches of scalars of other types give the
+     type of C's usual arithmetic conversions of them.  */
+  if (!sum && types.size () >= 2 && translated_code (fc))
+    {
+      VType *common = nullptr;
+      bool differ = false;
+      for (VType *t : types)
+	{
+	  if (!t || !c_scalar (t))
+	    return nullptr;
+	  if (!common)
+	    common = t;
+	  else if (unalias (t) != unalias (common))
+	    {
+	      differ = true;
+	      common = c_common (common, t);
+	    }
+	}
+      return differ ? common : nullptr;
+    }
   if (!sum || types.size () < 2)
     return nullptr;
   /* The others may also be of no type here, as a narrowed value that a

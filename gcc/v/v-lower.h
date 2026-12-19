@@ -218,6 +218,9 @@ public:
   std::vector<LoopInfo> loops;
   std::vector<tree> vars;	/* All locals.  */
   int unsafe_depth = 0;
+  /* What of UNSAFE_DEPTH a translated file gives its functions, for
+     what still needs an unsafe block of its own there.  */
+  int unsafe_auto = 0;
   /* A nil compared with a reference, or passed to a C function, which may
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
@@ -692,6 +695,19 @@ bool zero_struct_null_field (VType *u, std::string *field, const char **kind);
 
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);
+
+/* The C rules of the scalars of translated files (v-ctrans.cc).  */
+bool translated_code (FnCtx &fc);
+bool c_scalar (VType *t);
+bool c_floating (VType *t);
+int c_bits (VType *t);
+VType *c_promote (VType *t);
+VType *c_common (VType *a, VType *b);
+VType *c_unsigned_of (VType *t);
+Value c_narrow_int (Value v);
+Value c_truth (FnCtx &fc, Value v);
+Value c_convert (FnCtx &fc, Value v, VType *to);
+Value c_wide_literal (const std::string &text, Value v);
 
 /* Aliases of immutable data (v-lower.cc).  */
 void check_alias_write (FnCtx &fc, Expr *lhs, bool increment);

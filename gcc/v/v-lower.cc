@@ -914,8 +914,9 @@ atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,
   fc.add (build1 (LABEL_EXPR, void_type_node, top));
   Value cur (fold_build1 (VIEW_CONVERT_EXPR, gt, old), vt);
   Value nv = build_binop (fc, op, cur, rhs, loc);
-  /* x >>>= n keeps the type of x.  */
-  if (nv.ok () && op == T_USHR)
+  /* x >>>= n keeps the type of x, which in a translated file the value
+     converts to as C has it.  */
+  if (nv.ok () && op == T_USHR && !translated_code (fc))
     nv = Value (fold_convert (gcc_type (vt), nv.t), vt);
   if (nv.ok ())
     nv = convert_to (fc, nv, vt, loc);
@@ -2975,7 +2976,10 @@ emit_fn_body (FnInfo *f)
   if (find_attr (f->decl->attrs, "unsafe"))
     fc.unsafe_depth++;
   if (fc.file && fc.file->is_translated)
-    fc.unsafe_depth++;
+    {
+      fc.unsafe_depth++;
+      fc.unsafe_auto++;
+    }
   std::set<std::string> heap;
   BorrowMap borrowed;
   collect_addr_taken_block (f->decl->body, heap);
@@ -4890,8 +4894,9 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
   Value res = build_binop (fc, op, left ? *left : cur, rhs, s->loc);
   if (!res.ok ())
     return;
-  /* x >>>= n keeps the type of x.  */
-  if (op == T_USHR)
+  /* x >>>= n keeps the type of x, which in a translated file the value
+     converts to as C has it.  */
+  if (op == T_USHR && !translated_code (fc))
     res = Value (fold_convert (gcc_type (lv.type), res.t), lv.type);
   res = convert_to (fc, res, lv.type, s->loc);
   if (!res.ok ())
