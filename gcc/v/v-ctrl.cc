@@ -652,7 +652,12 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 	  return;
 	}
     }
+  Expr *saved_tuple = fc.branch_tuple;
+  if (body && !body->stmts.empty () && body->stmts.back ()->kind == S_EXPR
+      && body->stmts.back ()->expr)
+    fc.branch_tuple = strip_parens (body->stmts.back ()->expr);
   Value v = lower_block_value (fc, body, want, false);
+  fc.branch_tuple = saved_tuple;
   if (v.noreturn)
     {
       res.noreturn_bodies.insert (body);

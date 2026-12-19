@@ -3366,7 +3366,6 @@ lower_loop_body (FnCtx &fc, Block *body, tree cont_label)
 }
 
 static void lower_for_in (FnCtx &fc, Stmt *s);
-static bool returns_failure (FnCtx &fc, Expr *e, VType *rt);
 
 /* Whether a value of type T holds arrays or maps, whose storage a copy of
    the value shares with it.  */
@@ -5248,7 +5247,7 @@ body_deletes_from (Block *block, const std::string &map)
    builtin error() or error_with_code(), and the err of an or block are
    failures, and other errors payloads.  */
 
-static bool
+bool
 returns_failure (FnCtx &fc, Expr *e, VType *rt)
 {
   VType *ur = unalias (rt);
@@ -5259,6 +5258,14 @@ returns_failure (FnCtx &fc, Expr *e, VType *rt)
     e = e->a;
   if (!e)
     return false;
+  /* An `error(...)` that is the value of an unsafe block; not an `err`
+     there, which the block may declare.  */
+  if (e->kind == E_UNSAFE && e->block && !e->block->stmts.empty ()
+      && e->block->stmts.back ()->kind == S_EXPR)
+    {
+      Expr *x = strip_parens (e->block->stmts.back ()->expr);
+      return x && x->kind == E_CALL && returns_failure (fc, x, rt);
+    }
   if (e->kind == E_IDENT && e->name == "err")
     {
       LocalVar *lv = fc.lookup_var (e->name);

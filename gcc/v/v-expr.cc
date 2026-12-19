@@ -7723,8 +7723,15 @@ lower_tuple (FnCtx &fc, Expr *e, VType *expected)
     {
       VType *want = et && et->kind == TK_TUPLE && i < et->elems.size ()
 		    ? et->elems[i] : nullptr;
-      Value v = lower_expr (fc, e->args[i], want);
-      if (want)
+      /* `error(...)` where a result of an IError is expected, among the
+	 values of a branch, is its error, as with the official compiler,
+	 which takes it for the payload in a return.  */
+      bool failure = want && e == fc.branch_tuple
+		     && returns_failure (fc, e->args[i], want);
+      Value v = lower_expr (fc, e->args[i], failure ? nullptr : want);
+      if (failure && v.ok ())
+	v = result_error (fc, v, want, e->args[i]->loc);
+      else if (want)
 	v = convert_to (fc, v, want, e->args[i]->loc);
       v = default_literal (v);
       if (!v.ok ())

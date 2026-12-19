@@ -281,6 +281,10 @@ public:
      which takes its type arguments from the parameter's function type, as
      with the official compiler.  */
   Expr *fn_value_arg = nullptr;
+  /* The several values that a branch of an if or a match gives, in
+     which `error(...)` is the error of a result of an IError (see
+     lower_tuple).  */
+  Expr *branch_tuple = nullptr;
   /* Panic recovery: the function has recover() calls in its defers.
      UNWINDING_VAR is set when a panic unwinds through the code that a
      defer protects, RECOVERED_VAR when a deferred recover() stopped it.  */
@@ -438,6 +442,7 @@ bool elems_to_iface (VType *a, VType *iface);
 /* A new array of type TO, of interfaces, of the elements of the array or
    fixed array V converted to them.  */
 Value array_to_ifaces (FnCtx &fc, Value v, VType *to, location_t loc);
+bool returns_failure (FnCtx &fc, Expr *e, VType *rt);
 
 /* The sum that the place E holds, read without its smart casts, if they
    narrow it to an interface, and T is a variant of the sum, whose index
