@@ -1929,6 +1929,75 @@ receiver_symbol_name (VType *t)
   return t->cname;
 }
 
+/* The index of NAME among the type parameters that the receiver
+   pattern of F binds, or -1.  */
+
+static int
+receiver_param_index (const FnInfo *f, const std::string &name)
+{
+  for (size_t i = 0; i < f->n_recv_generics && i < f->generic_params.size ();
+       i++)
+    if (f->generic_params[i] == name)
+      return (int) i;
+  return -1;
+}
+
+/* Whether receiver patterns A of FA and B of FB are the same, but for
+   the names of their type parameters.  */
+
+static bool
+same_pattern_ref (TypeRef *a, const FnInfo *fa, TypeRef *b,
+		  const FnInfo *fb)
+{
+  if (!a || !b)
+    return a == b;
+  if (a->kind != b->kind)
+    return false;
+  if (a->kind == TR_NAME && a->mod.empty () && b->mod.empty ()
+      && a->args.empty () && b->args.empty ())
+    {
+      int ia = receiver_param_index (fa, a->name);
+      int ib = receiver_param_index (fb, b->name);
+      if (ia >= 0 || ib >= 0)
+	return ia == ib;
+    }
+  if (a->mod != b->mod || a->name != b->name
+      || a->args.size () != b->args.size ())
+    return false;
+  /* Sizes of fixed arrays are told apart only where both are numbers.  */
+  if (a->size || b->size)
+    {
+      if (!a->size || !b->size || a->size->kind != E_INT
+	  || b->size->kind != E_INT || a->size->name != b->size->name)
+	return false;
+    }
+  if (a->sig || b->sig || a->anon || b->anon)
+    return false;
+  for (size_t i = 0; i < a->args.size (); i++)
+    if (!same_pattern_ref (a->args[i], fa, b->args[i], fb))
+      return false;
+  return same_pattern_ref (a->elem, fa, b->elem, fb)
+	 && same_pattern_ref (a->elem2, fa, b->elem2, fb);
+}
+
+/* Whether methods A and B have the same receiver pattern, or both plain
+   generic receivers.  */
+
+static bool
+same_receiver_pattern (const FnInfo *a, const FnInfo *b)
+{
+  if (a->structured_recv != b->structured_recv)
+    return false;
+  if (!a->structured_recv)
+    return true;
+  TypeRef *ra = a->decl->receiver.type, *rb = b->decl->receiver.type;
+  while (ra && ra->kind == TR_PTR)
+    ra = ra->elem;
+  while (rb && rb->kind == TR_PTR)
+    rb = rb->elem;
+  return same_pattern_ref (ra, a, rb, b);
+}
+
 static void
 register_fn (Module *m, FnDecl *fd)
 {
@@ -2060,6 +2129,35 @@ register_fn (Module *m, FnDecl *fd)
       if (recv->methods.count (fd->name) && !recv->is_c)
 	{
 	  FnInfo *prev = recv->methods[fd->name];
+	  /* Methods of the same name for other receiver patterns of a
+	     generic type, as V's documentation has it: a concrete receiver
+	     first, then a structured pattern, then the plain one.  */
+	  if (prev->decl && prev->decl->body && fd->body
+	      && recv->is_generic_template
+	      && (prev->structured_recv || f->structured_recv
+		  || !prev->recv_alts.empty ()))
+	    {
+	      FnInfo *same = same_receiver_pattern (prev, f) ? prev : nullptr;
+	      for (auto *a : prev->recv_alts)
+		if (!same && same_receiver_pattern (a, f))
+		  same = a;
+	      if (!same)
+		{
+		  prev->recv_alts.push_back (f);
+		  m->all_fns.push_back (f);
+		  return;
+		}
+	      /* The official compiler takes the first of two methods for
+		 the same structured pattern but for the names of its type
+		 parameters.  */
+	      if (same->structured_recv && same->n_recv_generics > 0)
+		{
+		  stricter_rule (fd->loc, Upstream::none,
+				 "duplicate method %qs on type %qs",
+				 fd->name.c_str (), recv->name.c_str ());
+		  return;
+		}
+	    }
 	  if (prev->decl && prev->decl->body && fd->body)
 	    error_at (fd->loc, "duplicate method %qs on type %qs",
 		      fd->name.c_str (), recv->name.c_str ());
@@ -2906,6 +3004,20 @@ resolve_fn (FnInfo *f)
       if (rt->kind == TK_PTR)
 	rt = rt->elem;
       f->recv = rt;
+      /* The methods of concrete receivers of generic types, as the
+	 instances of the other methods of their names, have the receiver's
+	 type arguments in their symbols: Expect_Array_int__name.  */
+      if (f->structured_recv && f->n_recv_generics == 0 && !f->generic_of
+	  && rt->generic_of && !rt->elems.empty ()
+	  && f->symbol == f->v_symbol)
+	{
+	  for (auto *a : rt->elems)
+	    f->sym_recv_args += (f->sym_recv_args.empty () ? "" : "__")
+				+ symbol_type_name (a);
+	  f->v_symbol = f->sym_base + "_" + f->sym_recv_args + f->sym_sep
+			+ f->sym_method;
+	  f->symbol = f->v_symbol;
+	}
     }
   for (auto &p : fd->sig.params)
     {
@@ -3005,6 +3117,25 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
 	    s += "__";
 	  s += symbol_type_name (targs[i]);
 	}
+      /* An instance of a method of a structured receiver pattern has the
+	 receiver's type arguments, not those of the pattern, which other
+	 receivers' methods of the name may have too.  */
+      if (g->structured_recv && nr > 0 && g->decl && g->decl->is_method)
+	{
+	  TypeCtx ctx;
+	  ctx.mod = g->mod;
+	  ctx.file = g->decl->file;
+	  ctx.subst = &f->subst;
+	  VType *rt = resolve_type (g->decl->receiver.type, ctx);
+	  while (rt && rt->kind == TK_PTR)
+	    rt = rt->elem;
+	  if (rt && !is_error (rt) && rt->generic_of && !rt->elems.empty ())
+	    {
+	      rargs.clear ();
+	      for (auto *a : rt->elems)
+		rargs += (rargs.empty () ? "" : "__") + symbol_type_name (a);
+	    }
+	}
       std::string mid = margs;
       if (!rargs.empty ())
 	mid += (mid.empty () ? "" : "__") + rargs;
@@ -3030,6 +3161,38 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
   return f;
 }
 
+/* How well the receiver of method C fits the instance T of a generic
+   type: 3 for a concrete receiver that is T, 2 for a structured pattern
+   that T matches, 1 for a plain generic receiver, 0 for none.  */
+
+static int
+receiver_match (FnInfo *c, VType *t)
+{
+  if (!c->structured_recv)
+    return 1;
+  TypeCtx ctx;
+  ctx.mod = c->mod;
+  ctx.file = c->decl->file;
+  std::map<std::string, VType *> s;
+  for (size_t i = 0; i < c->n_recv_generics && i < c->generic_params.size ();
+       i++)
+    s[c->generic_params[i]] = generic_param_type (c->generic_params[i]);
+  ctx.subst = &s;
+  VType *p = resolve_type (c->decl->receiver.type, ctx);
+  while (p && p->kind == TK_PTR)
+    p = p->elem;
+  if (!p || is_error (p))
+    return 0;
+  if (c->n_recv_generics == 0)
+    return unalias (p) == unalias (t) ? 3 : 0;
+  std::map<std::string, VType *> out;
+  unify (p, t, out);
+  VType *r = substitute (p, out);
+  if (!r || unalias (r) != unalias (t))
+    return 0;
+  return 2;
+}
+
 /* Find method NAME of type T, looking through aliases, embedded structs
    and generic templates.  */
 
@@ -3045,6 +3208,23 @@ method_on (VType *t, const std::string &name)
       if (jt != t->generic_of->methods.end ())
 	{
 	  FnInfo *g = jt->second;
+	  /* Of the methods of this name for several receiver patterns,
+	     that of the concrete receiver T is first, then that of a
+	     structured pattern that T matches, then the plain one.  */
+	  if (!g->recv_alts.empty () || g->structured_recv)
+	    {
+	      FnInfo *best = nullptr;
+	      int best_rank = 0;
+	      int r = receiver_match (g, t);
+	      if (r > best_rank)
+		best = g, best_rank = r;
+	      for (auto *a : g->recv_alts)
+		if ((r = receiver_match (a, t)) > best_rank)
+		  best = a, best_rank = r;
+	      if (!best)
+		return nullptr;
+	      g = best;
+	    }
 	  /* A structured receiver pattern (Expect[[]T]) binds its own
 	     parameters, at the call.  */
 	  if (g->structured_recv)

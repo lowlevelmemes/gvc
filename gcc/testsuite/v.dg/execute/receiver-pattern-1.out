@@ -1,0 +1,15 @@
+concrete []int
+concrete []string
+pattern []T 2
+pattern map 0
+plain
+plain
+concrete []int
+concrete x
+concrete 7
+pattern true
+concrete alias
+concrete 1.5
+pattern m
+1
+-1

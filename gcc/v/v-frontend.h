@@ -290,6 +290,9 @@ struct FnInfo
   bool recv_mut = false;
   /* The receiver is a structured generic pattern: Expect[[]T].  */
   bool structured_recv = false;
+  /* The other methods of the same name on the same generic type, for
+     other receiver patterns and concrete receivers (Expect[[]int]).  */
+  std::vector<FnInfo *> recv_alts;
   bool recv_shared = false;
   std::vector<std::string> param_names;
   std::vector<VType *> params;

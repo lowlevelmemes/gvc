@@ -1979,6 +1979,50 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  }
 	      targs.erase (targs.begin (), targs.begin () + rargs.size ());
 	    }
+	  /* The parameters of a structured receiver pattern come from the
+	     receiver, before the method's own given here.  */
+	  if (f->structured_recv && recv && f->decl->is_method
+	      && f->n_recv_generics > 0
+	      && targs.size () + f->n_recv_generics
+		 == f->generic_params.size ())
+	    {
+	      TypeCtx ctx;
+	      ctx.mod = f->mod;
+	      ctx.file = f->decl->file;
+	      std::map<std::string, VType *> s = f->subst;
+	      for (auto &g : f->generic_params)
+		s[g] = generic_param_type (g);
+	      ctx.subst = &s;
+	      VType *rtp = resolve_type (f->decl->receiver.type, ctx);
+	      while (rtp->kind == TK_PTR)
+		rtp = rtp->elem;
+	      VType *rv = recv->type;
+	      while (unalias (rv)->kind == TK_PTR)
+		rv = unalias (rv)->elem;
+	      std::map<std::string, VType *> bound;
+	      unify (rtp, rv, bound);
+	      std::vector<VType *> full;
+	      for (size_t k = 0; k < f->n_recv_generics; k++)
+		{
+		  auto bt = bound.find (f->generic_params[k]);
+		  if (bt == bound.end () || !bt->second)
+		    break;
+		  if (unalias (bt->second)->kind == TK_VOIDPTR)
+		    {
+		      error_at (loc, "method %<%s.%s%> cannot bind %<voidptr%> "
+				"to a generic receiver pattern; cast the "
+				"receiver to a concrete V type first",
+				rv->name.c_str (), f->name.c_str ());
+		      return error_value ();
+		    }
+		  full.push_back (bt->second);
+		}
+	      if (full.size () == f->n_recv_generics)
+		{
+		  full.insert (full.end (), targs.begin (), targs.end ());
+		  targs = full;
+		}
+	    }
 	  /* Receiver generic arguments come first for methods.  */
 	  if (targs.size () < f->generic_params.size () && !f->subst.empty ())
 	    {
@@ -2018,6 +2062,23 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      while (unalias (rv)->kind == TK_PTR)
 		rv = unalias (rv)->elem;
 	      unify (rtp, rv, inferred);
+	      /* As with the official V compiler, a raw voidptr does not bind
+		 to the parameters of a structured receiver pattern.  */
+	      if (f->structured_recv)
+		for (size_t k = 0; k < f->n_recv_generics
+				   && k < f->generic_params.size (); k++)
+		  {
+		    auto bt = inferred.find (f->generic_params[k]);
+		    if (bt != inferred.end () && bt->second
+			&& unalias (bt->second)->kind == TK_VOIDPTR)
+		      {
+			error_at (loc, "method %<%s.%s%> cannot bind %<voidptr%> "
+				  "to a generic receiver pattern; cast the "
+				  "receiver to a concrete V type first",
+				  rv->name.c_str (), f->name.c_str ());
+			return error_value ();
+		      }
+		  }
 	    }
 	  /* The untyped number literals passed for each type parameter, a
 	     float one before an integer one.  */

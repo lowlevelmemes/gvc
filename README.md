@@ -148,6 +148,9 @@ official compiler leaves some of those references dangling.
   the tables.
 - An if guard on `a#[i]` counts a negative index from the end, as the
   index does elsewhere, where the official compiler's guard fails.
+- Two methods of a name for the same receiver pattern of a generic type,
+  `Expect[[]T]` and `Expect[[]U]`, are duplicates, where the official
+  compiler takes the first.
 
 ## Strictly conforming mode
 
