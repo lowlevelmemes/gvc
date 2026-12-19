@@ -117,6 +117,7 @@ static const RtDecl rt_table[] = {
   { "__v_rune_str", "S:u" },
   { "__v_ptr_str", "S:P" },
   { "__v_ptr_hex", "S:P" },
+  { "__v_unqualified", "S:S" },
   { "__v_byte_ascii_str", "S:u" },
   /* Formatting for string interpolation.  */
   { "__v_fmt_int", "S:LiiiIi" },

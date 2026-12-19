@@ -509,6 +509,10 @@ struct IfResult
      a branch gives `none` were made options, of which the others may give
      the payloads.  */
   bool slots_wrap = false;
+  /* Whether the float literals of the later branches are cut to the integer
+     that the first branch gives, as the official compiler does in an if
+     that is not returned.  */
+  bool cut_floats = false;
   /* The branches whose value never completes, as a nested if or match
      whose branches all exit.  */
   std::set<Block *> noreturn_bodies;
@@ -898,6 +902,10 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
       && ((res.float_arms && !fc.returned_match)
 	  || sum_variant_index (unalias (res.type), bt.int_) < 0))
     v = convert_to (fc, v, bt.f64, body ? body->loc : UNKNOWN_LOCATION);
+  if (res.cut_floats && v.ok () && v.type->kind == TK_FLOAT_LIT && res.type
+      && unalias (res.type)->kind == TK_INT)
+    v = Value (fold_build1 (FIX_TRUNC_EXPR, gcc_type (res.type),
+			    default_literal (v).t), res.type);
   /* As with the official compiler, as where a value is assigned: a
      fixed array where an array is expected is a copy of its elements.  */
   v = convert_to (fc, v, res.type, body ? body->loc : UNKNOWN_LOCATION,
@@ -1304,6 +1312,7 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       return Value (build_empty_stmt (e->loc), bt.void_);
     }
   IfResult res;
+  res.cut_floats = flag_v_issue_compatible && e != fc.return_value;
   for (auto &br : e->ifs)
     if (float_lit_value (br.body))
       res.float_arms = true;
@@ -1433,7 +1442,9 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree a = save_to_tmp (fc, base.t);
-	  if (x->flag)
+	  /* The guards of ifs of the official compiler take no negative
+	     index, but its or blocks do.  */
+	  if (x->flag && !(flag_v_issue_compatible && br.is_guard))
 	    idx = Value (gated_index (fc, idx.t, arr_field (a, "len")),
 			 bt.int_);
 	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
@@ -1459,7 +1470,7 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree str = save_to_tmp (fc, base.t);
-	  if (x->flag)
+	  if (x->flag && !(flag_v_issue_compatible && br.is_guard))
 	    idx = Value (gated_index (fc, idx.t, str_field (str, "len")),
 			 bt.int_);
 	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
@@ -3683,6 +3694,12 @@ format_value (FnCtx &fc, Value v, const std::string &spec, location_t loc)
     {
       if (u->kind == TK_ENUM && (f.type == 0 || f.type == 's'))
 	goto as_string;
+      /* The official compiler forgets the rest of a format of digits of
+	 another base that has a sign.  */
+      if (flag_v_issue_compatible && f.plus
+	  && (f.type == 'x' || f.type == 'X' || f.type == 'o'
+	      || f.type == 'b'))
+	return to_string (fc, v, loc);
       int base = 10;
       int upper = 0;
       switch (f.type)
@@ -3767,6 +3784,24 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	  if (refuse_unlocked_read (fc, e->args[i], "used as non-mut "
 				    "interpolation object"))
 	    return error_value ();
+	  /* The official compiler finds no value in a constant of C alone,
+	     or in arithmetic on one.  */
+	  if (flag_v_issue_compatible)
+	    {
+	      std::function<bool (Expr *)> c_const = [&] (Expr *x) {
+		x = strip_parens (x);
+		if (x->kind == E_INFIX)
+		  return c_const (x->a) || c_const (x->b);
+		return x->kind == E_SELECTOR && x->a->kind == E_IDENT
+		       && x->a->name == "C" && !fc.lookup_var ("C");
+	      };
+	      if (c_const (e->args[i]))
+		{
+		  error_at (e->args[i]->loc, "expression does not return a "
+			    "value");
+		  return error_value ();
+		}
+	    }
 	  Value v = lower_print_operand (fc, e->args[i]);
 	  if (!v.ok ())
 	    return error_value ();
@@ -4521,9 +4556,13 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   vec<constructor_elt, va_gc> *ce = NULL;
   bool bad = false;
   bool union_default = false;
+  /* The members of a union that get their default values after the ones
+     that the literal gives.  */
+  vec<constructor_elt, va_gc> *late = NULL;
   for (auto &f : u->st->fields)
     {
       Value v;
+      bool late_member = false;
       auto it = named.find (f.name);
       if (it != named.end ())
 	{
@@ -4686,9 +4725,13 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	     that value.  */
 	  if (u->st->is_union)
 	    {
-	      if (!f.def || !named.empty () || base || union_default)
+	      /* The official compiler then gives the others their default
+		 values too, over what the literal gives.  */
+	      if (!f.def || (!flag_v_issue_compatible
+			     && (!named.empty () || base || union_default)))
 		continue;
 	      union_default = true;
+	      late_member = flag_v_issue_compatible;
 	    }
 	  VType *ft = unalias (f.type);
 	  /* As the official V compiler has it, a reference field without a
@@ -4759,10 +4802,25 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	 order.  */
       if (TREE_SIDE_EFFECTS (v.t) && !fc.discard)
 	v.t = save_to_tmp (fc, v.t);
+      if (late_member)
+	{
+	  CONSTRUCTOR_APPEND_ELT (late, f.field, v.t);
+	  continue;
+	}
       CONSTRUCTOR_APPEND_ELT (ce, f.field, v.t);
     }
   if (bad)
     return error_value ();
+  /* An initialized object keeps the last one alone.  */
+  if (late && fc.in_init)
+    {
+      constructor_elt last = late->last ();
+      vec_safe_truncate (ce, 0);
+      CONSTRUCTOR_APPEND_ELT (ce, last.index, last.value);
+    }
+  else if (late)
+    for (auto &elt : *late)
+      CONSTRUCTOR_APPEND_ELT (ce, elt.index, elt.value);
   /* What a union literal does not initialize is cleared, as V's
      documentation has it for unions that may hold an interface, which is
      then none, rather than what the stack held.  */
@@ -4980,6 +5038,10 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 	  && fc.subst.count (e->type->name)
 	  && (u->kind == TK_ARRAY || u->kind == TK_FIXED))
 	{
+	  /* But the official compiler drops the elements of one that is not
+	     of a fixed length.  */
+	  if (flag_v_issue_compatible && u->kind == TK_ARRAY)
+	    return zero_val (t);
 	  Expr *lit = new Expr ();
 	  lit->kind = E_ARRAY_LIT;
 	  lit->loc = e->loc;

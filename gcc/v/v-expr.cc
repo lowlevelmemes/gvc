@@ -1254,6 +1254,30 @@ lower_print_operand (FnCtx &fc, Expr *e)
     for (auto &c : sc.casts)
       if (c.path == p && !declared)
 	declared = c.from;
+  /* The official compiler takes the integer or bool that a reference to an
+     alias of a sum refers to for a reference, which is null where that is
+     zero; elsewhere, it reads what is there.  */
+  LocalVar *rv = strip_parens (e)->kind == E_IDENT
+		 ? fc.lookup_var (strip_parens (e)->name) : nullptr;
+  VType *rt_ = rv && rv->type && !is_error (rv->type) && !rv->is_mut
+	       ? unalias (rv->type) : nullptr;
+  if (flag_v_issue_compatible && rt_ && !fc.discard
+      && rt_->kind == TK_PTR && rt_->elem->kind == TK_ALIAS
+      && unalias (rt_->elem)->kind == TK_SUM)
+    {
+      Value v = lower_expr (fc, e);
+      if (!v.ok () || (unalias (v.type)->kind != TK_INT
+		       && unalias (v.type)->kind != TK_BOOL))
+	return v;
+      v = Value (save_to_tmp (fc, v.t), v.type);
+      Value s = to_string (fc, v, e->loc);
+      if (!s.ok ())
+	return s;
+      return Value (build3 (COND_EXPR, gcc_string_type (),
+			    build2 (EQ_EXPR, boolean_type_node, v.t,
+				    build_zero_cst (TREE_TYPE (v.t))),
+			    build_v_string ("&nil"), s.t), bt.string);
+    }
   /* Of an alias of a sum, as with the official compiler: a sum itself
      prints what it holds.  */
   if (!declared || declared->kind != TK_ALIAS
@@ -4306,6 +4330,27 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 	if (LocalVar *lv = fc.lookup_var (root->name))
 	  if (lv->is_ref && !lv->is_shared && !lv->captured)
 	    by_ref = true;
+      /* The official compiler has one of an element of an array or a map
+	 refer to the element, where it is now.  */
+      if (flag_v_issue_compatible && m->recv_mut)
+	for (Expr *x = strip_parens (e->a); x && (x->kind == E_SELECTOR
+						 || x->kind == E_INDEX);
+	     x = x->a ? strip_parens (x->a) : nullptr)
+	  if (x->kind == E_INDEX)
+	    {
+	      /* Not the copy that reading a map gives.  */
+	      VType *mt = expr_static_type (fc, strip_parens (x->a));
+	      if (mt && unalias (mt)->kind == TK_MAP && !fc.discard
+		  && (x->b->kind == E_STRING || x->b->kind == E_INT
+		      || x->b->kind == E_IDENT))
+		{
+		  Value place = lower_lvalue (fc, e->a);
+		  if (place.ok ())
+		    obj = place;
+		}
+	      by_ref |= obj.lvalue;
+	      break;
+	    }
       return bound_method_closure (fc, obj, e->name, m->params,
 				   m->param_mut, m->ret, m->variadic, by_ref,
 				   m->recv_mut, e->loc);
@@ -4454,6 +4499,13 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	  && fc.find_variant_set (vpath))
 	return lower_typeof (fc, a);
       VType *t = nullptr;
+      /* The official compiler has no name for what typeof(x).payload_type
+	 and typeof(x).pointee_type stand for.  */
+      if (flag_v_issue_compatible && e->name == "name" && !a->type && a->a
+	  && a->a->kind == E_SELECTOR && a->a->a
+	  && a->a->a->kind == E_TYPEOF
+	  && (a->a->name == "payload_type" || a->a->name == "pointee_type"))
+	return Value (build_v_string ("unknown"), bt.string);
       if (a->type)
 	t = fc.resolve (a->type);
       else if (VType *rt_ = reflected_type (fc, a->a))
@@ -6922,15 +6974,19 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 		b.type->name.c_str ());
       return error_value ();
     }
-  /* The result has the type that the official compiler gives it; a quotient
-     is that of the values.  */
+  /* The result has the type that the official compiler gives it, and a
+     quotient or a remainder is computed without a sign where that type and
+     the left operand have none.  */
   if (VType *mt = flag_v_issue_compatible
 		  && (op == T_PLUS || op == T_MINUS || op == T_STAR
 		      || op == T_SLASH || op == T_PERCENT || op == T_AMP
 		      || op == T_PIPE || op == T_CARET)
 		  ? mixed_int_type (a.type, b.type) : nullptr)
     {
-      VType *calc = op == T_SLASH ? bt.i128 : mt;
+      VType *calc = mt;
+      if (op == T_SLASH || op == T_PERCENT)
+	calc = TYPE_UNSIGNED (gcc_type (mt)) && TYPE_UNSIGNED (gcc_type (ta))
+	       ? bt.u64 : bt.i64;
       Value r = build_binop (fc, op,
 			     Value (fold_convert (gcc_type (calc), a.t), calc),
 			     Value (fold_convert (gcc_type (calc), b.t), calc),

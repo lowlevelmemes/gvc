@@ -147,6 +147,7 @@ v_array __v_arguments (void);
 bool __v_print_backtrace (v_int skip);
 v_int __v_os_errno (void);
 void __v_set_errno (v_int e);
+bool __v_issue_compatible (void);
 void *__v_c_stream (v_int n);
 void __v_drop_map (void *mp, void (*fn) (void *));
 void __v_drop_elems (void *p, v_int n, v_int size, void (*fn) (void *));
@@ -255,6 +256,7 @@ v_string __v_bool_str (bool b);
 v_string __v_rune_str (uint32_t r);
 v_string __v_ptr_str (const void *p);
 v_string __v_ptr_hex (const void *p);
+v_string __v_unqualified (v_string name);
 v_string __v_byte_ascii_str (uint32_t b);
 v_string __v_fmt_int (int64_t v, int is_signed, int base, int upper,
 		      v_int width, int flags);

@@ -1172,6 +1172,21 @@ ref_pattern (FnCtx &fc, Expr *e, std::string &name)
   return true;
 }
 
+/* Whether the type that T names is, or is made of, one of a single capital
+   letter that nothing declares, as V in `[]V'.  */
+
+static bool
+names_undeclared (FnCtx &fc, TypeRef *t)
+{
+  if (!t)
+    return false;
+  if (t->kind == TR_NAME && t->mod.empty () && t->args.empty ())
+    return t->name.size () == 1 && ISUPPER (t->name[0])
+	   && !fc.subst.count (t->name)
+	   && !(fc.mod && fc.mod->types.count (t->name));
+  return names_undeclared (fc, t->elem) || names_undeclared (fc, t->elem2);
+}
+
 /* Bind in FC what the condition E of a branch that is taken binds (see
    ref_pattern).  Returns the name that it bound, or an empty string.  */
 
@@ -1241,6 +1256,12 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
     case E_PAREN:
       return eval_comptime_cond (fc, e->a);
     case E_PREFIX:
+      {
+	std::string v;
+	if (e->op == T_NOT && flag_v_issue_compatible
+	    && ref_pattern (fc, e->a, v))
+	  return true;
+      }
       if (e->op == T_NOT)
 	return !eval_comptime_cond (fc, e->a);
       break;
@@ -1366,6 +1387,12 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	  }
 	VType *t = comptime_type_of (fc, e->a);
 	std::string v;
+	/* The official compiler matches such patterns only in `T is &V',
+	   not in what negates it, nor of types other than references.  */
+	if (flag_v_issue_compatible && !fc.subst.empty ()
+	    && (ref_pattern (fc, e, v) ? e->flag
+		: names_undeclared (fc, e->type)))
+	  return e->flag;
 	bool r = ref_pattern (fc, e, v) ? t && t->kind == TK_PTR
 		 : type_matches (t, e->type, fc);
 	return e->flag ? !r : r;

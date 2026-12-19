@@ -46,6 +46,32 @@ empty_string (void)
   return s;
 }
 
+/* The name of a type, NAME, without the modules in it: `[]Time' for
+   `[]time.Time'.  */
+
+v_string
+__v_unqualified (v_string name)
+{
+  v_string r = __v_string_new_len (name.len);
+  v_int n = 0, start = 0;
+  for (v_int i = 0; i < name.len; i++)
+    {
+      uint8_t c = name.str[i];
+      if (c == '.')
+	{
+	  n = start;
+	  continue;
+	}
+      r.str[n++] = c;
+      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	    || (c >= '0' && c <= '9') || c == '_'))
+	start = n;
+    }
+  r.str[n] = 0;
+  r.len = n;
+  return r;
+}
+
 v_string
 __v_string_concat (v_string a, v_string b)
 {

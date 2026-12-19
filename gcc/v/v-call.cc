@@ -4629,6 +4629,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 			      && sum_variant_names (t)[i] != (vs[i] ? vs[i]->name : "")
 			      ? variant_type_name (t, sum_variant_names (t)[i])
 			      : (vs[i] ? vs[i]->name : "void");
+	      /* The official compiler gives what follows the last dot.  */
+	      if (flag_v_issue_compatible
+		  && n.rfind ('.') != std::string::npos)
+		n = n.substr (n.rfind ('.') + 1);
 	      chain = build3 (COND_EXPR, void_type_node,
 			      build2 (EQ_EXPR, boolean_type_node,
 				      component (s, "_typ"),
@@ -4644,6 +4648,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 				component (o, "_itab"));
       tree ti = fold_convert (build_pointer_type (gcc_string_type ()),
 			      build_simple_mem_ref (itab));
+      /* Without the modules, as the official compiler has it.  */
+      if (flag_v_issue_compatible)
+	return Value (build_call_n (rt ("__v_unqualified"), 1,
+				    build_simple_mem_ref (ti)), bt.string);
       return Value (build_simple_mem_ref (ti), bt.string);
     }
   if (t->kind == TK_THREAD && name == "wait" && args.empty ())

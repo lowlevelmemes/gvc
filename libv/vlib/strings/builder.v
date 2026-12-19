@@ -188,17 +188,25 @@ pub mut:
 	starting_level int // The level of the first line.
 }
 
+fn C.__v_issue_compatible() bool
+
 // indent appends `s` laid out by its blocks: the indentation it has at the
 // start of its lines is replaced by `param.indent_count` of
 // `param.indent_char` per level, a line break follows the start of a
 // block and precedes its end, but an empty block stays as it is, and what
 // is in quotes, '' or "", is left alone.
 pub fn (mut b Builder) indent(s string, param IndentParam) {
+	// The official library takes each byte for a rune of its own.
+	as_runes := C.__v_issue_compatible()
 	mut level := param.starting_level
 	mut quote := u8(0)
 	mut line_start := true
 	for i := 0; i < s.len; i++ {
 		c := s[i]
+		if as_runes && c >= 0x80 && !line_start {
+			b.write_rune(rune(c))
+			continue
+		}
 		if quote != 0 {
 			b.write_u8(c)
 			if c == quote && s[i - 1] != `\\` {
@@ -233,6 +241,10 @@ pub fn (mut b Builder) indent(s string, param IndentParam) {
 		if line_start {
 			b.write_repeated_rune(param.indent_char, level * param.indent_count)
 			line_start = false
+		}
+		if as_runes && c >= 0x80 {
+			b.write_rune(rune(c))
+			continue
 		}
 		b.write_u8(c)
 		if is_quote {

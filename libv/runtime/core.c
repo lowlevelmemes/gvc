@@ -289,6 +289,14 @@ int __v_debug_build;
    leaves, as with the official V compiler's -gc none.  */
 int __v_free_on_growth;
 
+/* Whether the program was compiled with -fv-issue-compatible.  */
+
+bool
+__v_issue_compatible (void)
+{
+  return __v_free_on_growth;
+}
+
 void
 __v_rt_init (int argc, void *argv, int gc_mode)
 {
