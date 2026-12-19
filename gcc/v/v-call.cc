@@ -949,6 +949,114 @@ mut_option_arg (FnCtx &fc, Expr *a, VType *pt, bool kept)
   return NULL_TREE;
 }
 
+/* As V's documentation has it, a V function, FN of the type FT, that is
+   given by its name to a callback parameter of a C function is called by C
+   with the ints of C: the function that C calls, which extends the ones
+   that it gets and calls FN.  */
+
+static tree
+c_callback_thunk (tree fn, VType *ft)
+{
+  static std::map<tree, tree> known;
+  static int counter;
+  auto c_int = [] (VType *t) {
+    return t && unalias (t) == bt.int_;
+  };
+  bool needed = c_int (ft->ret);
+  for (size_t i = 0; i < ft->params.size (); i++)
+    if (c_int (ft->params[i])
+	&& !(i < ft->param_mut.size () && ft->param_mut[i]))
+      needed = true;
+  if (!needed || TYPE_PRECISION (gcc_type (bt.int_)) == 32)
+    return fn;
+  tree &thunk = known[fn];
+  if (thunk)
+    return thunk;
+  tree from = TREE_TYPE (fn);
+  tree narrow = gcc_type (bt.i32);
+  tree ret = c_int (ft->ret) ? narrow : TREE_TYPE (from);
+  std::vector<tree> types;
+  size_t i = 0;
+  for (tree a = TYPE_ARG_TYPES (from); a && TREE_VALUE (a) != void_type_node;
+       a = TREE_CHAIN (a), i++)
+    types.push_back (i < ft->params.size () && c_int (ft->params[i])
+		     && !(i < ft->param_mut.size () && ft->param_mut[i])
+		     ? narrow : TREE_VALUE (a));
+  thunk = new_function ("__v_c_callback_" + std::to_string (++counter),
+			build_function_type_array (ret, types.size (),
+						   types.data ()),
+			false, false);
+  tree decl = thunk;
+  queue_job ([=] () {
+    current_function_decl = decl;
+    allocate_struct_function (decl, false);
+    tree parms = NULL_TREE, *next = &parms;
+    vec<tree, va_gc> *av = NULL;
+    tree at = TYPE_ARG_TYPES (from);
+    for (tree pt : types)
+      {
+	tree p = build_decl (UNKNOWN_LOCATION, PARM_DECL, NULL_TREE, pt);
+	DECL_ARG_TYPE (p) = pt;
+	DECL_CONTEXT (p) = decl;
+	*next = p;
+	next = &DECL_CHAIN (p);
+	vec_safe_push (av, fold_convert (TREE_VALUE (at), p));
+	at = TREE_CHAIN (at);
+      }
+    DECL_ARGUMENTS (decl) = parms;
+    tree call = build_call_expr_loc_vec (UNKNOWN_LOCATION, fn, av);
+    tree body = alloc_stmt_list ();
+    if (VOID_TYPE_P (ret))
+      append_to_statement_list_force (call, &body);
+    else
+      append_to_statement_list_force
+	(build1 (RETURN_EXPR, void_type_node,
+		 build2 (INIT_EXPR, ret, DECL_RESULT (decl),
+			 fold_convert (ret, call))), &body);
+    std::vector<tree> vars;
+    finish_function (decl, body, vars);
+  });
+  return thunk;
+}
+
+/* V, an argument for the callback parameter of the type PT of a C function,
+   as C calls it.  */
+
+static Value
+c_callback (Value v, VType *pt)
+{
+  VType *f = unalias (v.type), *t = unalias (pt);
+  if (f->kind != TK_FN || t->kind != TK_FN || f->c_variadic || f->variadic)
+    return v;
+  tree fn = v.t;
+  STRIP_NOPS (fn);
+  if (TREE_CODE (fn) != ADDR_EXPR
+      || TREE_CODE (TREE_OPERAND (fn, 0)) != FUNCTION_DECL)
+    return v;
+  fn = TREE_OPERAND (fn, 0);
+  Value r = v;
+  /* The ints of a C function are those of C already.  */
+  Expr *x = v.src ? strip_parens (v.src) : nullptr;
+  if (!(x && x->kind == E_SELECTOR && x->a && x->a->kind == E_IDENT
+	&& x->a->name == "C"))
+    r.t = build_fold_addr_expr (c_callback_thunk (fn, f));
+  /* As with the official compiler, the result may be declared an int or an
+     i32, which are the same to C, but the parameters are as declared.  */
+  auto c_int = [] (VType *a) {
+    return a && (unalias (a) == bt.int_ || unalias (a) == bt.i32);
+  };
+  bool alike = f->params.size () == t->params.size ();
+  for (size_t i = 0; alike && i < f->params.size (); i++)
+    alike = (is_integer (unalias (f->params[i]))
+	     == is_integer (unalias (t->params[i])))
+	    && (!is_integer (unalias (f->params[i]))
+		|| unalias (f->params[i]) == unalias (t->params[i]));
+  if (alike && c_int (f->ret) && c_int (t->ret))
+    r.type = fn_type (f->params, f->param_mut, t->ret, false, false);
+  r.t = fold_convert (gcc_type (r.type), r.t);
+  return r;
+}
+
 /* Lower the arguments of a call to F, appending them to AV.  */
 
 static bool
@@ -1787,6 +1895,12 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       /* A bool is an integer to C.  */
       if (f->is_c && unalias (v.type)->kind == TK_BOOL && is_integer (pt))
 	v = Value (fold_convert (gcc_type (pt), v.t), pt);
+      if (f->is_c && !fc.discard && unalias (pt)->kind == TK_FN)
+	{
+	  if (!v.src)
+	    v.src = a;
+	  v = c_callback (v, pt);
+	}
       bool saved_kept = fc.arg_kept;
       fc.arg_kept = v_fn_may_keep_param (f, (int) i);
       Value c = convert_to (fc, v, pt, a->loc,
