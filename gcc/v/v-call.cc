@@ -1155,6 +1155,42 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       Expr *rest = new_expr (E_INDEX, sp->loc);
       rest->a = id;
       rest->b = range;
+      /* Where the elements are arrays of what the variadic parameter
+	 collects, `concat[int](...[][]int)' of `fn concat[T](a []T, b ...T)',
+	 the second one is what it collects.  */
+      VType *vt = unalias (f->params[np - 1]), *ae = unalias (arr.type)->elem;
+      if (vt->kind == TK_ARRAY && !f->is_c
+	  && strip_parens (sp->a)->kind != E_ARRAY_LIT
+	  && deep_unalias (ae) == deep_unalias (vt)
+	  && deep_unalias (vt->elem) != deep_unalias (ae))
+	{
+	  tree len = arr_field (tmp, "len");
+	  tree msg = build_v_string ("array decompose: too many elements for "
+				     + f->name);
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (GT_EXPR, boolean_type_node, len,
+				  isize_cst (2)),
+			  build_panic_str (msg, sp->loc),
+			  build_empty_stmt (loc)));
+	  std::string vname = "__v_collected_" + std::to_string (counter);
+	  tree vtmp = fc.tmp_for (vt);
+	  Value none = zero_val (vt);
+	  Value second = index_array (fc, Value (tmp, arr.type),
+				      Value (isize_cst (1), bt.int_),
+				      sp->loc, false);
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (GT_EXPR, boolean_type_node, len,
+				  isize_cst (1)),
+			  build2 (MODIFY_EXPR, TREE_TYPE (vtmp), vtmp,
+				  second.t),
+			  build2 (MODIFY_EXPR, TREE_TYPE (vtmp), vtmp,
+				  none.t)));
+	  LocalVar *cv = fc.declare (vname, vt, vtmp, false, sp->loc);
+	  cv->implicit = true;
+	  cv->used = true;
+	  rest = new_expr (E_IDENT, sp->loc);
+	  rest->name = vname;
+	}
       Expr *spread = new_expr (E_SPREAD, sp->loc);
       spread->a = rest;
       ex.push_back (spread);
