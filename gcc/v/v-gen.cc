@@ -1627,8 +1627,11 @@ enum_name_fn (VType *t)
 					 build_v_string (t->en->names[i]))),
 			    build_empty_stmt (UNKNOWN_LOCATION)));
 	  }
-	/* As with the official V compiler, Perm{.read | .write}.  */
-	fc.add (build_return (fc, cat (cat (build_v_string (t->name + "{"),
+	/* As with the official V compiler, Perm{.read | .write}, without
+	   the module of the type.  */
+	std::string short_name = t->name.substr (t->name.rfind ('.') + 1);
+	fc.add (build_return (fc, cat (cat (build_v_string (short_name
+							    + "{"),
 					    res),
 				       build_v_string ("}"))));
       }
