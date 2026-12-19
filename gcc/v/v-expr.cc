@@ -5390,7 +5390,9 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
       return Value (build_call_n (rt ("__v_string_concat"), 2, a.t, b.t),
 		    bt.string);
     }
-  /* Pointer arithmetic.  */
+  /* Pointer arithmetic, also `n + p`, as with the official compiler.  */
+  if (op == T_PLUS && is_integer (ta) && is_pointer (tb))
+    return build_binop (fc, op, b, a, loc);
   if (is_pointer (ta) && (op == T_PLUS || op == T_MINUS))
     {
       if (fc.unsafe_depth == 0)

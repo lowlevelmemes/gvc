@@ -3910,6 +3910,13 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  fc.add (build2 (MODIFY_EXPR, v_int_type (), res, isize_cst (0)));
 	  for_each (fc, a, loc, [&] (Value el, tree, tree) {
 	    Value c = lower_with_it (fc, args[0], el, bt.bool_);
+	    /* As with the official compiler, an operation that gives an
+	       integer, `it % 2`, counts the elements for which it is not
+	       zero.  */
+	    Expr *px = strip_parens (args[0]);
+	    if (c.ok () && px->kind == E_INFIX && is_integer (unalias (c.type)))
+	      c = Value (build2 (NE_EXPR, boolean_type_node, c.t,
+				 build_zero_cst (TREE_TYPE (c.t))), bt.bool_);
 	    c = convert_to (fc, c, bt.bool_, loc);
 	    if (!c.ok ())
 	      return;
