@@ -7910,12 +7910,12 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 		    && (strip_parens (arg)->kind == E_ARRAY_LIT
 			|| strip_parens (arg)->kind == E_MAP_LIT))))
     want = to;
-  /* `int(if c { x } else { y })' of floats converts what the branches give,
-     which an integer is not expected of.  */
+  /* `int(if c { x } else { y })' of floats or bools converts what the
+     branches give, which an integer is not expected of.  */
   if (want && ut->kind == TK_INT && (strip_parens (arg)->kind == E_IF
 				     || strip_parens (arg)->kind == E_MATCH))
     if (VType *bt_ = expr_type_quiet (fc, strip_parens (arg)))
-      if (unalias (bt_)->kind == TK_FLOAT
+      if (unalias (bt_)->kind == TK_FLOAT || unalias (bt_)->kind == TK_BOOL
 	  || unalias (bt_)->kind == TK_FLOAT_LIT)
 	want = nullptr;
   /* voidptr(p) of a reference P that a condition narrows to what it
