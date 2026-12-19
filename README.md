@@ -19,6 +19,11 @@ and the `COPYING*` files for its licences.
 
 ## Differences from the official V compiler
 
+By default, gvc takes the programs that the official compiler takes, and
+does what it does, but where that is unsafe, unsound, inconsistent or
+against V's documentation. `-fv-issue-compatible` follows the official
+compiler there too.
+
 ### Because it is a GCC front end
 
 - It is a compiler, not a build tool: it compiles one module per command
@@ -88,8 +93,8 @@ them:
   variables that share the arrays or maps of an immutable value, and
   `mut` methods on immutable fields;
 - shared values used outside `lock` and `rlock` blocks, but for the
-  single operations on a shared map, which lock it by themselves, and
-  for what `unsafe` code reads;
+  single operations on a shared map or array, which lock it by
+  themselves, and for what `unsafe` code reads;
 - smart casts read after the value may have been replaced: they end where
   the compiler sees it, and are checked at run time elsewhere;
 - `atomic` values of what cannot be atomic, and shared variables captured
@@ -112,8 +117,6 @@ official compiler leaves some of those references dangling.
   freeing what copies of the array still use.
 - A global that `@[_linker_section]` places needs a constant initialiser,
   as the program's loader reads it before the program runs.
-- A variable is never named `main` in the module `main`, also in a file
-  without a `module` clause, as in any other module.
 - A method bound to an element of an array or a value of a map,
   `a[i].method`, which may move, has its own copy of a value receiver,
   which a `mut` method changes, where the official compiler refers to
@@ -170,6 +173,13 @@ official compiler leaves some of those references dangling.
   compiler leaves out the names of aliases and interfaces.
 - An alias declares the type parameters that it uses, where the official
   compiler takes the others for `int`.
+- What the official compiler loses in some places works: the base and the
+  width of `${x:+08x}`, the elements of `T{a, b}` for an array type `T`,
+  the modules in the names that `type_name()` gives, and the members that
+  a union literal gives, over which it writes the default values of the
+  others. `$if T !is &V` is the opposite of `$if T is &V`, a quotient of
+  a signed and an unsigned integer is that of their values, and a branch
+  of an `if` that gives a float is not cut to the integer of another.
 - What V's documentation forbids is refused also where the official
   compiler misses it: changes to immutable values through reflection,
   `for mut`, embedded structs and generic functions, fixed arrays taken
@@ -178,13 +188,15 @@ official compiler leaves some of those references dangling.
 
 ## Issue-compatible mode
 
-`-fv-issue-compatible`, off by default, makes gvc accept and refuse
-programs as the official compiler does, as closely as it can, for code
-written for it. The stricter rules give the official compiler's warning or
-note, if any, instead of an error; the other deliberate differences take
-its behaviour, `-fv-unscoped-globals` included; and `@[before_vinit]` is
-an unknown attribute. The run-time checks and the locals kept on the heap
-stay, as they only change what programs with undefined behaviour do.
+`-fv-issue-compatible`, off by default, makes gvc behave as the
+official compiler does, its bugs and inconsistencies included, as closely
+as a GCC front end can. Programs are as safe as with the official compiler,
+and no safer: the stricter rules give its warning or note, if any, instead
+of an error, and smart casts are not checked at run time. The other
+deliberate differences take its behaviour, `-fv-unscoped-globals`
+included, and `@[before_vinit]` is an unknown attribute. Locals that the
+official compiler leaves references to dangling still live on the heap, as
+what such programs do is undefined.
 
 ## Known gaps
 

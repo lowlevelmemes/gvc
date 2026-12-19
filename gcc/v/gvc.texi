@@ -269,17 +269,19 @@ the cycle starts using it may have constants that are not computed yet.
 @opindex fv-issue-compatible
 @opindex fno-v-issue-compatible
 @item -fv-issue-compatible
-Accept and refuse programs as the official V compiler does, as closely as
-possible, for code written for it.  The rules that @command{gvc} has
-besides the official compiler's (@pxref{V Implementation}) are not checked, but
+Behave as the official V compiler does, its bugs and inconsistencies
+included, as closely as a front end of GCC can.  By default,
+@command{gvc} differs from it where what it does is unsafe, unsound,
+inconsistent or against V's documentation.  The rules that @command{gvc}
+has besides the official compiler's (@pxref{V Implementation}) are not
+checked, but
 for a warning or a note where the official compiler gives one; globals
 are visible in every module, as with @option{-fv-unscoped-globals},
 unless @option{-fno-v-unscoped-globals} is given; with
 @option{-fv-gc=none}, a growing array frees the storage that it leaves
 (which only matters for the module that contains @code{fn main}); the
 initializer of a global that @code{@@[_linker_section]} puts in a
-section need not be constant; a variable of a file without a
-@code{module} clause may be named @code{main}; a type may implement a
+section need not be constant; a type may implement a
 method of the @code{mut:} section of an interface, which V's
 documentation has implemented with a @code{mut} receiver, with any
 receiver; a reference may be the condition of a C @code{for} loop, for
@@ -293,9 +295,27 @@ condition takes out of an interface that was made of a reference prints
 as a reference; a type parameter that an alias does not declare is
 @code{int}; and
 @code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}
-are unknown attributes.  The checks that @command{gvc} makes at run time,
-and the locals that it keeps on the heap, stay: they only change what
-programs whose behavior V leaves undefined do.
+are unknown attributes.
+
+Programs are then as safe as with the official compiler, and no safer:
+reading a value through a smart cast does not check that the value still
+is what it was, and a field of a shared struct may be appended to, and
+its address taken, without locking the struct.  Also as with the official
+compiler, a format with a sign and the digits of another base, as
+@code{$@{x:+08x@}}, writes the decimal digits alone; @code{T@{a, b@}} of a
+@var{T} that is a dynamic array is empty; the members of a union with
+default values that its literal does not give get these over what it
+gives; @code{type_name()} leaves out the modules of types; @code{$if T
+!is &V} always holds; an @code{if} guard on @code{a#[i]} fails for a
+negative index; an integer is divided by one of the other sign as if
+neither had a sign, where the left one has none; the float that a
+branch of an @code{if} gives is cut to the integer that the first one
+gives; and a @code{mut} method of an element of an array or a map that is
+taken as a value refers to the element.
+
+The locals to which the official compiler leaves references dangling
+still live on the heap, as what programs with such references do is
+undefined.
 
 @opindex fv-unscoped-globals
 @opindex fno-v-unscoped-globals
@@ -785,15 +805,13 @@ to them.
 Calling a @code{mut} method on an immutable field of a mutable struct.
 @item
 Using a shared value outside a @code{lock} or @code{rlock} block, as V's
-documentation has it, but for the single operations on a shared map,
-which lock it by themselves, and for what code in an @code{unsafe} block
-reads: the official compiler checks it only where the field of a shared
-struct or an element of a shared array is written to and where a shared
-value, or what is read of one, is passed to a function, printed or the
-receiver of a method, also in an @code{unsafe} block, lets the other
-single operations on a shared array lock it by themselves, as
-@command{gvc} does in the issue-compatible mode and in @code{unsafe}
-blocks, and refuses a statement that uses two shared maps only if it
+documentation has it, but for the single operations on a shared map or
+array, which lock it by themselves, and for what code in an
+@code{unsafe} block reads: the official compiler checks it only where the
+field of a shared struct or an element of a shared array is written to
+and where a shared value, or what is read of one, is passed to a
+function, printed or the receiver of a method, also in an @code{unsafe}
+block, and refuses a statement that uses two shared maps only if it
 changes one of them.
 @item
 Reading a value through a smart cast, or through an option narrowed by
@@ -846,6 +864,12 @@ need an explicit @code{lock} or @code{rlock} block, iterating over the
 map and @code{if} guards on its elements included, and so does a
 statement that uses two shared maps.
 
+The operations on a @code{shared} array that the official compiler accepts
+without a lock block lock the array by themselves too, some of which the
+official compiler runs without locking it: the single reads of one,
+@code{a << x} and @code{a[i]++} of a shared variable, and the methods that
+insert, remove or sort the elements of a shared field.
+
 A smart cast of a sum type or an interface, and the narrowing of an
 option by @code{!= none}, end where the compiler sees that the value may
 be replaced: after a @code{mut} method of what holds it, or a call that
@@ -853,7 +877,8 @@ takes that, or the value itself as a whole, as a @code{mut} argument, or
 an assignment to what holds it.  Since the value may also be replaced
 where the compiler cannot see it, through another reference or later in
 a loop, each read through a smart cast or narrowing checks that the
-value still is what it relies on, and panics if not.
+value still is what it relies on, and panics if not, but with
+@option{-fv-issue-compatible}.
 
 @code{T@{@}} of a generic @code{T} that is a reference allocates what it
 refers to, as with the official V compiler for structs, sums, arrays and
