@@ -1,0 +1,11 @@
+0 0 0 0
+[]string
+map[string]int
+Option(none)
+Option([])
+Option({})
+Option(none)
+?[]u8
+Option([1, 2])
+?map[string]u8
+Option({'a': 1})

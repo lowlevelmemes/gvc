@@ -5987,6 +5987,20 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
       && to->elem->kind == TK_ALIAS && unalias (to->elem)->kind == TK_OPTION)
     to = unalias (to->elem);
   VType *ut = unalias (to);
+  /* As with the official compiler, `?[]T([])` does not give the empty
+     array its type, unlike `[]T([])` and the payload of an option
+     elsewhere.  */
+  if (ut->kind == TK_OPTION && ut->elem
+      && unalias (ut->elem)->kind == TK_ARRAY)
+    {
+      Expr *x = strip_parens (arg);
+      if (x->kind == E_ARRAY_LIT && x->args.empty () && !x->type)
+	{
+	  error_at (x->loc, "cannot infer the type of an empty array; use "
+			    "%<[]Type{}%>");
+	  return error_value ();
+	}
+    }
   /* Sum(v) of the variable of `$for v in Sum.variants`: the sum holding
      the default of that variant, as with the official compiler.  */
   if (arg->kind == E_IDENT && fc.ct.count (arg->name)
@@ -6038,10 +6052,14 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
   VType *want = ut->kind == TK_SUM || ut->kind == TK_IFACE
 		|| ut->kind == TK_OPTION ? nullptr : to;
   /* `?Color(.red)`: the shorthand of the enum of the option or the sum;
-     `?T(x or { none })`: an or block that may give an option.  */
+     `?T(x or { none })`: an or block that may give an option;
+     `?[]u8([1, 2])`, `?map[K]V({})`: literals of the payload.  */
   if (!want && (strip_parens (arg)->kind == E_ENUM_VAL
 		|| (ut->kind == TK_OPTION && strip_parens (arg)->kind == E_OR
-		    && strip_parens (arg)->or_kind == OR_BLOCK)))
+		    && strip_parens (arg)->or_kind == OR_BLOCK)
+		|| (ut->kind == TK_OPTION
+		    && (strip_parens (arg)->kind == E_ARRAY_LIT
+			|| strip_parens (arg)->kind == E_MAP_LIT))))
     want = to;
   Value v = lower_expr (fc, arg, want);
   if (!v.ok ())

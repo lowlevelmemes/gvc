@@ -4392,8 +4392,9 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	}
     }
   VType *ex = expected ? unalias (expected) : nullptr;
-  /* An array for an option is its payload, which the option wraps.  */
-  if (ex && ex->kind == TK_OPTION)
+  /* An array for an option or a result is its payload, which the option
+     or the result wraps.  */
+  if (ex && (ex->kind == TK_OPTION || ex->kind == TK_RESULT))
     {
       expected = ex->elem;
       ex = unalias (ex->elem);
@@ -4519,6 +4520,11 @@ Value
 lower_map_lit (FnCtx &fc, Expr *e, VType *expected)
 {
   VType *t = nullptr;
+  /* A map for an option or a result is its payload, which the option or
+     the result wraps.  */
+  if (expected && (unalias (expected)->kind == TK_OPTION
+		   || unalias (expected)->kind == TK_RESULT))
+    expected = unalias (expected)->elem;
   if (e->type)
     t = fc.resolve (e->type);
   else if (expected && unalias (expected)->kind == TK_MAP)
