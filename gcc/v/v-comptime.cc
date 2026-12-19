@@ -1757,6 +1757,19 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
   if (e->kind == E_COMPTIME_SELECTOR)
     {
       /* obj.$(field.name) / obj.$method  */
+      VType *tt = nullptr;
+      if (!e->b && fc.ct.count (e->name) && fc.ct[e->name].kind == "method"
+	  && is_type_expr (fc, e->a, &tt) && tt)
+	{
+	  /* T.$method: the method as a value of the receiver and the
+	     parameters, as T.name is.  */
+	  Expr *s = new Expr ();
+	  s->kind = E_SELECTOR;
+	  s->a = e->a;
+	  s->name = fc.ct[e->name].str;
+	  s->loc = e->loc;
+	  return lower_expr (fc, s, expected);
+	}
       Value obj = lower_lvalue (fc, e->a);
       if (!obj.ok ())
 	return obj;
