@@ -2123,9 +2123,13 @@ register_fn (Module *m, FnDecl *fd)
     }
   m->fns[fd->name] = f;
   m->all_fns.push_back (f);
-  if (fd->name == "init" && !fd->is_method)
+  /* As with the official compiler, only without parameters and a result:
+     an `init` or a `cleanup` with them is an ordinary function.  */
+  bool bare = !fd->is_method && fd->sig.params.empty () && !fd->sig.ret
+	      && fd->generic_params.empty ();
+  if (fd->name == "init" && bare)
     m->has_init_fn = true;
-  if (fd->name == "cleanup" && !fd->is_method)
+  if (fd->name == "cleanup" && bare)
     m->has_cleanup_fn = true;
 }
 
