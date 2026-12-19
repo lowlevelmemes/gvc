@@ -1187,7 +1187,8 @@ static void
 collect_addr_taken_block (Block *b, std::set<std::string> &out);
 
 /* The variable whose element or field V, `&a[i]` or `&a.f`, maybe in
-   unsafe code, refers to, or null.  */
+   unsafe code, refers to, or null; or the variable of a sum that V,
+   `&(a as T)`, refers to the value of, or a part of it.  */
 
 static Expr *
 part_address_root (Expr *v)
@@ -1200,10 +1201,10 @@ part_address_root (Expr *v)
   if (!v || v->kind != E_PREFIX || v->op != T_AMP || !v->a)
     return nullptr;
   Expr *x = strip_parens (v->a);
-  if (x->kind != E_INDEX && x->kind != E_SELECTOR)
+  if (x->kind != E_INDEX && x->kind != E_SELECTOR && x->kind != E_AS)
     return nullptr;
   while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
-	       || x->kind == E_PAREN))
+	       || x->kind == E_PAREN || x->kind == E_AS))
     x = x->a;
   return x && x->kind == E_IDENT && x->targs.empty () ? x : nullptr;
 }
@@ -1559,6 +1560,205 @@ collect_addr_taken_expr (Expr *e, std::set<std::string> &out)
     }
   /* Anonymous functions have their own locals; captured variables are
      copied, so they do not escape through the closure.  */
+}
+
+/* Whether E uses the local NAME, which holds the address of a part of
+   another variable, otherwise than through it, as `*p`, `p.f` or `p[i]`
+   do, or to compare it: returning it, storing it, giving it to a call or
+   as the receiver of a method, capturing it, or taking the address of
+   what it refers to.  SAFE: E is in such a position itself.  */
+
+static bool
+ref_local_escapes (Expr *e, const std::string &name, bool safe = false);
+
+static bool
+ref_local_escapes_block (Block *b, const std::string &name);
+
+static bool
+ref_local_escapes_stmt (Stmt *s, const std::string &name)
+{
+  if (!s)
+    return false;
+  for (auto *l : s->lhs)
+    {
+      Expr *x = strip_parens (l);
+      /* Assigned to, or a part of what it refers to is.  */
+      if (x->kind == E_IDENT)
+	continue;
+      if (ref_local_escapes (x, name, true))
+	return true;
+    }
+  for (auto *r : s->rhs)
+    if (ref_local_escapes (r, name))
+      return true;
+  return ref_local_escapes (s->expr, name)
+	 || ref_local_escapes (s->msg, name)
+	 || ref_local_escapes_stmt (s->init, name)
+	 || ref_local_escapes_stmt (s->post, name)
+	 || ref_local_escapes_stmt (s->else_stmt, name)
+	 || ref_local_escapes_block (s->body, name);
+}
+
+static bool
+ref_local_escapes_block (Block *b, const std::string &name)
+{
+  if (b)
+    for (auto *s : b->stmts)
+      if (ref_local_escapes_stmt (s, name))
+	return true;
+  return false;
+}
+
+static bool
+ref_local_escapes (Expr *e, const std::string &name, bool safe)
+{
+  if (!e)
+    return false;
+  switch (e->kind)
+    {
+    case E_IDENT:
+      return e->name == name && !safe;
+    case E_PAREN:
+      return ref_local_escapes (e->a, name, safe);
+    case E_SELECTOR:
+      return ref_local_escapes (e->a, name, true);
+    case E_INDEX:
+      return ref_local_escapes (e->a, name, true)
+	     || ref_local_escapes (e->b, name);
+    case E_PREFIX:
+      if (e->op == T_STAR)
+	return ref_local_escapes (e->a, name, true);
+      if (e->op == T_AMP)
+	{
+	  Expr *r = e->a;
+	  while (r && (r->kind == E_PAREN || r->kind == E_SELECTOR
+		       || r->kind == E_INDEX || r->kind == E_PREFIX))
+	    r = r->a;
+	  if (r && r->kind == E_IDENT && r->name == name)
+	    return true;
+	}
+      break;
+    case E_INFIX:
+      if (e->op == T_EQ || e->op == T_NE)
+	return ref_local_escapes (e->a, name, true)
+	       || ref_local_escapes (e->b, name, true);
+      break;
+    case E_CALL:
+      if (e->a && e->a->kind == E_SELECTOR && e->a->a)
+	{
+	  Expr *r = strip_parens (e->a->a);
+	  if (r->kind == E_IDENT && r->name == name)
+	    return true;
+	}
+      break;
+    case E_FN_LIT:
+      if (e->fn)
+	for (auto &c : e->fn->captures)
+	  if (c.name == name)
+	    return true;
+      return false;
+    default:
+      break;
+    }
+  if (ref_local_escapes (e->a, name) || ref_local_escapes (e->b, name)
+      || ref_local_escapes (e->c, name)
+      || ref_local_escapes_block (e->block, name))
+    return true;
+  for (auto *x : e->args)
+    if (ref_local_escapes (x, name))
+      return true;
+  for (auto *x : e->rargs)
+    if (ref_local_escapes (x, name))
+      return true;
+  for (auto &br : e->ifs)
+    if (ref_local_escapes (br.cond, name)
+	|| ref_local_escapes_block (br.body, name))
+      return true;
+  for (auto &br : e->matches)
+    if (ref_local_escapes_block (br.body, name))
+      return true;
+  for (auto &br : e->selects)
+    if (ref_local_escapes_stmt (br.stmt, name)
+	|| ref_local_escapes_block (br.body, name))
+      return true;
+  return false;
+}
+
+/* The locals of block B, by name, that are given the address of a part of
+   another variable, `p := &x.f` or `p = &x[i]`, with those variables.  */
+
+static void
+collect_part_aliases (Block *b,
+		      std::map<std::string, std::set<std::string> > &out)
+{
+  std::function<void (Expr *)> ex;
+  std::function<void (Stmt *)> st;
+  std::function<void (Block *)> bl = [&] (Block *b) {
+    if (b)
+      for (auto *x : b->stmts)
+	st (x);
+  };
+  ex = [&] (Expr *e) {
+    if (!e)
+      return;
+    ex (e->a);
+    ex (e->b);
+    ex (e->c);
+    for (auto *x : e->args)
+      ex (x);
+    for (auto *x : e->rargs)
+      ex (x);
+    bl (e->block);
+    for (auto &br : e->ifs)
+      {
+	ex (br.cond);
+	bl (br.body);
+      }
+    for (auto &br : e->matches)
+      bl (br.body);
+    for (auto &br : e->selects)
+      {
+	st (br.stmt);
+	bl (br.body);
+      }
+  };
+  st = [&] (Stmt *s) {
+    if (!s)
+      return;
+    if (s->kind == S_DECL || s->kind == S_ASSIGN)
+      for (size_t i = 0; i < s->lhs.size () && i < s->rhs.size (); i++)
+	{
+	  Expr *l = strip_parens (s->lhs[i]);
+	  if (l->kind == E_IDENT)
+	    if (Expr *r = part_address_root (s->rhs[i]))
+	      out[l->name].insert (r->name);
+	}
+    for (auto *e : s->lhs)
+      ex (e);
+    for (auto *e : s->rhs)
+      ex (e);
+    ex (s->expr);
+    st (s->init);
+    st (s->post);
+    st (s->else_stmt);
+    bl (s->body);
+  };
+  bl (b);
+}
+
+/* As with the official compiler, a variable the address of a part of
+   which a local holds that is used otherwise than through it lives on the
+   heap: returned or stored, the local would outlive it.  */
+
+static void
+collect_escaping_part_aliases (Block *body, std::set<std::string> &heap)
+{
+  std::map<std::string, std::set<std::string> > aliases;
+  collect_part_aliases (body, aliases);
+  for (auto &a : aliases)
+    if (ref_local_escapes_block (body, a.first))
+      for (auto &v : a.second)
+	heap.insert (v);
 }
 
 /* ---------------------------------------------------------------------
@@ -2733,6 +2933,7 @@ emit_fn_body (FnInfo *f)
   std::set<std::string> heap;
   BorrowMap borrowed;
   collect_addr_taken_block (f->decl->body, heap);
+  collect_escaping_part_aliases (f->decl->body, heap);
   collect_bound_mut_refs (f, heap);
   collect_borrowed_heap (f, heap, borrowed);
   std::set<std::string> *saved_heap = heap_locals;
