@@ -5584,8 +5584,12 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	      break;
 	    }
 	}
+      /* As with the official compiler, `p[i]` of a `p &string` is the i-th
+	 of several strings, as with other pointers, and only `p[a..b]` a
+	 part of the string.  */
       if (pe->kind == TK_ARRAY || pe->kind == TK_MAP || pe->kind == TK_FIXED
-	  || pe->kind == TK_STRING || pe->kind == TK_PTR)
+	  || (pe->kind == TK_STRING && is_slice_expr (e))
+	  || pe->kind == TK_PTR)
 	{
 	  if (pe->kind == TK_PTR && fc.unsafe_depth)
 	    break;
@@ -5805,9 +5809,17 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
       {
 	if (fc.unsafe_depth == 0)
 	  {
-	    error_at (e->loc, "pointer indexing is only allowed in %<unsafe%> "
-			      "blocks");
-	    return error_value ();
+	    /* The official compiler misses that of a `&string` parameter.  */
+	    Expr *px = strip_parens (e->a);
+	    LocalVar *plv = px && px->kind == E_IDENT
+			    ? fc.lookup_var (px->name) : nullptr;
+	    bool missed = plv && plv->is_param && t->kind == TK_PTR
+			  && unalias (t->elem)->kind == TK_STRING;
+	    if (stricter_rule (e->loc, missed ? Upstream::none
+					      : Upstream::error,
+			       "pointer indexing is only allowed in "
+			       "%<unsafe%> blocks"))
+	      return error_value ();
 	  }
 	VType *et = t->kind == TK_PTR ? t->elem : bt.u8;
 	Value idx = lower_expr (fc, e->b, bt.int_);
