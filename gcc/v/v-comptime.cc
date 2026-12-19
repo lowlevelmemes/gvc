@@ -185,6 +185,11 @@ comptime_type_of (FnCtx &fc, Expr *x)
   if (x->kind == E_SELECTOR && x->name == "unaliased_typ" && x->a
       && is_type_expr (fc, x->a, &t) && t)
     return unalias (t);
+  /* `typeof[T]().idx is $int', as of `.typ', as with the official
+     compiler.  */
+  if (x->kind == E_SELECTOR && x->name == "idx" && x->a
+      && x->a->kind == E_TYPEOF && x->a->type)
+    return fc.resolve (x->a->type);
   if (x->kind == E_SELECTOR && (x->name == "typ" || x->name == "type")
       && x->a && x->a->kind == E_IDENT && !fc.lookup_var (x->a->name))
     {
@@ -246,8 +251,10 @@ type_matches (VType *t, TypeRef *tr, FnCtx &fc)
 	return u->kind == TK_OPTION;
       if (g == "$string")
 	return u->kind == TK_STRING;
+      /* As with the official compiler, a voidptr is one, too.  */
       if (g == "$pointer")
-	return u->kind == TK_PTR;
+	return u->kind == TK_PTR || u->kind == TK_VOIDPTR
+	       || u->kind == TK_NIL;
       if (g == "$voidptr")
 	return u->kind == TK_VOIDPTR;
       if (g == "$shared")
