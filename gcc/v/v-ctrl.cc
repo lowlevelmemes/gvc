@@ -4549,10 +4549,17 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
     }
   VType *et = nullptr;
   bool fixed = e->flag;
+  /* Whether the fixed array that is expected has as many elements as the
+     literal: if not, as with the official compiler, a literal without `!`
+     is an array, which a cast takes the first elements of, with zeros past
+     its end, and which does not pass as a fixed array elsewhere; and one
+     with `!` is a fixed array of its own length.  */
+  bool fixed_len = ex && ex->kind == TK_FIXED
+		   && (size_t) ex->len == e->args.size ();
   if (ex && (ex->kind == TK_ARRAY || ex->kind == TK_FIXED))
     {
       et = ex->elem;
-      if (ex->kind == TK_FIXED)
+      if (ex->kind == TK_FIXED && (fixed_len || e->args.empty ()))
 	fixed = true;
     }
   if (e->args.empty ())
@@ -4636,7 +4643,7 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	if (!TREE_CONSTANT (x))
 	  all_const = false;
       TREE_CONSTANT (c) = all_const;
-      return Value (c, ex && ex->kind == TK_FIXED ? expected : ft);
+      return Value (c, fixed_len ? expected : ft);
     }
   VType *at = array_of (et);
   if (ex && ex->kind == TK_ARRAY && unalias (ex->elem) == unalias (et))
