@@ -1892,6 +1892,24 @@ expr_path (Expr *e, std::string &out)
       out = "*" + base;
       return true;
     }
+  /* obj.$(field.name) of a reflection loop, whose casts end with the
+     branch of the iteration that narrows it.  */
+  if (e->kind == E_COMPTIME_SELECTOR && e->a)
+    {
+      std::string base;
+      if (!expr_path (e->a, base))
+	return false;
+      if (e->b && e->b->kind == E_SELECTOR && e->b->a
+	  && e->b->a->kind == E_IDENT)
+	out = base + ".$(" + e->b->a->name + "." + e->b->name + ")";
+      else if (e->b && e->b->kind == E_STRING)
+	out = base + "." + e->b->name;
+      else if (!e->b && !e->name.empty ())
+	out = base + ".$" + e->name;
+      else
+	return false;
+      return true;
+    }
   if (e->kind == E_INDEX && e->b && (e->b->kind == E_INT
 				     || e->b->kind == E_IDENT))
     {
@@ -3685,6 +3703,7 @@ expr_static_type (FnCtx &fc, Expr *e)
   std::string path;
   if (e->kind == E_IDENT || e->kind == E_SELECTOR || e->kind == E_INDEX
       || (e->kind == E_PREFIX && e->op == T_STAR) || first_last_call (e)
+      || (e->kind == E_COMPTIME_SELECTOR && e->b)
       || (e->kind == E_OR && e->or_kind != OR_BLOCK
 	  && expr_path (e->a, path)))
     {
@@ -8060,6 +8079,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_COMPTIME_SELECTOR:
       r = lower_comptime_selector (fc, e, expected);
+      if (r.ok () && e->a && (e->b || fc.ct.count (e->name)))
+	r = apply_smartcast (fc, e, r);
       break;
     case E_LIKELY:
       {
