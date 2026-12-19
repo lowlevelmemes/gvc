@@ -1,0 +1,15 @@
+1
+&['a']
+HasLen(['a'])
+HasLen('abc')
+3
+4
+1
+true
+true
+true
+true
+true
+ABC
+1
+[3, 2]

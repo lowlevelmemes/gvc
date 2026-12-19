@@ -4074,6 +4074,32 @@ same_type (VType *a, VType *b)
   return false;
 }
 
+/* The type of the field NAME of T, an array or a string, which interfaces may
+   declare, as with the official compiler; null if it has none.  */
+
+static VType *
+builtin_field_type (VType *t, const std::string &name)
+{
+  if (t->kind == TK_ARRAY)
+    {
+      if (name == "data")
+	return bt.voidptr;
+      if (name == "flags" && bt.array_flags)
+	return bt.array_flags;
+      if (name == "len" || name == "cap" || name == "offset"
+	  || name == "element_size")
+	return bt.int_;
+    }
+  if (unalias (t)->kind == TK_STRING)
+    {
+      if (name == "str")
+	return bt.byteptr;
+      if (name == "len" || name == "is_lit")
+	return bt.int_;
+    }
+  return nullptr;
+}
+
 bool
 type_implements (VType *t, VType *iface, std::string *why)
 {
@@ -4174,6 +4200,11 @@ type_implements (VType *t, VType *iface, std::string *why)
   for (auto &fi : iface->iface->fields)
     {
       bool found = false;
+      /* Not the fields of the `mut:' section, through which an array could
+	 be made longer than its elements.  */
+      if (VType *ft = fi.is_mut ? nullptr : builtin_field_type (t, fi.name))
+	found = same_type (ft, fi.type)
+		|| (ft == bt.byteptr && unalias (fi.type)->kind == TK_VOIDPTR);
       if (u->kind == TK_STRUCT)
 	{
 	  resolve_struct (u);

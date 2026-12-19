@@ -755,6 +755,15 @@ static bool
 find_field_offset (VType *t, const std::string &name, tree *off)
 {
   VType *u = unalias (t);
+  /* The fields of arrays and strings.  */
+  if (u->kind == TK_ARRAY || u->kind == TK_STRING)
+    for (tree f = TYPE_FIELDS (gcc_type (u)); f; f = DECL_CHAIN (f))
+      if (TREE_CODE (f) == FIELD_DECL && DECL_NAME (f)
+	  && name == IDENTIFIER_POINTER (DECL_NAME (f)))
+	{
+	  *off = byte_position (f);
+	  return true;
+	}
   if (u->kind != TK_STRUCT)
     return false;
   resolve_struct (u);

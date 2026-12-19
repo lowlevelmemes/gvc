@@ -2420,6 +2420,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       return wrap_option (fc, v, to, loc);
     case TK_IFACE:
       {
+	/* As with the official compiler, an array that is given for an
+	   interface with fields needs a cast.  */
+	if (f->kind == TK_ARRAY && ctx && strcmp (ctx, "argument") == 0
+	    && (resolve_iface (t), !t->iface->fields.empty ()))
+	  {
+	    error_at (loc, "%qs does not implement interface %qs without a "
+		      "cast, %<%s(...)%>", v.type->name.c_str (),
+		      to->name.c_str (), to->name.c_str ());
+	    return error_value ();
+	  }
 	/* An immutable argument is held as a copy (see iface_refers).  */
 	bool saved = iface_arg_copy;
 	iface_arg_copy = ctx && !strcmp (ctx, "argument");
