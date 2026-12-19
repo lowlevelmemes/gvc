@@ -1,0 +1,15 @@
+Value Value([1, 2])
+Value Value([1, 2])
+Value Value(3)
+Value Value(7)
+AB(A{
+    n: 1
+})
+AB(B{
+    s: 'x'
+})
+AB(B{
+    s: 'b'
+})
+1
+[1, 2]

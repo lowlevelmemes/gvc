@@ -537,6 +537,66 @@ none_branch_option (FnCtx &fc, const std::vector<Block *> &bodies,
   return option_of (t);
 }
 
+/* The sum type or the interface that the if expression E gives where
+   EXPECTED does not say, as with the official compiler: that which a
+   branch gives where the others give its variants or types that
+   implement it.  Null otherwise.  A match takes the type of its first
+   branch, as with the official compiler.  */
+
+static VType *
+sum_branch_type (FnCtx &fc, Expr *e, VType *expected)
+{
+  if (expected && unalias (expected)->kind != TK_VOID)
+    return nullptr;
+  std::vector<VType *> types;
+  VType *sum = nullptr;
+  for (size_t i = 0; i < e->ifs.size (); i++)
+    {
+      Block *b = e->ifs[i].body;
+      if (!b || b->stmts.empty () || b->stmts.back ()->kind != S_EXPR
+	  || !b->stmts.back ()->expr)
+	continue;
+      Expr *x = strip_parens (b->stmts.back ()->expr);
+      if (x->kind == E_FN_LIT || x->kind == E_NONE)
+	return nullptr;
+      /* Typed with what the conditions narrow there, as the branch is
+	 lowered.  */
+      fc.push_scope ();
+      bool saved_else = fc.else_chain_casts;
+      fc.else_chain_casts = true;
+      for (size_t j = 0; j < i; j++)
+	if (e->ifs[j].cond && !e->ifs[j].is_guard)
+	  add_cond_smartcasts (fc, e->ifs[j].cond, false);
+      fc.else_chain_casts = saved_else;
+      if (e->ifs[i].cond && !e->ifs[i].is_guard)
+	add_cond_smartcasts (fc, e->ifs[i].cond, true);
+      VType *t = expr_type_quiet (fc, x);
+      fc.pop_scope ();
+      if (t && is_error (t))
+	t = nullptr;
+      types.push_back (t);
+      if (t && (unalias (t)->kind == TK_SUM || unalias (t)->kind == TK_IFACE)
+	  && !sum)
+	sum = t;
+    }
+  if (!sum || types.size () < 2)
+    return nullptr;
+  /* The others may also be of no type here, as a narrowed value that a
+     branch's condition gives.  */
+  for (VType *t : types)
+    {
+      if (!t || unalias (t) == unalias (sum))
+	continue;
+      VType *d = unalias (t)->kind == TK_INT_LIT ? bt.int_
+		 : unalias (t)->kind == TK_FLOAT_LIT ? bt.f64 : t;
+      if (unalias (sum)->kind == TK_SUM
+	  ? sum_variant_index (unalias (sum), d) < 0
+	  : !type_implements (d, unalias (sum)))
+	return nullptr;
+    }
+  return sum;
+}
+
 /* The type of the match expression E where nothing else gives it, as
    with the official compiler: when its first branch gives an integer
    literal, that of the first later branch that gives something else, if
@@ -974,6 +1034,8 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       for (auto &br : e->ifs)
 	bodies.push_back (br.body);
       res.type = none_branch_option (fc, bodies, expected, res);
+      if (!res.type)
+	res.type = sum_branch_type (fc, e, expected);
     }
   if (!as_stmt && expected && unalias (expected)->kind != TK_VOID)
     res.type = nullptr;
