@@ -1185,10 +1185,21 @@ Parser::parse_struct_body (StructDecl *sd)
       f.is_pub = sec_pub;
       f.is_mut = sec_mut;
       f.is_global = sec_global;
-      /* Inline modifiers.  */
+      /* Inline modifiers; not before a map type, `map[K]V`, which is the
+	 type of a field of the modifier's name, as with the official
+	 compiler.  */
+      auto map_type_at = [&] (size_t i) {
+	if (pos_ + i + 1 >= toks_.size ())
+	  return false;
+	const Token &m = toks_[pos_ + i], &b = toks_[pos_ + i + 1];
+	return m.kind == T_NAME && m.val == "map" && b.kind == T_LBRACKET
+	       && LOCATION_LINE (b.loc) == LOCATION_LINE (m.loc)
+	       && (size_t) LOCATION_COLUMN (b.loc)
+		  == (size_t) LOCATION_COLUMN (m.loc) + 3;
+      };
       if (at (K_PUB) && peek_kind () == K_MUT
 	  && (peek_kind (2) == T_NAME || tok_is_keyword (peek_kind (2)))
-	  && !peek (2).nl_before && !peek (3).nl_before)
+	  && !peek (2).nl_before && !peek (3).nl_before && !map_type_at (2))
 	{
 	  next ();
 	  next ();
@@ -1197,15 +1208,15 @@ Parser::parse_struct_body (StructDecl *sd)
 	}
       else if (at (K_PUB) && (peek_kind () == T_NAME
 			      || (tok_is_keyword (peek_kind ())
-				  && peek_kind () != K_MUT))
-	       && !peek (2).nl_before)
+				  && (peek_kind () != K_MUT || map_type_at (2))))
+	       && !peek (2).nl_before && !map_type_at (1))
 	{
 	  next ();
 	  f.is_pub = true;
 	}
       else if (at (K_MUT) && (peek_kind () == T_NAME
 			      || tok_is_keyword (peek_kind ()))
-	       && !peek (2).nl_before)
+	       && !peek (2).nl_before && !map_type_at (1))
 	{
 	  next ();
 	  f.is_mut = true;
