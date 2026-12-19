@@ -3560,6 +3560,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
       while (unalias (rt0)->kind == TK_PTR && !alias_method (rt0))
 	{
 	  if (rt0->kind == TK_ALIAS && mname != "str"
+	      && !unalias (unalias (rt0)->elem)->is_c
 	      && find_method (unalias (rt0)->elem, mname, nullptr))
 	    {
 	      error_at (loc, "type %qs has no method %qs, which the type "

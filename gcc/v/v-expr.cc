@@ -8372,7 +8372,18 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (unalias (v.type)->kind == TK_PTR && unalias (v.type)->elem
 		    && unalias (unalias (v.type)->elem)->kind == TK_IFACE
 		    && unalias (t)->kind != TK_IFACE)
-		  v = deref (v);
+		  {
+		    /* But as a C struct, whose name may be the one that the
+		       official compiler gives the interface in C, it refers
+		       to the interface value itself.  */
+		    if (unalias (t)->is_c)
+		      {
+			if (!pointer_cast_ok (fc, t, v, x->args[0], e->loc))
+			  return error_value ();
+			return Value (fold_convert (gcc_type (pt), v.t), pt);
+		      }
+		    v = deref (v);
+		  }
 		/* &T(i) of an interface value reads what it holds as a T, as
 		   with the official compiler, which takes it outside unsafe
 		   code too, whatever the interface holds.  */
