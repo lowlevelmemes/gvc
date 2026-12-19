@@ -1012,6 +1012,21 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	      && comptime_string (fc, e->b, hay))
 	    return (hay.find (needle) != std::string::npos)
 		   == (e->op == K_IN);
+	  /* `'x' in method.attrs`, `'x' !in method.attrs`.  */
+	  if (e->b && e->b->kind == E_SELECTOR && e->b->name == "attrs"
+	      && e->b->a && e->b->a->kind == E_IDENT)
+	    {
+	      auto it = fc.ct.find (e->b->a->name);
+	      if (it != fc.ct.end () && it->second.kind == "method"
+		  && it->second.method && it->second.method->decl
+		  && comptime_string (fc, e->a, needle))
+		{
+		  bool found = false;
+		  for (auto &at : it->second.method->decl->attrs)
+		    found |= attr_text (at) == needle;
+		  return found == (e->op == K_IN);
+		}
+	    }
 	}
       if (e->op == T_EQ || e->op == T_NE || e->op == T_LT || e->op == T_GT
 	  || e->op == T_LE || e->op == T_GE)
@@ -1111,6 +1126,24 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 		return r.size () >= a.size ()
 		       && r.compare (r.size () - a.size (), a.size (), a) == 0;
 	      return r.find (a) != std::string::npos;
+	    }
+	}
+      /* method.attrs.contains('x'), as `'x' in method.attrs`.  */
+      if (e->a && e->a->kind == E_SELECTOR && e->a->name == "contains"
+	  && e->args.size () == 1 && e->a->a
+	  && e->a->a->kind == E_SELECTOR && e->a->a->name == "attrs"
+	  && e->a->a->a && e->a->a->a->kind == E_IDENT)
+	{
+	  auto it = fc.ct.find (e->a->a->a->name);
+	  std::string a;
+	  if (it != fc.ct.end () && it->second.kind == "method"
+	      && it->second.method && it->second.method->decl
+	      && comptime_string (fc, e->args[0], a))
+	    {
+	      for (auto &at : it->second.method->decl->attrs)
+		if (attr_text (at) == a)
+		  return 1;
+	      return 0;
 	    }
 	}
       {
