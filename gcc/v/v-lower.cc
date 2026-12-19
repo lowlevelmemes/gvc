@@ -6619,7 +6619,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 /* ---------------------------------------------------------------------
    Constants and globals.  */
 
-static tree
+tree
 global_var_decl (const std::string &symbol, tree type, bool external)
 {
   tree v = build_decl (UNKNOWN_LOCATION, VAR_DECL,

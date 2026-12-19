@@ -4516,6 +4516,33 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	    return Value (null_pointer_node, bt.voidptr);
 	  if (e->name == "EOF")
 	    return Value (isize_cst (-1), bt.int_);
+	  /* As V's documentation has it, a C global needs no declaration
+	     where the context gives its type: `[4]u8(C.buffer)`.  A name
+	     without lower case letters is one of a macro, as a rule.  */
+	  bool lower = false;
+	  for (char c : e->name)
+	    lower = lower || ISLOWER (c);
+	  VType *xt = expected ? unalias (expected) : nullptr;
+	  if (lower && xt && !is_error (xt) && xt->kind != TK_VOID
+	      && xt->kind != TK_INT_LIT && xt->kind != TK_FLOAT_LIT
+	      && xt->kind != TK_NIL && xt->kind != TK_NONE
+	      && !type_has_generic (xt))
+	    {
+	      GlobalInfo *ng = new GlobalInfo ();
+	      ng->decl = new GlobalDecl ();
+	      ng->decl->name = e->name;
+	      ng->decl->loc = e->loc;
+	      ng->mod = fc.mod;
+	      ng->type = expected;
+	      ng->is_c_extern = true;
+	      ng->resolved = true;
+	      ng->var = global_var_decl (e->name, gcc_type (expected), true);
+	      comp.c_globals[e->name] = ng;
+	      Value r (ng->var, expected);
+	      r.lvalue = true;
+	      r.is_mut = true;
+	      return r;
+	    }
 	  error_at (e->loc, "unknown C symbol %<C.%s%>; declare it in V "
 			    "first (for example %<fn C.%s(...)%> or "
 			    "%<@[c_extern] __global %s type%>)",
