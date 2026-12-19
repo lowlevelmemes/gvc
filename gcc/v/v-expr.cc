@@ -3863,7 +3863,10 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 		&& t->elem)
 	      return Value (build_v_string ("?" + ptr_to (t->elem)->name),
 			    bt.string);
-	    if ((lv->is_mut_param && lv->is_param) || lv->captured_ref)
+	    /* That of a `mut p &T` parameter is the reference that it is,
+	       `&T`.  */
+	    if (((lv->is_mut_param && lv->is_param) || lv->captured_ref)
+		&& unalias (lv->type)->kind != TK_PTR)
 	      t = ptr_to (t);
 	    /* And that of a shared variable is `shared T`, `shared &T`
 	       when it was made with a reference.  */
@@ -8112,8 +8115,10 @@ lower_dump (FnCtx &fc, Expr *e)
      value elsewhere, show as `&` and that value.  */
   if (e->a->kind == E_IDENT)
     if (LocalVar *lv = fc.lookup_var (e->a->name))
-      if ((lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
-	  || lv->captured_ref || lv->is_shared)
+      if (((lv->is_mut_param && lv->is_param && !lv->is_generic_mut)
+	   || lv->captured_ref || lv->is_shared)
+	  && !(lv->type && unalias (lv->type)->kind == TK_PTR
+	       && !lv->is_shared))
 	s.t = build_call_n (rt ("__v_string_concat"), 2,
 			    build_v_string ("&"), s.t);
   std::string file = loc_file (e->loc);

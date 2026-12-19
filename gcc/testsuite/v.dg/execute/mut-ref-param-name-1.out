@@ -1,0 +1,17 @@
+&T
+&T
+&[]int
+[mut-ref-param-name-1.v:13] s: &T{
+    v: 1
+}
+[mut-ref-param-name-1.v:14] u: &T{
+    v: 2
+}
+&T
+&T
+[mut-ref-param-name-1.v:18] s: &T{
+    v: 1
+}
+[mut-ref-param-name-1.v:19] u: &T{
+    v: 2
+}
