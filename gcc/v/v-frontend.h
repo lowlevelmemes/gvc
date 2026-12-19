@@ -419,6 +419,7 @@ Module *load_module_declaring_global (const std::string &name,
 				      location_t loc);
 bool program_declares_global (const std::string &name);
 FnInfo *find_c_fn (Module *m, const std::string &name);
+FnInfo *c_receiver_method (FnInfo *f, bool ref);
 Module *find_module_for_file (FileUnit *fu);
 void collect_module_decls (Module *m);
 FileScope &file_scope (FileUnit *fu);

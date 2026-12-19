@@ -4188,7 +4188,8 @@ static Value
 bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 {
   *found = true;
-  if (FnInfo *m = find_method (obj.type, e->name, nullptr))
+  if (FnInfo *m = c_receiver_method (find_method (obj.type, e->name, nullptr),
+				     unalias (obj.type)->kind == TK_PTR))
     {
       /* obj.method[T] of a generic method: its instance, after the type
 	 arguments of the receiver, as a call has them.  */

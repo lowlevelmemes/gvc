@@ -2649,6 +2649,13 @@ register_fn (Module *m, FnDecl *fd)
 	recv = recv->elem;
       std::string tname = receiver_symbol_name (recv);
       std::string mpre = recv->mod ? symbol_prefix (recv->mod) : pre;
+      /* Each module may declare a C struct and methods of it, also beside
+	 an alias of the same name.  */
+      if (recv->is_c && recv->kind == TK_STRUCT)
+	{
+	  mpre = pre;
+	  tname = "C__" + tname;
+	}
       if (recv->kind != TK_STRUCT && recv->kind != TK_ENUM
 	  && recv->kind != TK_ALIAS && recv->kind != TK_SUM
 	  && recv->kind != TK_IFACE)
@@ -2704,7 +2711,10 @@ register_fn (Module *m, FnDecl *fd)
 	      return;
 	    }
 	}
-      recv->methods[fd->name] = f;
+      if (recv->is_c && recv->methods.count (fd->name))
+	recv->methods[fd->name]->recv_alts.push_back (f);
+      else
+	recv->methods[fd->name] = f;
       m->all_fns.push_back (f);
       return;
     }
@@ -3840,6 +3850,26 @@ receiver_match (FnInfo *c, VType *t)
   if (!r || unalias (r) != unalias (t))
     return 0;
   return 2;
+}
+
+/* Of the methods of the name of F that modules declare for the same C
+   struct, the one for a receiver that is a reference, if REF, or a value;
+   F if none is.  */
+
+FnInfo *
+c_receiver_method (FnInfo *f, bool ref)
+{
+  if (!f || !f->recv || !f->recv->is_c)
+    return f;
+  auto fits = [&] (FnInfo *g) {
+    TypeRef *r = g->decl ? g->decl->receiver.type : nullptr;
+    return !g->decl || (r && r->kind == TR_PTR) == ref;
+  };
+  if (!fits (f))
+    for (auto *a : f->recv_alts)
+      if (fits (a))
+	return a;
+  return f;
 }
 
 /* Find method NAME of type T, looking through aliases, embedded structs

@@ -3633,7 +3633,8 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 			     : Value (build_empty_stmt (loc), bt.void_);
 	    }
 	}
-      FnInfo *m = find_method (rt0, mname, nullptr);
+      FnInfo *m = c_receiver_method (find_method (rt0, mname, nullptr),
+				     unalias (recv.type)->kind == TK_PTR);
       /* As with the official compiler, a value narrowed to a variant of a
 	 sum that has no such method has that of the sum, which takes the
 	 sum.  Not so for interfaces, as V's documentation has it.  */
