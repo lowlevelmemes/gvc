@@ -841,6 +841,26 @@ later_args_change_state (std::vector<Expr *> &args, size_t from)
   return false;
 }
 
+/* Whether values of type T have a fixed array in them.  */
+
+static bool
+holds_fixed_array (VType *t, int depth = 0)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || depth > 8)
+    return false;
+  if (u->kind == TK_OPTION)
+    return holds_fixed_array (u->elem, depth + 1);
+  if (u->kind == TK_STRUCT && u->st)
+    {
+      resolve_struct (u);
+      for (auto &fi : u->st->fields)
+	if (holds_fixed_array (fi.type, depth + 1))
+	  return true;
+    }
+  return u->kind == TK_FIXED;
+}
+
 /* What to pass for the `mut` argument A to a parameter of the option type
    PT, which the function may keep, as KEPT tells: as with the official
    compiler, an option that refers to the value that A is, or is a reference
@@ -5168,7 +5188,15 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
 	    stricter_rule (loc, Upstream::warning, "method %<array.free%> "
 			   "must be called from an %<unsafe%> block");
-	  fc.add (build_call_n (rt ("__v_array_free"), 1, addr_of (fc, r)));
+	  /* As V's documentation has it, references to the fixed arrays that
+	     an array holds stay valid after the array is freed: what they
+	     refer to is left to the garbage collector.  */
+	  if (holds_fixed_array (unalias (r.type)->elem)
+	      && !opts.freestanding && flag_v_gc_mode == 0)
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (r.t), r.t,
+			    zero_val (r.type).t));
+	  else
+	    fc.add (build_call_n (rt ("__v_array_free"), 1, addr_of (fc, r)));
 	  return Value (build_empty_stmt (loc), bt.void_);
 	}
       if (name == "reverse" && args.empty ())
