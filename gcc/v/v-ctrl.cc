@@ -4694,11 +4694,32 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    {
 	      tree tmp = fc.tmp (TREE_TYPE (d.t));
 	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, d.t));
+	      /* Of a default that is a reference, which others have too, the
+		 literal gets a copy of what it refers to.  */
+	      VType *dt = unalias (f.type);
+	      tree whole = tmp;
+	      Value copy;
+	      if (dt->kind == TK_PTR && dt->elem)
+		{
+		  Value init = lower_struct_init (fc, new_expr (E_STRUCT_INIT,
+								e->loc),
+						  dt->elem);
+		  if (!init.ok ())
+		    return error_value ();
+		  copy = heap_box (fc, init);
+		  whole = build_simple_mem_ref (copy.t);
+		  fc.add (build3 (COND_EXPR, void_type_node,
+				  build2 (NE_EXPR, boolean_type_node, tmp,
+					  build_zero_cst (TREE_TYPE (tmp))),
+				  build2 (MODIFY_EXPR, TREE_TYPE (whole),
+					  whole, build_simple_mem_ref (tmp)),
+				  build_empty_stmt (UNKNOWN_LOCATION)));
+		  dt = unalias (dt->elem);
+		}
 	      for (auto &p : promoted[f.name])
 		{
 		  VType *pft = nullptr;
-		  tree place = promoted_place (tmp, unalias (f.type), p.first,
-					       &pft);
+		  tree place = promoted_place (whole, dt, p.first, &pft);
 		  if (!place)
 		    continue;
 		  Value pv = lower_expr (fc, p.second, pft);
@@ -4710,7 +4731,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		    }
 		  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (place), place, pv.t));
 		}
-	      v = Value (tmp, f.type);
+	      v = copy.t ? Value (fold_convert (gcc_type (f.type), copy.t),
+				  f.type) : Value (tmp, f.type);
 	    }
 	  else
 	    v = d;
