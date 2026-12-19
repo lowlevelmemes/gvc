@@ -2666,6 +2666,11 @@ resolve_struct (VType *t)
       fi.def = fd.def;
       fi.is_pub = fd.is_pub;
       fi.is_mut = fd.is_mut;
+      /* The fields of an anonymous struct or union are public and
+	 mutable, as with the official compiler, as those of the anonymous
+	 struct that a literal makes are.  */
+      if (sd->name.compare (0, 12, "_VAnonStruct") == 0)
+	fi.is_pub = fi.is_mut = true;
       fi.is_global = fd.is_global;
       fi.is_embed = fd.is_embed;
       fi.is_volatile = fd.is_volatile;

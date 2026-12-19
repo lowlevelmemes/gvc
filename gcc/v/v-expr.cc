@@ -1470,6 +1470,29 @@ convert_payload (FnCtx &fc, Value v, VType *to, location_t loc,
 
 static bool array_cast_converts (VType *from, VType *to);
 
+/* Whether A and B are anonymous structs or unions with the same fields, of
+   the same types in the same order, which are the same type, as with the
+   official compiler.  */
+
+static bool
+anon_structs_alike (VType *a, VType *b)
+{
+  if (a->kind != TK_STRUCT || b->kind != TK_STRUCT || !a->st || !b->st
+      || (a->name != "struct" && a->name != "union") || a->name != b->name)
+    return false;
+  resolve_struct (a);
+  resolve_struct (b);
+  if (a->st->fields.size () != b->st->fields.size ()
+      || a->st->is_union != b->st->is_union)
+    return false;
+  for (size_t i = 0; i < a->st->fields.size (); i++)
+    if (a->st->fields[i].name != b->st->fields[i].name
+	|| !a->st->fields[i].type || !b->st->fields[i].type
+	|| unalias (a->st->fields[i].type) != unalias (b->st->fields[i].type))
+      return false;
+  return true;
+}
+
 /* Whether the elements of type FROM of an array or a map cast as they are
    to elements of type TO, laid out alike, as the official compiler allows:
    the same under aliases, also in the elements of arrays, or references
@@ -1515,6 +1538,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
   VType *f = unalias (v.type);
   VType *t = unalias (to);
   tree gt = gcc_type (to);
+  if (f != t && anon_structs_alike (f, t))
+    {
+      Value r (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
+      r.lvalue = v.lvalue;
+      return r;
+    }
   if (f == t)
     {
       Value r (v.t, to);

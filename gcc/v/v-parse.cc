@@ -4620,7 +4620,20 @@ Parser::parse_primary ()
     case K_STRUCT:
     case K_UNION:
       {
-	/* Anonymous struct/union literal: struct { a: 1 }  */
+	/* Anonymous struct/union literal: struct { a: 1 }; or of a given
+	   anonymous type: struct { a int }{}.  */
+	if (peek_kind () == T_LBRACE && pos_ + 3 < toks_.size ()
+	    && toks_[pos_ + 2].kind == T_NAME
+	    && toks_[pos_ + 3].kind != T_COLON)
+	  {
+	    TypeRef *t = parse_type ();
+	    if (!at (T_LBRACE))
+	      {
+		error (l, "expected '{'");
+		return new_expr (E_INT, l);
+	      }
+	    return parse_struct_init (t, l);
+	  }
 	bool is_union = at (K_UNION);
 	next ();
 	TypeRef *t = new_typeref (is_union ? TR_ANON_UNION : TR_ANON_STRUCT,
