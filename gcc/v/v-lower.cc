@@ -5395,9 +5395,10 @@ lower_for_in (FnCtx &fc, Stmt *s)
       /* As with the official compiler, a reference to a collection gives
 	 references to its elements, as `&coll` does, except a mut
 	 parameter, which iterates its values.  */
-      LocalVar *lv = src->kind == E_IDENT ? fc.lookup_var (src->name)
-					   : nullptr;
-      if (!(lv && lv->is_mut_param))
+      Expr *sx = strip_parens (src);
+      LocalVar *lv = sx->kind == E_IDENT ? fc.lookup_var (sx->name)
+					  : nullptr;
+      if (!(lv && lv->is_mut_param && lv->is_param))
 	by_ref = true;
       coll = deref (coll);
       ct = unalias (coll.type);
@@ -5454,6 +5455,18 @@ lower_for_in (FnCtx &fc, Stmt *s)
       if (!s->key_var.empty () && s->key_var != "_")
 	declare_local (fc, s->key_var, bt.int_, idx, false,
 		       loop_var (fc, s, true, bt.int_));
+      /* As with the official compiler, and as for maps, the elements of
+	 an array that are references or options stay of their type in
+	 `for x in &arr`: a reference to an array of them iterates again
+	 by reference.  */
+      bool kept = false;
+      if (by_ref && ct->kind != TK_STRING
+	  && (unalias (elem)->kind == TK_PTR
+	      || unalias (elem)->kind == TK_OPTION))
+	{
+	  by_ref = false;
+	  kept = true;
+	}
       if (!s->val_var.empty () && s->val_var != "_")
 	{
 	  tree elt;
@@ -5475,7 +5488,12 @@ lower_for_in (FnCtx &fc, Stmt *s)
 		      fold_build2 (MULT_EXPR, sizetype,
 				   fold_convert (sizetype, idx),
 				   TYPE_SIZE_UNIT (egt))));
-	  if (s->val_mut || by_ref)
+	  /* `for mut x in &arr` of such elements: a copy that may be
+	     changed, as with the official compiler.  */
+	  if (kept && s->val_mut)
+	    declare_local (fc, s->val_var, elem, elt, true,
+			   loop_var (fc, s, false, elem));
+	  else if (s->val_mut || by_ref)
 	    {
 	      tree pt = build_pointer_type (egt);
 	      tree p = fc.make_var (pt, s->val_var.c_str ());
@@ -5545,13 +5563,23 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	}
       /* As V's documentation has it, the values of a map that are
 	 references or options stay of their type in `for v in &m`.  */
+      bool kept = false;
       if (by_ref && (unalias (vt)->kind == TK_PTR
 		     || unalias (vt)->kind == TK_OPTION))
-	by_ref = false;
+	{
+	  by_ref = false;
+	  kept = true;
+	}
       if (!s->val_var.empty () && s->val_var != "_")
 	{
 	  tree vpt = build_pointer_type (gcc_type (vt));
-	  if (s->val_mut || by_ref)
+	  /* `for _, mut v in &m` of such values: a copy that may be changed,
+	     as with the official compiler.  */
+	  if (kept && s->val_mut)
+	    declare_local (fc, s->val_var, vt,
+			   build_simple_mem_ref (fold_convert (vpt, vp)),
+			   true, loop_var (fc, s, false, vt));
+	  else if (s->val_mut || by_ref)
 	    {
 	      tree p = fc.make_var (vpt, s->val_var.c_str ());
 	      fc.add (build2 (MODIFY_EXPR, vpt, p, fold_convert (vpt, vp)));
