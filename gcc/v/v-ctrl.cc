@@ -1693,6 +1693,18 @@ check_exhaustive (FnCtx &fc, Expr *e, VType *st)
 	    "or %<else {}%> at the end)", list.c_str ());
 }
 
+/* Whether the block B has a label, which names one place.  */
+
+static bool
+has_label (Block *b)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      if (s->kind == S_LABEL || has_label (s->body))
+	return true;
+  return false;
+}
+
 Value
 lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 {
@@ -1772,6 +1784,41 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   bool type_match = st->kind == TK_SUM || st->kind == TK_IFACE;
   if (!fc.discard)
     check_exhaustive (fc, e, st);
+  /* As with the official compiler, a branch of several types is one for each
+     of them, with the subject of that type.  */
+  Expr split;
+  if (type_match && is_path)
+    {
+      split = *e;
+      split.matches.clear ();
+      for (auto &br : e->matches)
+	{
+	  bool types = !br.is_else && br.patterns.size () > 1
+		       && br.bind_name.empty () && !has_label (br.body);
+	  for (Expr *p : br.patterns)
+	    {
+	      VType *pt = nullptr;
+	      int variant;
+	      types = types && type_pattern (fc, p, subj.type, &pt, &variant)
+		      && pt && unalias (pt)->kind != TK_VOID;
+	    }
+	  if (!types)
+	    {
+	      split.matches.push_back (br);
+	      continue;
+	    }
+	  for (Expr *p : br.patterns)
+	    {
+	      MatchBranch one = br;
+	      one.patterns.assign (1, p);
+	      split.matches.push_back (one);
+	    }
+	}
+      e = &split;
+    }
+  /* What is wrong with the body of a branch is reported for the first of its
+     types alone.  */
+  std::set<Block *> wrong;
   if (subj.type->kind == TK_INT_LIT)
     subj = default_literal (subj);
   tree s = subj.t;
@@ -1800,6 +1847,14 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   for (auto &br : e->matches)
     if (br.is_else)
       has_else = true;
+  auto branch = [&] (Block *b) {
+    if (wrong.count (b))
+      return;
+    int errors = errorcount;
+    branch_value (fc, b, res, as_stmt, expected);
+    if (errorcount > errors)
+      wrong.insert (b);
+  };
   std::function<void (size_t)> chain = [&] (size_t i) {
     if (i >= e->matches.size ())
       return;
@@ -1854,7 +1909,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		  }
 	      }
 	  }
-	branch_value (fc, br.body, res, as_stmt, expected);
+	branch (br.body);
 	fc.pop_scope ();
 	return;
       }
@@ -2030,7 +2085,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	    v_declare_local (fc, br.bind_name, cast_to, pv.t, false, br.loc);
 	  }
       }
-    branch_value (fc, br.body, res, as_stmt, expected);
+    branch (br.body);
     fc.pop_scope ();
     tree then_t = fc.pop_stmts ();
     fc.push_stmts ();

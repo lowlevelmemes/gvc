@@ -1,0 +1,13 @@
+size 8 1 int
+size 8 2 i64
+size 48 [1, 2] []u8
+other 1.5
+other s
+42 8 10 -1
+1 a false
+1 a hello a
+2 b true
+2 b hello b
+2 c hello c
+ra
+7.5
