@@ -6738,6 +6738,13 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
   if (to && to->kind == TK_OPTION && to->elem
       && to->elem->kind == TK_ALIAS && unalias (to->elem)->kind == TK_OPTION)
     to = unalias (to->elem);
+  /* `M(x)` of one needs to be `?M(x)`, as with the official compiler.  */
+  else if (to && to->kind == TK_ALIAS && unalias (to)->kind == TK_OPTION)
+    {
+      error_at (loc, "alias to Option type requires to be used as Option "
+		     "type (%<?%s(...)%>)", to->name.c_str ());
+      return error_value ();
+    }
   VType *ut = unalias (to);
   /* As with the official compiler, `?[]T([])` does not give the empty
      array its type, unlike `[]T([])` and the payload of an option
