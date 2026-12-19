@@ -167,11 +167,13 @@ comptime_type_of (FnCtx &fc, Expr *x)
 	return b.type ? unalias (b.type) : nullptr;
     }
   /* `f is T` of the variable of `$for f in T.fields`, as with the
-     official compiler: the type of the field, or variant, or parameter.  */
+     official compiler: the type of the field, or variant, or parameter, or
+     that of a function with the signature of the method.  */
   if (x->kind == E_IDENT && fc.ct.count (x->name))
     {
       auto &b = fc.ct[x->name];
-      if (b.kind == "field" || b.kind == "variant" || b.kind == "param")
+      if (b.kind == "field" || b.kind == "variant" || b.kind == "param"
+	  || b.kind == "method")
 	return b.type;
     }
   VType *t = nullptr;
