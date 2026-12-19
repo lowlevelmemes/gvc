@@ -5306,6 +5306,35 @@ lower_for_in (FnCtx &fc, Stmt *s)
       return;
     }
   VType *ct = unalias (coll.type);
+  /* As with the official compiler, an option of an array gives the
+     elements of the array that it holds, and none nothing.  */
+  if (ct->kind == TK_OPTION && !by_ref
+      && (unalias (ct->elem)->kind == TK_ARRAY
+	  || unalias (ct->elem)->kind == TK_FIXED))
+    {
+      tree o = need_lvalue ? coll.t : save_to_tmp (fc, coll.t);
+      static unsigned counter;
+      std::string name = "\x01forin" + std::to_string (counter++);
+      fc.push_stmts ();
+      fc.push_scope ();
+      fc.declare (name, ct->elem, opt_data (o), s->val_mut,
+		  it->loc)->implicit = true;
+      Expr *id = new Expr ();
+      id->kind = E_IDENT;
+      id->name = name;
+      id->loc = it->loc;
+      Stmt inner = *s;
+      inner.expr = id;
+      lower_for_in (fc, &inner);
+      fc.pop_scope ();
+      tree loop = fc.pop_stmts ();
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, opt_state (o),
+			      build_int_cst (unsigned_char_type_node, 0)),
+		      loop, build_empty_stmt (s->loc)));
+      fc.pop_scope ();
+      return;
+    }
   if (ct->kind == TK_PTR && (unalias (ct->elem)->kind == TK_ARRAY
 			     || unalias (ct->elem)->kind == TK_MAP
 			     || unalias (ct->elem)->kind == TK_FIXED))
