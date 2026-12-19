@@ -255,6 +255,67 @@ cond_may_replace (FnCtx &fc, Expr *e, const std::string &path)
    with break or continue.  The official compiler also takes `assert false`
    for one.  */
 
+/* Whether the match X always takes one of its branches: it has an else, or
+   its subject is a sum, an enum or a bool, of which it has to cover all
+   values.  Where the subject is a variable of a block that is not lowered
+   yet, its patterns tell.  */
+
+static bool
+match_covers_all (FnCtx &fc, Expr *x)
+{
+  if (x->matches.back ().is_else)
+    return true;
+  VType *t = expr_type_quiet (fc, x->a);
+  t = t && !is_error (t) ? unalias (t) : nullptr;
+  while (t && t->kind == TK_PTR && t->elem)
+    t = unalias (t->elem);
+  if (t)
+    return t->kind == TK_SUM || t->kind == TK_ENUM || t->kind == TK_BOOL;
+  for (auto &br : x->matches)
+    for (Expr *p : br.patterns)
+      {
+	/* A type, or a value of an enum or a named variant.  */
+	p = strip_parens (p);
+	VType *pt = nullptr;
+	if (p->kind != E_ENUM_VAL && p->kind != E_BOOL
+	    && !is_type_expr (fc, p, &pt)
+	    && !(p->kind == E_SELECTOR && p->a
+		 && is_type_expr (fc, p->a, &pt)))
+	  return false;
+      }
+  return true;
+}
+
+static bool
+has_break (Block *b)
+{
+  std::function<bool (Expr *)> ex;
+  std::function<bool (Block *)> bl = [&] (Block *x) {
+    if (x)
+      for (Stmt *s : x->stmts)
+	{
+	  if (s->kind == S_BREAK || bl (s->body) || ex (s->expr))
+	    return true;
+	  if (s->else_stmt
+	      && (bl (s->else_stmt->body) || ex (s->else_stmt->expr)))
+	    return true;
+	}
+    return false;
+  };
+  ex = [&] (Expr *x) {
+    if (!x)
+      return false;
+    for (auto &br : x->ifs)
+      if (bl (br.body))
+	return true;
+    for (auto &br : x->matches)
+      if (bl (br.body))
+	return true;
+    return bl (x->block);
+  };
+  return bl (b);
+}
+
 static bool
 leaves_function (FnCtx &fc, Block *b)
 {
@@ -263,6 +324,10 @@ leaves_function (FnCtx &fc, Block *b)
   Stmt *s = b->stmts.back ();
   if (s->kind == S_RETURN)
     return true;
+  if (s->kind == S_BLOCK || s->kind == S_LOCK)
+    return leaves_function (fc, s->body);
+  if (s->kind == S_FOR)
+    return !has_break (s->body);
   if (s->kind == S_ASSERT)
     return flag_v_issue_compatible && s->expr && s->expr->kind == E_BOOL
 	   && !s->expr->flag;
@@ -275,6 +340,13 @@ leaves_function (FnCtx &fc, Block *b)
 	if (!leaves_function (fc, br.body))
 	  return false;
       return true;
+    }
+  if (x->kind == E_MATCH && !x->matches.empty ())
+    {
+      bool all = match_covers_all (fc, x);
+      for (auto &br : x->matches)
+	all = all && leaves_function (fc, br.body);
+      return all;
     }
   if (x->kind != E_CALL || !x->a || x->a->kind != E_IDENT
       || fc.lookup_var (x->a->name))
@@ -339,6 +411,69 @@ block_may_replace (FnCtx &fc, Block *b, const std::string &path)
   return false;
 }
 
+/* Whether a weak cast (see SmartCast) narrows E, whose path is then PATH.  */
+
+bool
+v_weak_cast (FnCtx &fc, Expr *e, std::string *path)
+{
+  Expr *x = e ? strip_parens (e) : nullptr;
+  if (!x || !expr_path (x, *path) || *path == fc.uncast_path)
+    return false;
+  const SmartCast *c = fc.find_cast (*path);
+  return c && c->weak;
+}
+
+/* Make the casts of sums of the current scope from number FROM on weak, and
+   drop the others if ONLY_SUMS.  */
+
+static void
+weaken_casts (FnCtx &fc, size_t from, bool only_sums)
+{
+  auto &casts = fc.scopes.back ().casts;
+  for (size_t i = casts.size (); i-- > from;)
+    if (casts[i].from && unalias (casts[i].from)->kind == TK_SUM)
+      casts[i].weak = true;
+    else if (only_sums)
+      casts.erase (casts.begin () + i);
+}
+
+/* Whether E reads what may change: a mutable variable, a global variable or
+   what a reference refers to.  */
+
+static bool
+reads_changing (FnCtx &fc, Expr *e)
+{
+  if (!e)
+    return false;
+  if (e->kind == E_IDENT)
+    {
+      if (LocalVar *lv = fc.lookup_var (e->name))
+	return lv->is_mut || lv->is_shared;
+      return fc.mod && find_global (fc.mod, e->name);
+    }
+  if (e->kind == E_PREFIX && e->op == T_STAR)
+    return true;
+  if ((e->kind == E_SELECTOR || e->kind == E_INDEX) && e->a)
+    {
+      const Expr *root = e->a;
+      while (root && (root->kind == E_SELECTOR || root->kind == E_INDEX
+		      || root->kind == E_PAREN))
+	root = root->a;
+      /* Not the name of a module.  */
+      VType *t = root && root->kind == E_IDENT && fc.lookup_var (root->name)
+		 ? expr_type_quiet (fc, e->a) : nullptr;
+      if (t && unalias (t)->kind == TK_PTR)
+	return true;
+    }
+  if (reads_changing (fc, e->a) || reads_changing (fc, e->b)
+      || reads_changing (fc, e->c))
+    return true;
+  for (Expr *x : e->args)
+    if (reads_changing (fc, x))
+      return true;
+  return false;
+}
+
 /* The smart casts of the condition COND where it holds (WHEN) or where it
    does not, as with the official compiler: where it holds, `x is T`,
    `x != none` and both operands of &&; where it does not, `x !is T`,
@@ -354,6 +489,23 @@ add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
      compiler.  */
   while (cond->kind == E_PAREN || cond->kind == E_LIKELY)
     cond = cond->a;
+  /* An immutable bool made by a condition stands for it, as with the
+     official compiler, where nothing that the condition reads may change:
+     sums that it tests are narrowed.  */
+  if (cond->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (cond->name);
+      if (!lv || lv->is_mut || lv->is_param || lv->captured || !lv->init_expr
+	  || !lv->type || unalias (lv->type)->kind != TK_BOOL
+	  || reads_changing (fc, lv->init_expr))
+	return;
+      if (fc.scopes.empty ())
+	fc.push_scope ();
+      size_t before = fc.scopes.back ().casts.size ();
+      add_cond_casts (fc, lv->init_expr, when, true);
+      weaken_casts (fc, before, true);
+      return;
+    }
   if (cond->kind == E_INFIX && cond->op == T_AND && when)
     {
       add_cond_casts (fc, cond->a, true, disjunctions);
@@ -373,6 +525,7 @@ add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
 	else
 	  i++;
       add_cond_casts (fc, cond->b, false, true);
+      weaken_casts (fc, before, false);
       return;
     }
   if (cond->kind == E_IS && cond->flag != when)
@@ -851,10 +1004,17 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 	}
     }
   Expr *saved_tuple = fc.branch_tuple;
-  if (body && !body->stmts.empty () && body->stmts.back ()->kind == S_EXPR
-      && body->stmts.back ()->expr)
-    fc.branch_tuple = strip_parens (body->stmts.back ()->expr);
-  Value v = lower_block_value (fc, body, want, false);
+  Expr *tail = body && !body->stmts.empty ()
+	       && body->stmts.back ()->kind == S_EXPR
+	       ? body->stmts.back ()->expr : nullptr;
+  if (tail)
+    fc.branch_tuple = strip_parens (tail);
+  Value v;
+  {
+    WholeValue whole (fc, !want && body && body->stmts.size () == 1
+			  ? tail : nullptr);
+    v = lower_block_value (fc, body, want, false);
+  }
   fc.branch_tuple = saved_tuple;
   if (v.noreturn)
     {
@@ -1337,19 +1497,34 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
   lower_if_chain (fc, e, 0, res, as_stmt, as_stmt ? nullptr : expected);
   if (as_stmt)
     {
-      /* `if x !is T { return }` narrows x afterwards; a condition with
-	 ||, as the official compiler has the declarations after it,
-	 nothing.  */
-      if (e->ifs.size () == 1 && !e->ifs[0].is_guard
-	  && block_exits (e->ifs[0].body))
+      /* `if x !is T { return }` narrows x afterwards, as with the official
+	 compiler, where the branch leaves the function, unless another one
+	 may replace x.  A condition with || narrows the sums that it tests:
+	 the official compiler fails to compile the uses of options and
+	 interfaces that one narrows.  */
+      if (!e->ifs.empty () && !e->ifs[0].is_guard && e->ifs[0].cond
+	  && leaves_function (fc, e->ifs[0].body))
 	{
 	  Expr *x = strip_parens (e->ifs[0].cond);
+	  if (fc.scopes.empty ())
+	    fc.push_scope ();
+	  auto &casts = fc.scopes.back ().casts;
+	  size_t n = casts.size ();
 	  bool saved = fc.fallthrough_casts;
 	  fc.fallthrough_casts = !(x->kind == E_INFIX && x->op == T_EQ
 				   && x->a->kind == E_IDENT
 				   && x->b->kind == E_NONE);
-	  add_cond_casts (fc, e->ifs[0].cond, false, false);
+	  add_cond_casts (fc, e->ifs[0].cond, false, true);
 	  fc.fallthrough_casts = saved;
+	  if (x->kind == E_INFIX && x->op == T_OR)
+	    weaken_casts (fc, n, true);
+	  for (size_t i = casts.size (); i-- > n;)
+	    for (size_t k = 1; k < e->ifs.size (); k++)
+	      if (block_may_replace (fc, e->ifs[k].body, casts[i].path))
+		{
+		  casts.erase (casts.begin () + i);
+		  break;
+		}
 	}
       /* So does `if x is T { ... } else { return }`, as with the official
 	 compiler, where all other branches leave the function, unless the
@@ -5454,7 +5629,10 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
       if (a->kind == E_SPREAD)
 	v = lower_expr (fc, a->a, et ? array_of (et) : nullptr);
       else
-	v = lower_expr (fc, a, et);
+	{
+	  WholeValue whole (fc, et ? nullptr : a);
+	  v = lower_expr (fc, a, et);
+	}
       if (!v.ok ())
 	return error_value ();
       /* As with the official compiler, the nested arrays of the elements
@@ -5968,7 +6146,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	    ci.by_ref = ci.shares = true;
 	  /* A variable that a smart cast narrows is captured as it narrows
 	     it, as with the official compiler.  */
-	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name))
+	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name)
+	      && !fc.find_cast (c.name)->weak)
 	    {
 	      Expr *id = new_expr (E_IDENT, c.loc);
 	      id->name = c.name;

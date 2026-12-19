@@ -3694,8 +3694,12 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */
-      Value recv = is_slice_expr (a) ? lower_slice_view (fc, a)
-				     : lower_lvalue (fc, a);
+      Value recv;
+      {
+	WholeValue whole (fc, mname == "str" ? a : nullptr);
+	recv = is_slice_expr (a) ? lower_slice_view (fc, a)
+				 : lower_lvalue (fc, a);
+      }
       fc.lvalue_for_read = saved_lfr;
       if (!recv.ok ())
 	return recv;

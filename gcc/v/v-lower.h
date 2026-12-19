@@ -170,6 +170,11 @@ struct SmartCast
      new variable declared from the narrowed variable alone has its
      declared type.  */
   bool fallthrough = false;
+  /* Made by a condition with ||, or by one that a variable holds, for a sum:
+     as with the official compiler, its fields and conversions are those of
+     the variant, but the value keeps its declared type where it is printed,
+     captured, named by typeof or given by an array literal or a branch.  */
+  bool weak = false;
 };
 
 struct Scope
@@ -567,6 +572,26 @@ Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
 tree gated_index (FnCtx &fc, tree i, tree len);
 bool mut_ref_number_param (FnCtx &fc, Expr *e);
 LocalVar *v_printed_var (FnCtx &fc, const Value &v);
+bool v_weak_cast (FnCtx &fc, Expr *e, std::string *path);
+
+/* While it exists, the expression E has its declared type where a weak cast
+   narrows it.  */
+struct WholeValue
+{
+  FnCtx &fc;
+  std::string saved;
+  bool weak;
+  WholeValue (FnCtx &f, Expr *e) : fc (f), saved (f.uncast_path)
+  {
+    std::string p;
+    weak = v_weak_cast (fc, e, &p);
+    if (weak)
+      fc.uncast_path = p;
+  }
+  ~WholeValue () { fc.uncast_path = saved; }
+  WholeValue (const WholeValue &) = delete;
+  WholeValue &operator= (const WholeValue &) = delete;
+};
 bool holds_whole (VType *a, VType *et);
 tree array_data_ptr (tree arr, VType *elem);
 std::string qualified_type_name (VType *t);

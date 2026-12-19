@@ -1,0 +1,189 @@
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+[weak-narrow-1.v:33] t: Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+4 true
+4
+wTy(P1{
+    n: 4
+    f: true
+})
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+[Ty(P1{
+    n: 4
+    f: true
+})]
+true
+true
+true
+Ty(P1{
+    n: 4
+    f: true
+})
+4
+P1{
+    n: 8
+    f: true
+}
+Ty
+p
+stored exit
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+[weak-narrow-1.v:70] t: Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+4 true
+4
+wTy(P1{
+    n: 4
+    f: true
+})
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+[Ty(P1{
+    n: 4
+    f: true
+})]
+true
+true
+true
+Ty(P1{
+    n: 4
+    f: true
+})
+4
+P1{
+    n: 8
+    f: true
+}
+Ty
+p
+stored
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+[weak-narrow-1.v:105] t: Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+4 true
+4
+wTy(P1{
+    n: 4
+    f: true
+})
+P1
+P1{
+    n: 4
+    f: true
+}
+[Ty(P1{
+    n: 4
+    f: true
+})]
+true
+true
+true
+Ty(P1{
+    n: 4
+    f: true
+})
+4
+P1{
+    n: 8
+    f: true
+}
+Ty
+p
+else
+Ty
+Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+[weak-narrow-1.v:142] t: Ty(P1{
+    n: 4
+    f: true
+})
+Ty(P1{
+    n: 4
+    f: true
+})
+4 true
+wTy(P1{
+    n: 4
+    f: true
+})
+P1
+P1{
+    n: 4
+    f: true
+}
+[Ty(P1{
+    n: 4
+    f: true
+})]
+true
+true
+true
+Ty(P1{
+    n: 4
+    f: true
+})
+4
+P1{
+    n: 8
+    f: true
+}
+Ty
+p
+types
+P1
+true

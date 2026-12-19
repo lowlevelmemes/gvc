@@ -1329,6 +1329,11 @@ lower_print_operand (FnCtx &fc, Expr *e)
     }
   if (!expr_path (e, p) || !fc.find_cast (p))
     return lower_expr (fc, e);
+  {
+    WholeValue whole (fc, e);
+    if (whole.weak)
+      return lower_expr (fc, e);
+  }
   VType *declared = nullptr;
   for (auto &sc : fc.scopes)
     for (auto &c : sc.casts)
@@ -4653,6 +4658,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  /* Evaluate for the type only.  Like V, an integer literal is an
 	  `int literal', but a float literal is an `f64'.  */
+	  WholeValue whole (fc, a->a);
 	  fc.type_only++;
 	  fc.push_stmts ();
 	  Value v = lower_expr (fc, a->a);
@@ -4666,7 +4672,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	      && unalias (t)->kind == TK_STRUCT
 	      && strip_parens (a->a)->kind == E_STRUCT_INIT)
 	    t = unalias (t);
-	  if (v.ok ())
+	  if (v.ok () && !whole.weak)
 	    t = issue_arith_type (a->a, typeof_narrowed (fc, a->a, t));
 	}
       if (is_error (t))
@@ -9740,6 +9746,7 @@ dump_text (FnCtx &fc, Value v, location_t loc)
 static Value
 lower_dump (FnCtx &fc, Expr *e, VType *expected)
 {
+  WholeValue whole (fc, e->a);
   Value v = lower_expr (fc, e->a,
 			generic_call_p (fc, e->a) ? expected : nullptr);
   if (!v.ok ())
