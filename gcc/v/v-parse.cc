@@ -1712,6 +1712,25 @@ Parser::parse_const (Attrs attrs, bool is_pub, std::vector<Decl *> &out)
     cd->file = fu_;
     cd->loc = loc ();
     cd->name = take_name ();
+    /* `const C.NAME type` declares a constant of C, as
+       `@[c_extern] __global const NAME type` does.  */
+    if (cd->name == "C" && accept (T_DOT))
+      {
+	GlobalDecl *gd = new GlobalDecl ();
+	gd->attrs = attrs;
+	Attr ext;
+	ext.name = "c_extern";
+	ext.loc = cd->loc;
+	gd->attrs.push_back (ext);
+	gd->is_pub = is_pub;
+	gd->is_const = true;
+	gd->file = fu_;
+	gd->loc = loc ();
+	gd->name = take_name ();
+	gd->type = parse_type ();
+	out.push_back (gd);
+	return;
+      }
     expect (T_ASSIGN);
     const_value_ = true;
     cd->value = parse_expr ();

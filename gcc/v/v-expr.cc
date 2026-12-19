@@ -4515,6 +4515,18 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	  if (g != comp.c_globals.end ())
 	    {
 	      tree v = global_value (g->second);
+	      /* The memory orders of the functions of atomic.h, which are
+		 compiled inline, are constants of a C header too.  */
+	      static const char *const orders[]
+		= { "relaxed", "consume", "acquire", "release", "acq_rel",
+		    "seq_cst" };
+	      if (g->second->is_c_extern
+		  && e->name.compare (0, 13, "memory_order_") == 0
+		  && is_integer (g->second->type))
+		for (int i = 0; i < 6; i++)
+		  if (e->name.compare (13, std::string::npos, orders[i]) == 0)
+		    return Value (build_int_cst (gcc_type (g->second->type),
+						 i), g->second->type);
 	      Value r (v, g->second->type);
 	      r.lvalue = true;
 	      r.is_mut = true;

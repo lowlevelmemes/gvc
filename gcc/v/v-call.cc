@@ -1922,6 +1922,18 @@ static bool
 c_atomic_call (FnInfo *f, vec<tree, va_gc> *av, location_t loc, Value &out)
 {
   const std::string &name = f->symbol;
+  /* A hint to the processor that the program spins, which does nothing, but
+     for keeping the compiler from moving the accesses of memory.  */
+  if (name == "cpu_relax" && vec_safe_length (av) == 0)
+    {
+      tree clobbers = tree_cons (NULL_TREE, build_string (6, "memory"),
+				 NULL_TREE);
+      tree a = build5 (ASM_EXPR, void_type_node, build_string (0, ""),
+		       NULL_TREE, NULL_TREE, clobbers, NULL_TREE);
+      ASM_VOLATILE_P (a) = 1;
+      out = Value (a, bt.void_);
+      return true;
+    }
   if (name.compare (0, 7, "atomic_") != 0)
     return false;
   tree seq_cst = build_int_cst (integer_type_node, MEMMODEL_SEQ_CST);
