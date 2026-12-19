@@ -294,6 +294,10 @@ public:
   /* Lowering a method receiver: an lvalue is wanted, but only to take
      its address for reading.  */
   bool lvalue_for_read = false;
+  /* Lowering a place in a shared value that the official compiler does not
+     check to be locked: the array that `<<' appends to, the operand
+     of `&'.  */
+  bool unlocked_place = false;
   /* Lowering a slice that is written to (a `mut` argument, the receiver
      of sort()...): a slice of a fixed array refers to its elements
      instead of copying them.  */

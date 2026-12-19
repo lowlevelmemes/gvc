@@ -2825,7 +2825,8 @@ static bool
 shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
 	       bool write)
 {
-  if (fc.discard || fc.type_only || locked_shared (fc, n))
+  if (fc.discard || fc.type_only || fc.unlocked_place
+      || locked_shared (fc, n))
     return true;
   VType *u = unalias (t);
   if (u->kind == TK_CHAN)
@@ -2973,6 +2974,23 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
   if (is_array)
     *is_array = unalias (t)->kind == TK_ARRAY;
   return true;
+}
+
+/* Whether X is a field of a shared struct that code may append to or take
+   the address of without a lock: in the issue-compatible mode, as the
+   official compiler does not check it, unless the field is shared.  */
+
+static bool
+unlocked_place_p (FnCtx &fc, Expr *x)
+{
+  if (!flag_v_issue_compatible || x->kind != E_SELECTOR || fc.discard)
+    return false;
+  tree blk;
+  std::string name;
+  fc.push_stmts ();
+  bool shared_itself = unlocked_shared_map (fc, x, &blk, &name);
+  fc.pop_stmts ();
+  return !shared_itself;
 }
 
 /* The field F that the selector E reads, or with WRITE may write to, when
@@ -8655,11 +8673,13 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    VType *st = expr_static_type (fc, strip_parens (x->a));
 	    string_byte = st && unalias (st)->kind == TK_STRING;
 	  }
-	bool saved_lfr = fc.lvalue_for_read;
+	bool saved_lfr = fc.lvalue_for_read, saved_up = fc.unlocked_place;
 	if (string_byte)
 	  fc.lvalue_for_read = true;
+	fc.unlocked_place = unlocked_place_p (fc, x);
 	Value v = lower_lvalue (fc, x);
 	fc.lvalue_for_read = saved_lfr;
+	fc.unlocked_place = saved_up;
 	if (!v.ok ())
 	  return v;
 	if (string_byte)
@@ -10124,7 +10144,10 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    target = pre_evaluate_indexes (fc, target);
 		    fc.push_stmts ();
 		  }
+		bool saved_up = fc.unlocked_place;
+		fc.unlocked_place = unlocked_place_p (fc, target);
 		Value arr = lower_lvalue (fc, target);
+		fc.unlocked_place = saved_up;
 		if (late)
 		  {
 		    arr_stmts = fc.pop_stmts ();

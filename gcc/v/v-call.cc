@@ -3543,6 +3543,10 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	    VType *at = expr_static_type (fc, a);
 	    reads_unlocked = at && unalias (at)->kind == TK_ARRAY;
 	  }
+      /* Nor, for the official compiler, does sort() in unsafe code.  */
+      if (flag_v_issue_compatible && fc.unsafe_depth > 0
+	  && mname == "sort")
+	reads_unlocked = true;
       /* Nor do those that lock a shared field by themselves.  */
       bool array_op = false, changes = false;
       if (!reads_unlocked && a->kind == E_SELECTOR
