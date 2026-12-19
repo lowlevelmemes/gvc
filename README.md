@@ -183,14 +183,16 @@ official compiler leaves some of those references dangling.
   compiler takes the others for `int`.
 - What the official compiler loses in some places works: the base and the
   width of `${x:+08x}`, the elements of `T{a, b}` for an array type `T`,
-  the modules in the names that `type_name()` gives, and the members that
-  a union literal gives, over which it writes the default values of the
-  others. `Enum.from` takes the names that `str()` gives, also of values
-  declared as `@type`, and a constant that a function literal of a
-  function called by an initialiser reads is initialised before it.
-  `$if T !is &V` is the opposite of `$if T is &V`, a quotient of
-  a signed and an unsigned integer is that of their values, and a branch
-  of an `if` that gives a float is not cut to the integer of another.
+  the modules in the names that `type_name()` gives, the members that a
+  union literal gives, over which it writes the default values of the
+  others, and the `sizeof` of parameters that are `mut`, sums or fixed
+  arrays, for which it gives that of a pointer. `Enum.from` takes the
+  names that `str()` gives, also of values declared as `@type`, and a
+  constant that a function literal of a function called by an initialiser
+  reads is initialised before it. `$if T !is &V` is the opposite of `$if T
+  is &V`, a quotient of a signed and an unsigned integer is that of their
+  values, and a branch of an `if` that gives a float is not cut to the
+  integer of another.
 - What V's documentation forbids is refused also where the official
   compiler misses it: changes to immutable values through reflection,
   `for mut`, embedded structs and generic functions, fixed arrays taken
