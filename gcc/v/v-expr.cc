@@ -1451,6 +1451,8 @@ convert_payload (FnCtx &fc, Value v, VType *to, location_t loc,
   return Value (res, to);
 }
 
+static bool array_cast_converts (VType *from, VType *to);
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -1958,6 +1960,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	 interfaces that its elements implement is expected as a new array
 	 of its elements converted to them.  */
       if (t->kind == TK_ARRAY && elems_to_iface (f, t->elem))
+	return array_to_ifaces (fc, v, to, loc);
+      /* So does an array of such arrays, as a new array of them
+	 converted: `[][]Item` where a `[][]Named` is expected.  */
+      if (t->kind == TK_ARRAY && f->kind == TK_ARRAY && f->elem
+	  && unalias (f->elem)->kind == TK_ARRAY
+	  && array_cast_converts (f, t))
 	return array_to_ifaces (fc, v, to, loc);
       /* A fixed array passes where an array of its elements is expected,
 	 as with the official compiler, as a copy of its elements.  */
