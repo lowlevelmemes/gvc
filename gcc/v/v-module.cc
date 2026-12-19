@@ -3123,6 +3123,10 @@ resolve_alias (VType *t)
     ctx.subst = &subst;
   t->elem = bt.err;
   t->elem = resolve_type (td->variants[0], ctx);
+  /* The official compiler takes an alias of a shared type for one of a
+     reference, which nothing locks.  */
+  if (flag_v_strictly_conforming && t->elem && t->elem->kind == TK_SHARED)
+    t->elem = ptr_to (t->elem->elem);
 }
 
 void
