@@ -1630,10 +1630,10 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	r = deref (r);
       /* As the official V compiler has it, a mut method needs a mutable
 	 receiver, which it does not require of an immutable field of a
-	 mutable struct.  */
+	 mutable struct, nor of one that a reflection loop calls.  */
       if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
 	  && !fc.discard
-	  && stricter_rule (loc, r.imm_field ? Upstream::none
+	  && stricter_rule (loc, r.imm_field || r.reflected ? Upstream::none
 			    : Upstream::error, "the receiver of %qs is "
 			    "immutable, but the method needs a mutable one",
 			    f->name.c_str ()))
@@ -2822,6 +2822,7 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
       Value recv = lower_lvalue (fc, callee->a);
       if (!recv.ok ())
 	return recv;
+      recv.reflected = true;
       /* As V's documentation has it, `...args` after the arguments that
 	 a reflected method takes supplies none, as the official compiler
 	 has it.  */

@@ -43,6 +43,8 @@ struct Value
   /* A field that cannot be modified, of the struct IMM_OWNER, which may
      be.  */
   const FieldInfo *imm_field = nullptr;
+  /* The receiver of a method that a reflection loop gives.  */
+  bool reflected = false;
   VType *imm_owner = nullptr;
   /* A field of an array, which only unsafe code may modify.  */
   bool array_field = false;
