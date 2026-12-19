@@ -1039,6 +1039,22 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	  if (v.ok () && unalias (v.type)->kind == TK_BOOL
 	      && TREE_CODE (v.t) == INTEGER_CST)
 	    return !integer_zerop (v.t);
+	  /* Or of a condition known at compile time, as of the string
+	     methods of a constant string.  */
+	  ConstInfo *c = find_const (fc.mod, e->name);
+	  Module *cm = c && c->mod ? c->mod : fc.mod;
+	  if (c && c->decl && c->decl->value && c->decl->value != e
+	      && !c->resolving
+	      && comptime_static (fc, c->decl->value, cm, false, 0))
+	    {
+	      Module *saved_mod = fc.mod;
+	      fc.mod = cm;
+	      c->resolving = true;
+	      bool r = eval_comptime_cond (fc, c->decl->value);
+	      c->resolving = false;
+	      fc.mod = saved_mod;
+	      return r;
+	    }
 	}
       break;
     case E_IS:
