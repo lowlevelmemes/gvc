@@ -151,11 +151,34 @@ __v_array_free (v_array *a)
   a->cap = 0;
 }
 
+/* Room for NEED elements in A.  As with the official compiler, a slice,
+   whose elements belong to the array that it was taken from, gets elements
+   of its own, also where its capacity has room for them: its length can
+   have been cut in unsafe code.  */
+
+static void
+make_room (v_array *a, v_int need, v_int esize)
+{
+  if (need > a->cap)
+    {
+      __v_array_ensure_cap (a, need, esize);
+      return;
+    }
+  if (a->flags & F_SLICE)
+    {
+      void *nd = alloc_elems (a->cap, esize, a->flags & F_NOSCAN);
+      if (a->len > 0)
+	__builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
+      a->data = nd;
+      a->offset = 0;
+      a->flags &= ~F_SLICE;
+    }
+}
+
 void
 __v_array_push (v_array *a, const void *elem, v_int esize)
 {
-  if (a->len >= a->cap)
-    __v_array_ensure_cap (a, a->len + 1, esize);
+  make_room (a, a->len + 1, esize);
   __builtin_memcpy ((uint8_t *) a->data + a->len * esize, elem,
 		    (size_t) esize);
   a->len++;
@@ -166,11 +189,11 @@ __v_array_push_many (v_array *a, const void *src, v_int n, v_int esize)
 {
   if (n <= 0)
     return;
-  if (a->len + n > a->cap)
+  if (a->len + n > a->cap || (a->flags & F_SLICE))
     {
       /* SRC may point into A itself.  */
       v_array old = *a;
-      __v_array_ensure_cap (a, a->len + n, esize);
+      make_room (a, a->len + n, esize);
       if ((const uint8_t *) src >= (const uint8_t *) old.data
 	  && (const uint8_t *) src < (const uint8_t *) old.data
 				     + old.len * esize)
@@ -251,7 +274,7 @@ __v_array_insert_many (v_array *a, v_int idx, const void *src, v_int n,
   /* Copy the source first: it may alias the array.  */
   void *tmp = __v_alloc (n * esize);
   __builtin_memcpy (tmp, src, (size_t) (n * esize));
-  __v_array_ensure_cap (a, a->len + n, esize);
+  make_room (a, a->len + n, esize);
   uint8_t *d = (uint8_t *) a->data;
   __builtin_memmove (d + (idx + n) * esize, d + idx * esize,
 		     (size_t) ((a->len - idx) * esize));
