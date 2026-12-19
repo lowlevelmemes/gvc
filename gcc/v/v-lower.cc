@@ -1293,6 +1293,19 @@ collect_addr_taken_stmt (Stmt *s, std::set<std::string> &out)
   collect_addr_taken_stmt (s->post, out);
   collect_addr_taken_stmt (s->else_stmt, out);
   collect_addr_taken_block (s->body, out);
+  /* The variable of `for mut x in a` is an element of A, so where its
+     address is taken, what A is a part of lives on the heap, if the
+     elements are in it (see is_heap_local).  */
+  if (s->kind == S_FOR_IN && s->val_mut
+      && (out.count (s->val_var) || out.count ("\x01in " + s->val_var)))
+    {
+      Expr *x = s->expr;
+      while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR
+		   || x->kind == E_PAREN))
+	x = x->a;
+      if (x && x->kind == E_IDENT && x->targs.empty ())
+	out.insert ("\x01in " + x->name);
+    }
 }
 
 static void
@@ -2982,6 +2995,9 @@ static bool
 is_heap_local (const std::string &name, VType *t)
 {
   if (heap_locals && heap_locals->count (name))
+    return true;
+  if (t && heap_locals && heap_locals->count ("\x01in " + name)
+      && (unalias (t)->kind == TK_FIXED || unalias (t)->kind == TK_STRUCT))
     return true;
   if (!t || !borrowed_locals)
     return false;
@@ -6090,7 +6106,13 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	{
 	  elem = ct->elem;
 	  len = build_int_cst (it_gt, ct->len);
-	  if (need_lvalue)
+	  /* What a call gives lives on the heap too where the address of an
+	     element is taken.  */
+	  if (need_lvalue && s->val_mut && !coll.lvalue && heap_locals
+	      && (heap_locals->count (s->val_var)
+		  || heap_locals->count ("\x01in " + s->val_var)))
+	    base = heap_box (fc, coll).t;
+	  else if (need_lvalue)
 	    base = save_to_tmp (fc, build_fold_addr_expr (coll.t));
 	  else
 	    base = save_to_tmp (fc, coll.t);
