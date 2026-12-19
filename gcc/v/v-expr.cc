@@ -2065,6 +2065,17 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	e = fold_build1 (VIEW_CONVERT_EXPR, gt, e);
       return Value (e, to);
     }
+  /* The untyped `array', which what is made in unsafe code has, passes there
+     for any array, and with the official compiler everywhere.  */
+  if (f->kind == TK_ARRAY && unalias (f->elem)->kind == TK_VOID
+      && t->kind == TK_ARRAY
+      && (fc.unsafe_depth > 0 || v.unsafe_value || flag_v_issue_compatible))
+    {
+      tree e = v.t;
+      if (TREE_TYPE (e) != gt)
+	e = fold_build1 (VIEW_CONVERT_EXPR, gt, e);
+      return Value (e, to);
+    }
   /* A reference passes where a value is expected, but for a return
      value, as with the official V compiler.  */
   if (f->kind == TK_PTR && unalias (f->elem) == t && t->kind != TK_PTR
