@@ -1332,10 +1332,15 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
     else
       fc.ct.erase (s->val_var);
   };
-  if (what == "params" && src->a->kind == E_IDENT && fc.ct.count
-						       (src->a->name))
+  if (what == "params" && src->a->kind == E_IDENT
+      && (fc.ct.count (src->a->name)
+	  || (!fc.lookup_var (src->a->name) && fc.mod
+	      && fc.mod->fns.count (src->a->name))))
     {
-      FnInfo *m = fc.ct[src->a->name].method;
+      /* Those of the method of an outer `$for`, or those of a function of
+	 the module that the name names, as with the official compiler.  */
+      FnInfo *m = fc.ct.count (src->a->name) ? fc.ct[src->a->name].method
+		  : fc.mod->fns[src->a->name];
       if (!m)
 	return;
       resolve_fn (m);

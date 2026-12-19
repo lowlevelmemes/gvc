@@ -1,0 +1,5 @@
+first: string
+second: []int
+third: ?f64
+handler id: int
+handler name: string
