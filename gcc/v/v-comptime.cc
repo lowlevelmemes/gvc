@@ -699,6 +699,29 @@ comptime_int (FnCtx &fc, Expr *e, long long &out)
 	  out = (long long) s.size ();
 	  return true;
 	}
+      /* The numbers of the attributes and of the parameters of the method
+	 of a reflection loop.  */
+      if (e->a && e->a->kind == E_SELECTOR && e->a->a
+	  && e->a->a->kind == E_IDENT)
+	{
+	  auto it = fc.ct.find (e->a->a->name);
+	  if (it != fc.ct.end () && it->second.kind == "method"
+	      && it->second.method && it->second.method->decl)
+	    {
+	      FnInfo *m = it->second.method;
+	      if (e->a->name == "attrs")
+		{
+		  out = (long long) m->decl->attrs.size ();
+		  return true;
+		}
+	      if (e->a->name == "args" || e->a->name == "params")
+		{
+		  resolve_fn (m);
+		  out = (long long) m->params.size ();
+		  return true;
+		}
+	    }
+	}
     }
   if (e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
       && e->a->name == "count" && e->args.size () == 1)
