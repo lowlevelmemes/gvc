@@ -7861,6 +7861,36 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    many = true;
 		    rhs = rhs->a;
 		  }
+		/* An array literal of arrays as deep as the elements, as
+		   [[3], [4, 5]] or [[]] for an array of arrays of ints, is
+		   appended element by element, as with the official V
+		   compiler, and so is one of values that are no array for an
+		   array of a sum without arrays among its variants.  */
+		if (!many && rhs->kind == E_ARRAY_LIT && !rhs->flag
+		    && !rhs->args.empty ())
+		  {
+		    int ld = 0;
+		    for (Expr *x = rhs; x && x->kind == E_ARRAY_LIT && !x->flag;
+			 x = x->args.empty () ? nullptr : x->args[0])
+		      ld++;
+		    int ed = 0;
+		    for (VType *x = unalias (at->elem); x->kind == TK_ARRAY;
+			 x = unalias (x->elem))
+		      ed++;
+		    if (ed > 0 && ld == ed + 1)
+		      many = true;
+		    VType *ue = unalias (at->elem);
+		    if (ld == 1 && ue->kind == TK_SUM)
+		      {
+			bool arrays = false;
+			for (VType *vt : sum_variants (ue))
+			  if (unalias (vt)->kind == TK_ARRAY
+			      || unalias (vt)->kind == TK_FIXED)
+			    arrays = true;
+			if (!arrays)
+			  many = true;
+		      }
+		  }
 		/* An array literal whose elements are of the element type,
 		   as [path] for an array of arrays, is appended element by
 		   element, as with the official V compiler.  */
