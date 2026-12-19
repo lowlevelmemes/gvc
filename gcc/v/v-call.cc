@@ -389,7 +389,12 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 	    vec_safe_push (av, addr_of (fc, args[i]));
 	  continue;
 	}
-      Value c = convert_to (fc, args[i], m.params[i], loc);
+      /* A type that is not known here may implement the method, and keep
+	 what it gets a reference to.  */
+      bool saved_kept = fc.arg_kept;
+      fc.arg_kept = true;
+      Value c = convert_to (fc, args[i], m.params[i], loc, "argument");
+      fc.arg_kept = saved_kept;
       if (!c.ok ())
 	return error_value ();
       vec_safe_push (av, c.t);

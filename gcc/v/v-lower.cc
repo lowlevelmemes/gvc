@@ -2012,6 +2012,40 @@ fn_field_types ()
   return types;
 }
 
+/* The types of the methods that interfaces declare, by name.  Types of
+   modules that are not known when a module is compiled may implement these,
+   so that nothing tells what they do with their arguments.  */
+
+static const std::map<std::string, std::vector<VType *> > &
+iface_method_types ()
+{
+  static std::map<std::string, std::vector<VType *> > types;
+  static size_t indexed_types = (size_t) -1;
+  size_t n = 0;
+  for (Module *m : comp.module_order)
+    n += m->types.size ();
+  if (n != indexed_types)
+    {
+      types.clear ();
+      std::vector<VType *> ifaces;
+      for (Module *m : comp.module_order)
+	for (auto &kv : m->types)
+	  if (kv.second && kv.second->kind == TK_IFACE && kv.second->iface)
+	    ifaces.push_back (kv.second);
+      for (VType *t : ifaces)
+	{
+	  if (!t->is_generic_template)
+	    resolve_iface (t);
+	  for (const IfaceMethod &im : t->iface->methods)
+	    types[im.name].push_back (fn_type (im.params, im.param_mut,
+					       im.ret ? im.ret : bt.void_,
+					       im.variadic, false));
+	}
+      indexed_types = n;
+    }
+  return types;
+}
+
 /* Whether a function of type FT may take its argument IDX by reference,
    and with SLOT, as a `mut p &T` parameter, which takes the storage of a
    reference.  */
@@ -2820,6 +2854,22 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 		  borrows[r->name].push_back (b);
 	      }
 	  }
+	/* What an interface declares, which may be what is called.  */
+	const std::vector<VType *> *declared = nullptr;
+	if (kind != CALLEE_UNKNOWN && kind != CALLEE_NONE
+	    && c->kind == E_SELECTOR && c->a && !qualifier_p (sc, c->a))
+	  {
+	    auto it = iface_method_types ().find (c->name);
+	    if (it != iface_method_types ().end ())
+	      declared = &it->second;
+	  }
+	auto declared_by_ref = [&] (size_t i, bool slot) {
+	  if (declared)
+	    for (VType *ft : *declared)
+	      if (fn_type_by_ref (ft, i, slot))
+		return true;
+	  return false;
+	};
 	for (size_t i = 0; i < e->args.size (); i++)
 	  {
 	    Expr *a = e->args[i];
@@ -2836,7 +2886,7 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 		Expr *r = local_root (ax->a, b);
 		if (!r || b.direct)
 		  continue;
-		if (kind == CALLEE_UNKNOWN)
+		if (kind == CALLEE_UNKNOWN || declared_by_ref (i, false))
 		  borrows[r->name].push_back (b);
 		else if (kind == CALLEE_FNS)
 		  {
@@ -2864,6 +2914,13 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
 		  continue;
 		borrows[r->name].push_back (b);
 		if (slot && a->is_mut && b.direct)
+		  heap.insert (r->name);
+		continue;
+	      }
+	    if (declared_by_ref (i, false))
+	      {
+		borrows[r->name].push_back (b);
+		if (a->is_mut && b.direct && declared_by_ref (i, true))
 		  heap.insert (r->name);
 		continue;
 	      }
