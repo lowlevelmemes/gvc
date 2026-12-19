@@ -3484,6 +3484,9 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	parts.push_back (build_v_string (e->names[i]));
       if (i < e->args.size ())
 	{
+	  if (refuse_unlocked_read (fc, e->args[i], "used as non-mut "
+				    "interpolation object"))
+	    return error_value ();
 	  Value v = lower_print_operand (fc, e->args[i]);
 	  if (!v.ok ())
 	    return error_value ();

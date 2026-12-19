@@ -848,9 +848,6 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
   size_t na = args.size ();
   size_t fixed = f->variadic ? np - 1 : np;
   bool ok = true;
-  for (Expr *a : args)
-    if (refuse_shared_array_arg (fc, a, "passed as non-mut argument"))
-      ok = false;
   /* As V's documentation has it, the fields of the struct of the last
      parameter may be given by name after leaving out options before it,
      `configure(value: 1)` of `fn configure(opt ?int, config Config)`:
@@ -1369,23 +1366,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	 compiler lets be used otherwise with -fv-strictly-conforming, is not
 	 passed to a V function, but as the shared block that a shared
 	 parameter takes.  */
-      if (flag_v_strictly_conforming && !f->is_c && !fc.discard
-	  && unalias (pt)->kind != TK_SHARED)
+      if (!f->is_c && unalias (pt)->kind != TK_SHARED
+	  && refuse_unlocked_read (fc, a, "passed as non-mut argument"))
 	{
-	  Expr *x = a;
-	  while (x->kind == E_PAREN && x->a)
-	    x = x->a;
-	  tree blk;
-	  std::string sn;
-	  if (x->kind == E_IDENT && shared_block (fc, x, &blk, &sn)
-	      && !locked_shared (fc, sn))
-	    {
-	      error_at (a->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
-			"%<lock%>ed to be passed as non-mut argument",
-			sn.c_str ());
-	      ok = false;
-	      continue;
-	    }
+	  ok = false;
+	  continue;
 	}
       /* C functions keep C's rules for null pointers.  */
       if (f->is_c)
@@ -2561,8 +2546,8 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
 		    expr_to_string (e->a).c_str ());
 	  return error_value ();
 	}
-      if (refuse_shared_array_arg (fc, e->args[0], "used as non-mut "
-				   "argument to print"))
+      if (refuse_unlocked_read (fc, e->args[0], "used as non-mut argument "
+				"to print"))
 	return error_value ();
       Value v = lower_print_operand (fc, e->args[0]);
       if (!v.ok ())
@@ -3065,6 +3050,22 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 		  Value srecv (slv->decl, shared_of (slv->type));
 		  return call_fn (fc, sm, &srecv, e->args, loc, expected, e);
 		}
+      /* As with the official compiler, the methods that read an array and
+	 that it has no declaration of need no lock.  */
+      static const char *const unlocked_methods[] = {
+	"all", "any", "clone", "contains", "count", "filter", "first",
+	"index", "last", "last_index", "map", "reverse", "sorted"
+      };
+      bool reads_unlocked = false;
+      for (const char *um : unlocked_methods)
+	if (mname == um && (mname != "sorted" || e->args.empty ()))
+	  {
+	    VType *at = expr_static_type (fc, a);
+	    reads_unlocked = at && unalias (at)->kind == TK_ARRAY;
+	  }
+      if (!reads_unlocked
+	  && refuse_unlocked_read (fc, a, "used as non-mut receiver"))
+	return error_value ();
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */

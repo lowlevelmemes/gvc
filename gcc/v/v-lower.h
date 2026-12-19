@@ -570,7 +570,7 @@ bool shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 tree locked_shared (FnCtx &fc, const std::string &name);
 bool unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
 			  bool *is_array = nullptr);
-bool refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what);
+bool refuse_unlocked_read (FnCtx &fc, Expr *x, const char *what);
 bool shared_path (FnCtx &fc, Expr *x, std::string &out);
 bool promoted_field_p (FnCtx &fc, Expr *x);
 GlobalInfo *find_global (Module *m, const std::string &name);

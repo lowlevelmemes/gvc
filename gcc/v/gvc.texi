@@ -751,13 +751,15 @@ Calling a @code{mut} method on an immutable field of a mutable struct.
 @item
 Using a shared value outside a @code{lock} or @code{rlock} block, as V's
 documentation has it, but for the single operations on a shared map,
-which lock it by themselves: the official compiler checks it only where
-the field of a shared struct or an element of a shared array is written
-to and where a shared value, or what a single read of a shared array
-gives, is passed to a function, lets the other single operations on a
-shared array lock it by themselves, as @command{gvc} does in the
-strictly conforming mode, and refuses a statement that uses two shared
-maps only if it changes one of them.
+which lock it by themselves, and for what code in an @code{unsafe} block
+reads: the official compiler checks it only where the field of a shared
+struct or an element of a shared array is written to and where a shared
+value, or what is read of one, is passed to a function, printed or the
+receiver of a method, also in an @code{unsafe} block, lets the other
+single operations on a shared array lock it by themselves, as
+@command{gvc} does in the strictly conforming mode and in @code{unsafe}
+blocks, and refuses a statement that uses two shared maps only if it
+changes one of them.
 @item
 Reading a value through a smart cast, or through an option narrowed by
 @code{!= none}, after the value itself is passed as a @code{mut}

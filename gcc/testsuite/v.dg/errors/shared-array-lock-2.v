@@ -8,7 +8,7 @@ fn take(x int) int {
 fn main() {
 	shared a := [1, 2, 7, 5]
 	w := take(a[1]) // { dg-error "must be 'rlock'ed or 'lock'ed to be passed as non-mut argument" }
-	a[0] = 9 // { dg-error "needs an explicit 'lock' block" }
+	a[0] = 9 // { dg-error "needs an explicit 'lock' or 'rlock' block" }
 	println(a[2]) // { dg-error "to be used as non-mut argument to print" }
 	println(w)
 }

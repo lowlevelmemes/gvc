@@ -4107,6 +4107,20 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 		(unsigned) s->lhs.size (), (unsigned) s->rhs.size ());
       return;
     }
+  /* As with the official compiler, where code may read shared values
+     without locking them, a shared variable itself is declared from only in
+     a lock block, whatever it locks.  */
+  if (flag_v_strictly_conforming || fc.unsafe_depth > 0)
+    {
+      bool any_locked = false;
+      for (auto &sc : fc.scopes)
+	any_locked |= !sc.locked.empty ();
+      for (Expr *r : s->rhs)
+	if (!any_locked && !fc.discard && r->kind == E_IDENT
+	    && refuse_unlocked_read (fc, r, "used as non-mut right-hand side "
+				     "of assignment"))
+	  return;
+    }
   /* As with the official compiler, `shared x := place` of a shared field
      or element shares its block, and its lock.  */
   if (s->lhs.size () == 1 && s->lhs[0]->is_shared)
@@ -5099,6 +5113,9 @@ shared_maps_in (FnCtx &fc, Expr *e,
 static bool
 self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
 {
+  auto variable = [] (Expr *x) {
+    return strip_parens (x)->kind == E_IDENT;
+  };
   auto element = [&] (Expr *x) {
     while (x)
       {
@@ -5108,13 +5125,7 @@ self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
 	  {
 	    /* As with the official compiler, an element of a shared array
 	       is assigned only in a lock block.  */
-	    if (arr && s->kind == S_ASSIGN)
-	      {
-		error_at (x->loc, "%qs is %<shared%> and needs an explicit "
-			  "%<lock%> block", name->c_str ());
-		return false;
-	      }
-	    return true;
+	    return !arr || (s->kind != S_ASSIGN && variable (x->a));
 	  }
 	if (x->kind != E_INDEX && x->kind != E_SELECTOR && x->kind != E_PAREN)
 	  return false;
@@ -5132,15 +5143,16 @@ self_locking_write (FnCtx &fc, Stmt *s, tree *blk, std::string *name)
   if (s->kind != S_EXPR || !s->expr)
     return false;
   Expr *e = s->expr;
+  bool arr = false;
   if (e->kind == E_POSTFIX || (e->kind == E_INFIX && e->op == T_SHL))
     return element (e->a)
-	   /* Appending to a shared array.  */
-	   || (e->kind == E_INFIX && unlocked_shared_map (fc, e->a, blk, name));
+	   /* Appending to a shared array, as with the official compiler only
+	      to a variable.  */
+	   || (e->kind == E_INFIX && variable (e->a)
+	       && unlocked_shared_map (fc, e->a, blk, name));
   return e->kind == E_CALL && e->a && e->a->kind == E_SELECTOR
-	 && (e->a->name == "delete" || e->a->name == "clear"
-	     || e->a->name == "insert" || e->a->name == "prepend"
-	     || e->a->name == "sort")
-	 && unlocked_shared_map (fc, e->a->a, blk, name);
+	 && (e->a->name == "delete" || e->a->name == "clear")
+	 && unlocked_shared_map (fc, e->a->a, blk, name, &arr) && !arr;
 }
 
 /* Lower the statement S if it uses shared maps that nothing has locked

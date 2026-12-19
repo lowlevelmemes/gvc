@@ -85,7 +85,8 @@ them:
   variables that share the arrays or maps of an immutable value, and
   `mut` methods on immutable fields;
 - shared values used outside `lock` and `rlock` blocks, but for the
-  single operations on a shared map, which lock it by themselves;
+  single operations on a shared map, which lock it by themselves, and
+  for what `unsafe` code reads;
 - smart casts read after the value may have been replaced: they end where
   the compiler sees it, and are checked at run time elsewhere;
 - `atomic` values of what cannot be atomic, and shared variables captured

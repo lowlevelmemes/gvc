@@ -2496,10 +2496,11 @@ locked_shared (FnCtx &fc, const std::string &name)
 
 /* As V's documentation has it, a shared struct, array or map, named N, is
    used only in a lock or rlock block, which the code is in if N is locked,
-   but for the single operations on a map that lock it by themselves.  The
-   official V compiler checks it only where a struct's field is written to
-   (WRITE says that N may be), and where the value is passed to a function
-   (see lower_args).  Returns false after reporting an error.  */
+   but for the single operations on a map that lock it by themselves, and
+   what unsafe code reads.  The official V compiler checks it only where a
+   struct's field is written to (WRITE says that N may be), and where the
+   value is passed to a function (see refuse_unlocked_read).  Returns false
+   after reporting an error.  */
 
 static bool
 shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
@@ -2510,8 +2511,10 @@ shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
   VType *u = unalias (t);
   if (u->kind == TK_CHAN)
     return true;
-  Upstream up = u->kind == TK_STRUCT && write ? Upstream::error
-		: Upstream::none;
+  if (!write && fc.unsafe_depth > 0)
+    return true;
+  Upstream up = write && (u->kind == TK_STRUCT || u->kind == TK_ARRAY)
+		? Upstream::error : Upstream::none;
   if (u->kind == TK_MAP)
     return !stricter_rule (loc, up, "%qs is %<shared%> and needs an "
 			   "explicit %<lock%> or %<rlock%> block here: only "
@@ -2641,10 +2644,11 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       t = unalias (fp.back ()->type)->elem;
     }
   /* As with the official compiler, single operations on a shared array
-     lock it by themselves too, in the strictly conforming mode; V's
-     documentation has them use a lock block.  */
+     lock it by themselves too, in the strictly conforming mode and in
+     unsafe code; V's documentation has them use a lock block.  */
   if (!t || (unalias (t)->kind != TK_MAP
-	     && !(unalias (t)->kind == TK_ARRAY && flag_v_strictly_conforming)))
+	     && !(unalias (t)->kind == TK_ARRAY
+		  && (flag_v_strictly_conforming || fc.unsafe_depth > 0))))
     return false;
   std::string n;
   if (!shared_block (fc, x, blk, &n))
@@ -2655,11 +2659,11 @@ unlocked_shared_map (FnCtx &fc, Expr *x, tree *blk, std::string *name,
   return true;
 }
 
-/* The field F that the selector E reads, when it is shared: its value,
-   which a lock block must have locked.  */
+/* The field F that the selector E reads, or with WRITE may write to, when
+   it is shared: its value, which a lock block must have locked.  */
 
 static Value
-shared_field_value (FnCtx &fc, Expr *e, Value f)
+shared_field_value (FnCtx &fc, Expr *e, Value f, bool write)
 {
   if (!f.ok () || unalias (f.type)->kind != TK_SHARED)
     return f;
@@ -2674,7 +2678,7 @@ shared_field_value (FnCtx &fc, Expr *e, Value f)
       r.is_mut = true;
       return r;
     }
-  if (!shared_use_ok (fc, path, et, e->loc, true))
+  if (!shared_use_ok (fc, path, et, e->loc, write))
     return error_value ();
   Value r (component (build_simple_mem_ref (f.t), "val"), et);
   r.lvalue = true;
@@ -2709,20 +2713,76 @@ self_locking_read (Expr *e)
     }
 }
 
-/* As with the official compiler, what a single read of a shared array
-   that nothing has locked gives is no argument of a call: an error for
-   the argument X, which is used as WHAT says.  */
+/* Whether X reads a shared value that nothing has locked, as the official
+   compiler looks for it in arguments and receivers: a variable, a global or
+   a field, or what indexes and selectors read of one, but for the reads of
+   shared maps that lock them by themselves.  Sets NAME to how X names it.  */
 
-bool
-refuse_shared_array_arg (FnCtx &fc, Expr *x, const char *what)
+static bool
+unlocked_shared_read (FnCtx &fc, Expr *x, std::string &name)
 {
   x = strip_parens (x);
-  Expr *m = x ? self_locking_read (x) : nullptr;
-  tree blk;
+  if (!x)
+    return false;
+  if (Expr *m = self_locking_read (x))
+    {
+      tree blk;
+      std::string n;
+      bool arr = false;
+      fc.push_stmts ();
+      bool self = unlocked_shared_map (fc, m, &blk, &n, &arr) && !arr;
+      fc.pop_stmts ();
+      if (self)
+	return false;
+    }
+  if (x->kind == E_INDEX)
+    return unlocked_shared_read (fc, x->a, name);
+  if (x->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (x->name);
+      GlobalInfo *g = lv || !fc.mod ? nullptr : find_global (fc.mod, x->name);
+      if (lv ? !lv->is_shared : !g || !g->is_shared)
+	return false;
+      if (locked_shared (fc, x->name)
+	  || unalias (lv ? lv->type : g->type->elem)->kind == TK_CHAN)
+	return false;
+      name = x->name;
+      return true;
+    }
+  if (x->kind != E_SELECTOR)
+    return false;
+  bool is_shared = false;
+  if (shared_field_name_p (x->name))
+    {
+      VType *ot = expr_static_type (fc, x->a);
+      while (ot && unalias (ot)->kind == TK_PTR)
+	ot = unalias (ot)->elem;
+      std::vector<const FieldInfo *> fp;
+      is_shared = ot && find_struct_field (ot, x->name, fp)
+		  && unalias (fp.back ()->type)->kind == TK_SHARED;
+      std::string path;
+      if (is_shared && shared_path (fc, x, path) && locked_shared (fc, path))
+	return false;
+    }
+  if (unlocked_shared_read (fc, x->a, name))
+    return true;
+  if (is_shared)
+    name = expr_to_string (x);
+  return is_shared;
+}
+
+/* As with the official compiler, code that may read shared values without
+   locking them, in the strictly conforming mode and in unsafe code, still
+   locks what it passes to functions and calls methods on: an error for X,
+   which is used as WHAT says.  */
+
+bool
+refuse_unlocked_read (FnCtx &fc, Expr *x, const char *what)
+{
   std::string name;
-  bool arr = false;
-  if (!m || fc.discard || !unlocked_shared_map (fc, m, &blk, &name, &arr)
-      || !arr)
+  if (fc.discard || fc.type_only || x->is_shared
+      || (!flag_v_strictly_conforming && fc.unsafe_depth == 0)
+      || !unlocked_shared_read (fc, x, name))
     return false;
   error_at (x->loc, "%qs is %<shared%> and must be %<rlock%>ed or "
 	    "%<lock%>ed to be %s", name.c_str (), what);
@@ -4202,7 +4262,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       report_field_deprecation (fc, obj.type, e->name, e->loc);
       if (!union_read_ok (fc, f, e->loc))
 	return error_value ();
-      f = shared_field_value (fc, e, f);
+      f = shared_field_value (fc, e, f, false);
       if (!f.ok ())
 	return f;
       return apply_smartcast (fc, e, f);
@@ -5104,7 +5164,8 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	if (lv)
 	  {
 	    if (lv->is_shared
-		&& !shared_use_ok (fc, e->name, lv->type, e->loc, true))
+		&& !shared_use_ok (fc, e->name, lv->type, e->loc,
+				   !fc.lvalue_for_read))
 	      return error_value ();
 	    Value v = apply_smartcast (fc, e, local_value (fc, lv));
 	    return v;
@@ -5114,7 +5175,8 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
       }
     case E_INDEX:
       return apply_smartcast (fc, e, shared_field_value
-					 (fc, e, lower_index (fc, e, true)));
+					 (fc, e, lower_index (fc, e, true),
+					  true));
     case E_PREFIX:
       /* `*b? = v` of a reference B to an option: `(*b)? = v`, as with
 	 the official compiler.  */
@@ -5277,7 +5339,7 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	Value f = field_access (fc, obj, e->name, e->loc, false, vset);
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
-	f = shared_field_value (fc, e, f);
+	f = shared_field_value (fc, e, f, !fc.lvalue_for_read);
 	if (!f.ok ())
 	  return f;
 	return apply_smartcast (fc, e, f);
@@ -8791,7 +8853,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
     case E_INDEX:
       r = lower_index (fc, e, false);
       /* An element of an array of shared values, as a shared field.  */
-      r = shared_field_value (fc, e, r);
+      r = shared_field_value (fc, e, r, true);
       /* A smart cast of an element: `if a[0] is T { a[0].f }`.  */
       if (r.ok ())
 	r = apply_smartcast (fc, e, r);
@@ -9524,7 +9586,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       r = lower_comptime_selector (fc, e, expected);
       /* A shared field, which a lock block must have locked.  */
       if (r.ok () && e->a && e->b)
-	r = shared_field_value (fc, e, r);
+	r = shared_field_value (fc, e, r, false);
       if (r.ok () && e->a && (e->b || fc.ct.count (e->name)))
 	r = apply_smartcast (fc, e, r);
       break;
