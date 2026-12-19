@@ -281,7 +281,13 @@ documentation has implemented with a @code{mut} receiver, with any
 receiver; a reference may be the condition of a C @code{for} loop, for
 whether it is not null; an anonymous function may
 redeclare what it captures, and @code{select} may receive into a new
-variable of the name of one around it (@pxref{Warnings}); and
+variable of the name of one around it (@pxref{Warnings}); a closure
+shares the fixed arrays that it captures with @code{mut}, rather than
+copying them; an element of @code{...args} that does not fit its
+parameter is passed as a zero value, rather than panicking; what a
+condition takes out of an interface that was made of a reference prints
+as a reference; a type parameter that an alias does not declare is
+@code{int}; and
 @code{@@[before_vinit]}, which is then not checked, and @code{@@[cold]}
 are unknown attributes.  The checks that @command{gvc} makes at run time,
 and the locals that it keeps on the heap, stay: they only change what
@@ -653,7 +659,10 @@ from, and the value is widened to V's @code{int}: @code{fn C.open(path
 compiler.  Declare a C function that returns a wider integer, such as
 @code{ssize_t}, with @code{i64}.  @code{C.} functions
 that GCC knows as builtins (@code{C.sqrt}, the atomic functions of V's
-@file{atomic.h}@dots{}) are compiled inline.  V functions are callable
+@file{atomic.h}@dots{}) are compiled inline.  A C global needs no
+declaration where its type is clear from the context, as in
+@code{voidptr(C.stdin)}, unless its name has no lower case letters, as
+those of macros do.  V functions are callable
 from C by their symbol names, @code{@var{module}__@var{name}}, or by
 the name given with @code{@@[export]}.
 
@@ -799,7 +808,10 @@ capturing it in a closure, or by returning it.  The official V compiler
 leaves some of those references dangling.  @command{gvc} goes by the code
 of the callees that a call may call, and takes the functions that a
 function value may be to keep what they take by reference.  A reference
-passes its value, so a local that is one stays where it is.
+passes its value, so a local that is one stays where it is.  A local also
+lives on the heap when the address of it, or of a part that it holds,
+leaves the function as an integer, but not for an address into the buffer
+of an array, a string or a map that it refers to.
 
 Single operations on a @code{shared} map lock it by themselves, as V's
 documentation describes: a statement that changes the map, for the whole

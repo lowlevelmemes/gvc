@@ -152,6 +152,23 @@ official compiler leaves some of those references dangling.
 - Two methods of a name for the same receiver pattern of a generic type,
   `Expect[[]T]` and `Expect[[]U]`, are duplicates, where the official
   compiler takes the first.
+- A closure that captures a fixed array with `mut` changes its own copy,
+  as V's documentation has it, where the official compiler shares the
+  array.
+- An element of `...args` that does not fit the parameter that it is
+  given to panics, where the official compiler passes a zero value.
+- What a condition or a cast takes out of an interface prints alike
+  however the interface was made, where the official compiler puts an
+  `&` in front of what was given as a reference, and an automatic `str()`
+  that an interface calls gives what printing does, where the official
+  compiler leaves out the names of aliases and interfaces.
+- An alias declares the type parameters that it uses, where the official
+  compiler takes the others for `int`.
+- What V's documentation forbids is refused also where the official
+  compiler misses it: changes to immutable values through reflection,
+  `for mut`, embedded structs and generic functions, fixed arrays taken
+  for pointers, integers assigned to enums through reflection, and
+  variables of nested `unsafe` blocks that shadow others.
 
 ## Strictly conforming mode
 
