@@ -4859,6 +4859,24 @@ Parser::parse_primary ()
 	  e->type = parse_type ();
 	  return e;
 	}
+      /* __addr(x), which is &x.  */
+      if (n == "__addr" && peek_kind () == T_LPAREN && !peek ().nl_before)
+	{
+	  if (!in_unsafe_)
+	    error_at (l, "%<__addr%> is only allowed in %<unsafe%> code");
+	  next ();
+	  next ();
+	  int saved = no_struct_init_;
+	  no_struct_init_ = 0;
+	  Expr *e = new_expr (E_PREFIX, l);
+	  e->op = T_AMP;
+	  e->a = parse_expr ();
+	  no_struct_init_ = saved;
+	  expect (T_RPAREN);
+	  Expr *p = new_expr (E_PAREN, l);
+	  p->a = e;
+	  return p;
+	}
       next ();
       Expr *e = new_expr (E_IDENT, l);
       e->name = n;
