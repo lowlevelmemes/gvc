@@ -385,6 +385,8 @@ struct Module
 struct Compiler
 {
   std::map<std::string, Module *> modules;
+  /* The names of the methods that have type parameters of their own.  */
+  std::set<std::string> generic_methods;
   std::vector<Module *> module_order;
   Module *builtin = nullptr;
   Module *current = nullptr;

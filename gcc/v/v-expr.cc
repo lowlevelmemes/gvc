@@ -4801,6 +4801,29 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       if (bt0 && unalias (bt0)->kind == TK_VOIDPTR)
 	a_want = bt0;
     }
+  /* A call of a generic function whose arguments do not give its type
+     arguments, also after a sign and the like, is of the type of the other
+     operand, as with the official compiler, or of that which is expected
+     of a shift.  */
+  auto generic_operand = [&] (Expr *x) {
+    x = strip_parens (x);
+    while (x && x->kind == E_PREFIX && x->op != T_AMP && x->op != T_STAR
+	   && x->op != T_ARROW)
+      x = strip_parens (x->a);
+    return x && generic_call_p (fc, x);
+  };
+  bool shift = e->op == T_SHL || e->op == T_SHR || e->op == T_USHR;
+  if (!a_want && generic_operand (e->a))
+    {
+      if (e->op == T_AND || e->op == T_OR)
+	a_want = bt.bool_;
+      else if (shift)
+	a_want = expected;
+      else if (!generic_operand (e->b))
+	a_want = expr_type_quiet (fc, e->b);
+      if (!a_want || a_want->kind == TK_INT_LIT || a_want->kind == TK_FLOAT_LIT)
+	a_want = expected;
+    }
   a = lower_expr (fc, e->a, a_want);
   /* As with the official compiler, the left operand is evaluated before
      the right one.  */
@@ -4843,6 +4866,8 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
 	      || unalias (a.type)->kind == TK_VOIDPTR)
 	  && !(e->op == T_MINUS && expr_is_pointer_quiet (fc, e->b)))
 	want = nullptr;
+      if (!want && generic_operand (e->b))
+	want = bt.int_;
     }
   b = lower_expr (fc, e->b, want);
   if (a.ok ()
@@ -9222,9 +9247,10 @@ dump_text (FnCtx &fc, Value v, location_t loc)
 }
 
 static Value
-lower_dump (FnCtx &fc, Expr *e)
+lower_dump (FnCtx &fc, Expr *e, VType *expected)
 {
-  Value v = lower_expr (fc, e->a);
+  Value v = lower_expr (fc, e->a,
+			generic_call_p (fc, e->a) ? expected : nullptr);
   if (!v.ok ())
     return v;
   v = default_literal (v);
@@ -10100,7 +10126,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	break;
       }
     case E_DUMP:
-      r = lower_dump (fc, e);
+      r = lower_dump (fc, e, expected);
       break;
     case E_SPAWN:
       r = lower_spawn (fc, e);

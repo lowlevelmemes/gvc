@@ -2476,6 +2476,9 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		      && args[i]->kind != E_SPREAD)
 		    pt = unalias (pt)->elem;
 		  VType *at = v.type;
+		  /* nil is a voidptr, as with the official compiler.  */
+		  if (pt->kind == TK_GENERIC && unalias (at)->kind == TK_NIL)
+		    at = bt.voidptr;
 		  /* A `mut value T` parameter that is passed on keeps its T,
 		     a reference too, as with the official compiler.  */
 		  Expr *ma = strip_parens (a);
@@ -2742,8 +2745,19 @@ generic_call_p (FnCtx &fc, Expr *e)
   while (e && e->kind == E_OR)
     e = strip_parens (e->a);
   if (!e || e->kind != E_CALL || !e->a || !e->targs.empty ()
-      || !e->a->targs.empty () || e->a->kind != E_IDENT
-      || fc.lookup_var (e->a->name) || !fc.mod)
+      || !e->a->targs.empty () || !fc.mod)
+    return false;
+  /* A method with type parameters of its own.  */
+  if (e->a->kind == E_SELECTOR && e->a->a
+      && comp.generic_methods.count (e->a->name))
+    {
+      VType *rt = expr_type_quiet (fc, e->a->a);
+      while (rt && unalias (rt)->kind == TK_PTR)
+	rt = unalias (rt)->elem;
+      FnInfo *m = rt ? find_method (rt, e->a->name, nullptr) : nullptr;
+      return m && m->is_generic && !m->generic_of;
+    }
+  if (e->a->kind != E_IDENT || fc.lookup_var (e->a->name))
     return false;
   auto it = fc.mod->fns.find (e->a->name);
   return it != fc.mod->fns.end () && it->second && it->second->is_generic

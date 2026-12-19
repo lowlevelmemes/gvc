@@ -2598,8 +2598,9 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 			    "a Result", fname);
 	  return error_value ();
 	}
-      /* An option is returned as it is.  */
-      if (e == fc.return_value && t->kind == TK_OPTION)
+      /* An option is returned as it is, which the official compiler does
+	 not check in generic functions.  */
+      if (e == fc.return_value && t->kind == TK_OPTION && fc.subst.empty ())
 	{
 	  error_at (e->loc, "%<?%> is not needed, use %<return %s%>",
 		    src.c_str ());

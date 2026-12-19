@@ -2420,6 +2420,8 @@ register_fn (Module *m, FnDecl *fd)
     }
   if (fd->is_method)
     {
+      if (!fd->generic_params.empty ())
+	comp.generic_methods.insert (fd->name);
       TypeCtx ctx;
       ctx.mod = m;
       ctx.file = fd->file;
