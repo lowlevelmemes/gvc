@@ -4564,8 +4564,12 @@ Parser::parse_primary ()
 	    return e;
 	  }
 	expect (T_LPAREN);
-	/* Either a type or an expression.  */
-	if (definitely_type_at (pos_))
+	/* Either a type or an expression.  `array`, which is no type
+	   alone, is a variable in typeof, as with the official compiler.  */
+	if (k == E_TYPEOF && at (T_NAME) && cur ().val == "array"
+	    && peek_kind () == T_RPAREN)
+	  e->a = parse_expr ();
+	else if (definitely_type_at (pos_))
 	  e->type = parse_type ();
 	else
 	  e->a = parse_expr ();
