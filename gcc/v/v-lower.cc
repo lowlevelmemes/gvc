@@ -129,6 +129,10 @@ FnCtx::pop_scope ()
   if (!scopes.empty ())
     for (auto &p : after)
       scopes.back ().end_after.push_back (p);
+  /* A clone that replaced a field in the scope may not have outside it.  */
+  for (size_t i = detached_fields.size (); i-- > 0;)
+    if (detached_fields[i].depth > scopes.size ())
+      detached_fields.erase (detached_fields.begin () + i);
 }
 
 tree
@@ -3416,6 +3420,165 @@ aliases_immutable_p (FnCtx &fc, Expr *rhs, VType *t)
   return fc.mod && find_const (fc.mod, rhs->name);
 }
 
+/* The variable of a path of selectors, indexes and parentheses E.  */
+
+static Expr *
+path_root (Expr *e)
+{
+  while (e && (e->kind == E_PAREN || e->kind == E_SELECTOR
+	       || e->kind == E_INDEX))
+    e = e->a;
+  return e && e->kind == E_IDENT ? e : nullptr;
+}
+
+/* The variables of the function of FC that may have their fields replaced
+   otherwise than by assignments to them: whose address is taken, that are
+   given as `mut` arguments, that are or hold the receivers of `mut`
+   methods, called or taken as values, or that closures capture.  */
+
+static const std::set<std::string> &
+rebind_risky_vars (FnCtx &fc)
+{
+  if (fc.rebind_risky_known)
+    return fc.rebind_risky;
+  fc.rebind_risky_known = true;
+  std::set<std::string> &out = fc.rebind_risky;
+  std::function<void (Expr *)> ex;
+  std::function<void (Stmt *)> st;
+  std::function<void (Block *)> bl = [&] (Block *b) {
+    if (b)
+      for (auto *x : b->stmts)
+	st (x);
+  };
+  ex = [&] (Expr *e) {
+    if (!e)
+      return;
+    Expr *r;
+    if (((e->kind == E_PREFIX && e->op == T_AMP)
+	 || (e->kind == E_SELECTOR && mut_method_name_p (e->name, false)))
+	&& (r = path_root (e->a)))
+      out.insert (r->name);
+    if (e->is_mut && (r = path_root (e)))
+      out.insert (r->name);
+    if (e->kind == E_FN_LIT && e->fn)
+      {
+	for (auto &c : e->fn->captures)
+	  out.insert (c.name);
+	bl (e->fn->body);
+      }
+    ex (e->a);
+    ex (e->b);
+    ex (e->c);
+    for (auto *x : e->args)
+      ex (x);
+    for (auto *x : e->rargs)
+      ex (x);
+    for (auto &br : e->ifs)
+      {
+	ex (br.cond);
+	bl (br.body);
+      }
+    for (auto &mb : e->matches)
+      {
+	for (auto *p : mb.patterns)
+	  ex (p);
+	bl (mb.body);
+      }
+    for (auto &sb : e->selects)
+      {
+	st (sb.stmt);
+	bl (sb.body);
+      }
+    bl (e->block);
+  };
+  st = [&] (Stmt *x) {
+    if (!x)
+      return;
+    for (auto *e : x->lhs)
+      ex (e);
+    for (auto *e : x->rhs)
+      ex (e);
+    ex (x->expr);
+    ex (x->msg);
+    st (x->init);
+    st (x->post);
+    st (x->else_stmt);
+    bl (x->body);
+  };
+  bl (fc.body);
+  return out;
+}
+
+/* The assignment of RHS to LHS ends what a clone that replaced LHS, a
+   field of it, or what holds it allowed (see check_alias_write), and if
+   RHS is a clone of a map, which LHS, a field of a variable that shares
+   the maps of an immutable value, then holds, allows to write into that
+   in the code after it, as with the official compiler: in the same loop
+   body or defer, if any, and up to the end of the scope of the
+   assignment, where nothing could have replaced the field otherwise.  */
+
+static void
+note_field_replaced (FnCtx &fc, Expr *lhs, Expr *rhs)
+{
+  std::string path;
+  Expr *root = path_root (lhs);
+  if (!root || !expr_path (strip_parens (lhs), path))
+    {
+      /* An element of a map or an array is no field.  */
+      Expr *x = strip_parens (lhs);
+      VType *bt_ = x->kind == E_INDEX ? expr_static_type (fc, x->a) : nullptr;
+      if (bt_ && (unalias (bt_)->kind == TK_MAP
+		  || unalias (bt_)->kind == TK_ARRAY))
+	return;
+      if (root)
+	if (LocalVar *lv = fc.lookup_var (root->name))
+	  for (size_t i = fc.detached_fields.size (); i-- > 0;)
+	    if (fc.detached_fields[i].var == lv)
+	      fc.detached_fields.erase (fc.detached_fields.begin () + i);
+      return;
+    }
+  LocalVar *lv = fc.lookup_var (root->name);
+  if (!lv)
+    return;
+  auto within = [] (const std::string &a, const std::string &b) {
+    return a.compare (0, b.size (), b) == 0
+	   && (a.size () == b.size () || a[b.size ()] == '.');
+  };
+  for (size_t i = fc.detached_fields.size (); i-- > 0;)
+    if (fc.detached_fields[i].var == lv
+	&& (within (fc.detached_fields[i].path, path)
+	    || within (path, fc.detached_fields[i].path)))
+      fc.detached_fields.erase (fc.detached_fields.begin () + i);
+  Expr *r = rhs ? strip_parens (rhs) : nullptr;
+  if (!lv->aliases_immutable || strip_parens (lhs)->kind != E_SELECTOR
+      || !r || r->kind != E_CALL || !r->args.empty () || !r->a
+      || r->a->kind != E_SELECTOR || r->a->name != "clone"
+      || rebind_risky_vars (fc).count (root->name))
+    return;
+  VType *t = expr_static_type (fc, strip_parens (lhs));
+  if (!t || unalias (t)->kind != TK_MAP)
+    return;
+  fc.detached_fields.push_back ({ lv, path, fc.scopes.size (),
+				  fc.loops.size (), fc.in_defer });
+}
+
+/* Whether the base of the index X, a field of the variable LV, is a map
+   that note_field_replaced allows to write into.  */
+
+static bool
+field_detached (FnCtx &fc, LocalVar *lv, Expr *x)
+{
+  std::string path;
+  Expr *base = strip_parens (x->a);
+  if (base->kind != E_SELECTOR || !expr_path (base, path))
+    return false;
+  for (auto &d : fc.detached_fields)
+    if (d.var == lv && d.path == path && d.loops == fc.loops.size ()
+	&& d.in_defer == fc.in_defer)
+      return true;
+  return false;
+}
+
 /* LHS is assigned to, or incremented or decremented if INCREMENT.  As the
    official V compiler does, but for increments, refuse outside unsafe to
    write through a variable that shares the arrays or maps of an immutable
@@ -3438,7 +3601,7 @@ check_alias_write (FnCtx &fc, Expr *lhs, bool increment)
   if (!root || root->kind != E_IDENT)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
-  if (!lv || !lv->aliases_immutable)
+  if (!lv || !lv->aliases_immutable || field_detached (fc, lv, x))
     return;
   /* Only through what the copy shares: arrays, maps and references on
      the way to the element; not fixed arrays or structs that it holds,
@@ -4239,6 +4402,11 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	    if (lv->is_mut && aliases_immutable_p (fc, s->rhs[i], lv->type))
 	      lv->aliases_immutable = true;
 	  }
+  /* What replaces fields, or clones of maps that do.  */
+  for (size_t i = 0; i < s->lhs.size (); i++)
+    note_field_replaced (fc, s->lhs[i],
+			 s->op == T_ASSIGN && s->lhs.size () == s->rhs.size ()
+			 ? s->rhs[i] : nullptr);
   if (s->op == T_ASSIGN)
     {
       if (s->lhs.size () > 1 && s->rhs.size () == 1)

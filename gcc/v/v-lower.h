@@ -295,6 +295,24 @@ public:
   std::map<std::string, tree> labels;
   /* For `$res()`.  */
   bool in_defer = false;
+  /* The map fields of variables that share the maps of an immutable value
+     which a clone of a map has replaced, where the code after it in the
+     same loop body or defer, if any, and up to the end of the scope of the
+     replacement, writes to the clone (see check_alias_write).  */
+  struct DetachedField
+  {
+    LocalVar *var;
+    std::string path;
+    size_t depth;
+    size_t loops;
+    bool in_defer;
+  };
+  std::vector<DetachedField> detached_fields;
+  /* The variables of the function whose address is taken, that are given
+     as `mut` arguments or receivers, or that closures capture, which may
+     replace their fields with anything; computed when first needed.  */
+  std::set<std::string> rebind_risky;
+  bool rebind_risky_known = false;
   /* The code being lowered runs before the V run time is initialized: a
      @[before_vinit] function, up to BEFORE_INIT_END, the statement of its
      body that calls C._vinit_caller(), if any.  */
