@@ -159,6 +159,14 @@ __v_os_errno (void)
   return errno;
 }
 
+/* C.errno = E.  */
+
+void
+__v_set_errno (v_int e)
+{
+  errno = e;
+}
+
 v_string
 __v_os_strerror (int err)
 {

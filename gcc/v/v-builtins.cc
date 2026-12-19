@@ -151,6 +151,8 @@ static const RtDecl rt_table[] = {
   { "__v_array_pointers", "A:AI" },
   { "__v_map_free", "V:p" },
   { "__v_print_backtrace", "B:I" },
+  { "__v_os_errno", "I:" },
+  { "__v_set_errno", "V:I" },
   { "__v_array_reverse", "A:AI" },
   { "__v_array_reverse_in_place", "V:aI" },
   { "__v_array_repeat", "A:AII" },

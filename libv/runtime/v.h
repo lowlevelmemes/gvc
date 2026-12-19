@@ -145,6 +145,8 @@ void __v_rt_init (int argc, void *argv, int gc_mode);
 void __v_rt_cleanup (void);
 v_array __v_arguments (void);
 bool __v_print_backtrace (v_int skip);
+v_int __v_os_errno (void);
+void __v_set_errno (v_int e);
 
 /* What the builtin module asks of the process and of the garbage
    collector: in hosted.c and glue-memory.c for hosted programs, which

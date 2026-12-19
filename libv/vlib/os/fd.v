@@ -548,9 +548,6 @@ pub fn sigint_to_signal_name(si int) string {
 	return 'unknown'
 }
 
-@[typedef]
-pub struct C.FILE {}
-
 // vfopen opens the file `path` as a C FILE, with the fopen mode `mode`.
 pub fn vfopen(path string, mode string) !&C.FILE {
 	if path == '' {

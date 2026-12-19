@@ -4723,6 +4723,22 @@ lower_local_struct (FnCtx &fc, Stmt *s)
 static void
 lower_assign_stmt (FnCtx &fc, Stmt *s)
 {
+  /* C.errno, which is a macro in C, unless the program declares it.  */
+  if (s->kind == S_ASSIGN && s->op == T_ASSIGN && s->lhs.size () == 1
+      && s->rhs.size () == 1 && !comp.c_globals.count ("errno"))
+    {
+      Expr *l = strip_parens (s->lhs[0]);
+      if (l->kind == E_SELECTOR && l->name == "errno" && l->a
+	  && l->a->kind == E_IDENT && l->a->name == "C"
+	  && !fc.lookup_var ("C"))
+	{
+	  Value v = lower_expr (fc, s->rhs[0], bt.int_);
+	  v = convert_to (fc, v, bt.int_, s->rhs[0]->loc, "assignment");
+	  if (v.ok ())
+	    fc.add (build_call_n (rt ("__v_set_errno"), 1, v.t));
+	  return;
+	}
+    }
   /* As with the official compiler, a narrowed place given a value of
      another type than the one it is narrowed to is no longer narrowed;
      one given a value of that type stays narrowed.  */

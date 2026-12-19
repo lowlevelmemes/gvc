@@ -4524,6 +4524,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	    return Value (null_pointer_node, bt.voidptr);
 	  if (e->name == "EOF")
 	    return Value (isize_cst (-1), bt.int_);
+	  if (e->name == "errno")
+	    return Value (build_call_n (rt ("__v_os_errno"), 0), bt.int_);
 	  /* As V's documentation has it, a C global needs no declaration
 	     where the context gives its type: `[4]u8(C.buffer)`.  A name
 	     without lower case letters is one of a macro, as a rule.  */
