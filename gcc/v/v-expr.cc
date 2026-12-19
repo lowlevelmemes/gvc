@@ -1955,6 +1955,18 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    }
 	  return Value (null_pointer_node, to);
 	}
+      /* What a smart cast narrows to an interface is a reference to it, as
+	 V's documentation has it for other types.  */
+      if (f->kind == TK_IFACE && unalias (t->elem) == f && v.src)
+	{
+	  std::string np;
+	  const SmartCast *nc = expr_path (v.src, np) ? fc.find_cast (np)
+						      : nullptr;
+	  if (nc && nc->to && unalias (nc->to) == f && nc->from
+	      && unalias (nc->from) != f
+	      && unalias (nc->from)->kind == TK_IFACE)
+	    return Value (fold_convert (gt, heap_box (fc, v).t), to);
+	}
       /* A value passes where a reference to an interface that its type
 	 implements is expected as a reference to a new interface value
 	 that holds a copy of it, as with the official V compiler.  */
