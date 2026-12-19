@@ -5339,6 +5339,18 @@ mixed_sign_compare (FnCtx &fc, tree_code code, Value a, Value b)
 Value
 build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 {
+  /* Shared values, as those of the fields that the value comparison of
+     structs compares, compare what they hold, as with the official
+     compiler.  */
+  {
+    VType *sa = unalias (a.type), *sb = unalias (b.type);
+    if (sa->kind == TK_SHARED && sb->kind == TK_SHARED && sa->elem
+	&& sb->elem)
+      return build_eq (fc, Value (component (build_simple_mem_ref (a.t),
+					     "val"), sa->elem),
+		       Value (component (build_simple_mem_ref (b.t), "val"),
+			      sb->elem), loc, ne);
+  }
   VType *ta = unalias (a.type), *tb = unalias (b.type);
   auto res = [&] (tree t) {
     if (ne)
