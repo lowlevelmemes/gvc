@@ -3900,6 +3900,12 @@ Parser::parse_match_pattern (MatchBranch &br)
   if (at (T_LBRACKET) || at (T_QUESTION) || at (K_FN)
       || (at (T_AMP) && peek_kind () == T_NAME
 	  && is_upper_name (peek ().val))
+      /* `&&T`, of a reference to a reference.  */
+      || (at (T_AND) && peek_kind () == T_NAME
+	  && is_upper_name (peek ().val))
+      || (at (T_AMP) && peek_kind () == T_AMP && pos_ + 2 < toks_.size ()
+	  && toks_[pos_ + 2].kind == T_NAME
+	  && is_upper_name (toks_[pos_ + 2].val))
       || (at (T_NAME) && cur ().val == "map"
 	  && peek_kind () == T_LBRACKET)
       || (at (T_NAME) && cur ().val == "chan")
