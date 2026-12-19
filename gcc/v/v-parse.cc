@@ -453,6 +453,21 @@ Parser::parse_attrs (Attrs &attrs)
 	    }
 	}
       attrs.push_back (a);
+      /* As with the official compiler, `deprecated(msg: m, after: d)` is
+	 `deprecated: m` and `deprecated_after: d`.  */
+      if (a.call_style && a.name == "deprecated" && a.named.count ("after"))
+	{
+	  Attr &d = attrs.back ();
+	  if (d.named.count ("msg"))
+	    d.arg = d.named["msg"];
+	  Attr after;
+	  after.name = "deprecated_after";
+	  after.arg = a.named.at ("after");
+	  after.has_arg = true;
+	  after.arg_is_string = true;
+	  after.loc = a.loc;
+	  attrs.push_back (after);
+	}
       if (!accept (T_SEMI))
 	break;
     }
