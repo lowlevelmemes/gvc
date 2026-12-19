@@ -5605,6 +5605,25 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	      target = pre_evaluate_indexes (fc, target);
 	    }
 	  VType *lt = expr_static_type (fc, target);
+	  /* Branches that give another type than the one that the target is
+	     narrowed to give its declared one, which ends the narrowing, as
+	     with the official compiler.  */
+	  Expr *given = strip_parens (s->rhs[0]);
+	  std::string narrowed;
+	  if (lt && (given->kind == E_IF || given->kind == E_MATCH)
+	      && expr_path (strip_parens (target), narrowed)
+	      && fc.find_cast (narrowed))
+	    {
+	      VType *t = expr_type_quiet (fc, given);
+	      if (t && !is_error (t) && unalias (t) != unalias (lt))
+		{
+		  std::string saved = fc.uncast_path;
+		  fc.uncast_path = narrowed;
+		  LocalVar *lv = fc.lookup_var (narrowed);
+		  lt = lv ? lv->type : expr_static_type (fc, target);
+		  fc.uncast_path = saved;
+		}
+	    }
 	  /* A closure assigned to a variable that it captures, `f = fn [f]
 	     ...`, captures itself, as with the official compiler.  */
 	  std::string saved_self = fc.self_capture;
