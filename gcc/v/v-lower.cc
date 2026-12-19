@@ -4800,6 +4800,69 @@ pre_evaluate_indexes (FnCtx &fc, Expr *l)
   return c;
 }
 
+/* Whether OP=, with VALUE, of the place L combines a value that
+   `a.first ()` or `a.last ()` of an array is, or holds, with an operator
+   that its type overloads, where VALUE may change the array.  */
+
+static bool
+picks_element_p (FnCtx &fc, Expr *l, TokKind op, Expr *value)
+{
+  Expr *x = strip_parens (l);
+  while (x && (x->kind == E_SELECTOR || x->kind == E_INDEX))
+    x = strip_parens (x->a);
+  if (!x || !first_last_call (x) || !may_change_state (value))
+    return false;
+  VType *at = expr_type_quiet (fc, x->a->a), *lt = expr_static_type (fc, l);
+  if (!at || unalias (at)->kind != TK_ARRAY || !lt)
+    return false;
+  VType *u = unalias (lt);
+  return (u->kind == TK_STRUCT || u->kind == TK_SUM)
+	 && find_method (lt, tok_kind_name (op), nullptr);
+}
+
+/* L, where picks_element_p holds, with the element that `a.last ()` is now
+   by its index, as the official compiler has it: the value may append
+   others.  */
+
+static Expr *
+pick_element (FnCtx &fc, Expr *l)
+{
+  Expr *x = strip_parens (l);
+  Expr *c = new Expr (*x);
+  if (!first_last_call (x))
+    {
+      c->a = pick_element (fc, x->a);
+      return c;
+    }
+  /* An empty array panics.  */
+  Value v = lower_lvalue (fc, x);
+  if (!v.ok ())
+    return l;
+  save_to_tmp (fc, addr_of (fc, v));
+  Expr *a = pre_evaluate_indexes (fc, x->a->a);
+  Value arr = lower_expr (fc, a);
+  if (!arr.ok ())
+    return l;
+  tree it = gcc_type (bt.int_), tmp = fc.tmp (it);
+  fc.add (build2 (MODIFY_EXPR, it, tmp,
+		  x->a->name == "first" ? build_zero_cst (it)
+		  : build2 (MINUS_EXPR, it,
+			    fold_convert (it, arr_field (arr.t, "len")),
+			    build_one_cst (it))));
+  static unsigned counter;
+  std::string name = "\x01pick" + std::to_string (counter++);
+  fc.declare (name, bt.int_, tmp, false, x->loc)->implicit = true;
+  Expr *id = new Expr ();
+  id->kind = E_IDENT;
+  id->name = name;
+  id->loc = x->loc;
+  c->kind = E_INDEX;
+  c->name.clear ();
+  c->a = a;
+  c->b = id;
+  return c;
+}
+
 /* V, copied to a variable unless constant or a place.  */
 
 Value
@@ -4966,10 +5029,11 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
   /* As for `=`, an element of an array or a place in a map is resolved
      after the value.  */
   Expr *le = s->lhs[0];
-  if (late_place_p (fc, le, s->rhs[0]))
+  bool pick = picks_element_p (fc, le, compound_op (s->op), s->rhs[0]);
+  if (pick || late_place_p (fc, le, s->rhs[0]))
     {
       fc.push_scope ();
-      le = pre_evaluate_indexes (fc, le);
+      le = pick ? pick_element (fc, le) : pre_evaluate_indexes (fc, le);
       VType *lt = expr_static_type (fc, le);
       /* The operator of a struct or a sum, which it overloads, takes the
 	 value that the place has before the value given it is evaluated,
