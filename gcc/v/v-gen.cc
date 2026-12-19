@@ -1808,10 +1808,21 @@ gen_eq_body (tree decl, VType *t)
 	if (!made)
 	  cb_slot = new_function (cbname, cbt, true);
 	tree cb = cb_slot;
+	/* The official compiler looks an array up in the second map again
+	   once it is compared, which an operator may delete.  */
+	tree len = NULL_TREE;
+	if (flag_v_strictly_conforming && unalias (vt)->kind == TK_ARRAY)
+	  len = save_to_tmp (fc, build_call_n (rt ("__v_map_len"), 1, pb));
+	auto equal = [&] () {
+	  require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,
+				 build_fold_addr_expr (cb)));
+	  if (len)
+	    require (build2 (EQ_EXPR, boolean_type_node, len,
+			     build_call_n (rt ("__v_map_len"), 1, pb)));
+	};
 	if (made)
 	  {
-	    require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,
-				   build_fold_addr_expr (cb)));
+	    equal ();
 	    break;
 	  }
 	queue_job ([=] () {
@@ -1837,8 +1848,7 @@ gen_eq_body (tree decl, VType *t)
 	  tree body = c.pop_stmts ();
 	  finish_function (cb, body, c.vars);
 	});
-	require (build_call_n (rt ("__v_map_eq"), 3, pa, pb,
-			       build_fold_addr_expr (cb)));
+	equal ();
 	break;
       }
     case TK_SUM:

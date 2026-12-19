@@ -5953,8 +5953,13 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 			  fold_convert (ptr_type_node, a.t),
 			  fold_convert (ptr_type_node, b.t)));
     }
-  /* User defined ==.  */
-  if (FnInfo *op = operator_method (a.type, "=="))
+  /* User defined ==.  The official compiler has `!=` of instances of
+     generic structs compare their fields all the same, and takes no
+     operator of a generic alias.  */
+  bool unused_op = flag_v_strictly_conforming
+		   && ((a.type->kind == TK_ALIAS && a.type->generic_of)
+		       || (ne && ta->kind == TK_STRUCT && ta->generic_of));
+  if (FnInfo *op = unused_op ? nullptr : operator_method (a.type, "=="))
     {
       Value r = call_operator (fc, op, a, b, loc);
       if (!r.ok ())
@@ -6102,6 +6107,13 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 {
   if (op == T_EQ || op == T_NE)
     {
+      /* The official compiler takes no operator of the left operand where
+	 the right one is of an alias of a reference.  */
+      if (flag_v_strictly_conforming && a.ok () && b.ok ()
+	  && a.type->kind == TK_ALIAS && b.type->kind == TK_ALIAS
+	  && unalias (a.type)->kind != TK_PTR
+	  && unalias (b.type)->kind == TK_PTR)
+	a.type = unalias (a.type);
       /* As with the official V compiler, == and != on references to
 	 structs, sums and interfaces compare what they refer to, but for
 	 immutable reference parameters and receivers of structs, which
@@ -8580,6 +8592,29 @@ lower_is (FnCtx &fc, Expr *e)
 static Value
 lower_as (FnCtx &fc, Expr *e)
 {
+  /* The official compiler has `x? as T` of a ?T that is none give a zero
+     value, where `x?` alone propagates none.  */
+  Expr *ox = strip_parens (e->a);
+  if (flag_v_strictly_conforming && ox->kind == E_OR
+      && ox->or_kind == OR_PROPAGATE_OPT && e->type)
+    {
+      VType *tt = fc.resolve (e->type), *ot = expr_type_quiet (fc, ox->a);
+      if (ot && tt && unalias (ot)->kind == TK_OPTION
+	  && unalias (unalias (ot)->elem) == unalias (tt))
+	{
+	  Value o = lower_expr (fc, ox->a);
+	  if (!o.ok ())
+	    return o;
+	  tree s = save_to_tmp (fc, o.t), r = fc.tmp (gcc_type (tt));
+	  fc.add (build3 (COND_EXPR, void_type_node,
+			  build2 (EQ_EXPR, boolean_type_node, opt_state (s),
+				  build_zero_cst (unsigned_char_type_node)),
+			  build2 (MODIFY_EXPR, TREE_TYPE (r), r, opt_data (s)),
+			  build2 (MODIFY_EXPR, TREE_TYPE (r), r,
+				  zero_val (tt).t)));
+	  return Value (r, tt);
+	}
+    }
   Value v = lower_expr (fc, e->a);
   if (!v.ok ())
     return v;
