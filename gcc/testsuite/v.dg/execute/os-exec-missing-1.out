@@ -1,0 +1,20 @@
+-1 `exec("no_such_program_xyz") failed`
+not started: os: failed to find executable
+-1 `exec("/nonexistent/x") failed`
+line: os: failed to execute "/nonexistent/x"; code: 2
+exit 1
+-1 `exec("./plain") failed`
+not started: os: failed to find executable
+127 `out
+err`
+line: out
+line: err
+exit 127
+3 ``
+exit 3
+0 `a b c`
+line: a b c
+exit 0
+exec_opt: exec("no_such_program_xyz") failed
+2000
+0 `still runs`

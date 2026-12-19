@@ -868,6 +868,48 @@ pipe_cloexec (int *fds)
 #endif
 }
 
+#if defined(__OpenBSD__)
+/* Runs AV with a search of PATH, with its standard output and error going
+   to OUT.  Returns 0 and the pid of the child, or an error number.  This
+   stands in for posix_spawnp, which tells that a program could not be run
+   only by the exit code 127 here, as POSIX lets it: the child writes the
+   reason to a pipe that a successful exec closes.  */
+static int
+spawn_to_fd (char **av, int out, pid_t *child)
+{
+  int report[2];
+  if (pipe_cloexec (report) != 0)
+    return errno;
+  pid_t pid = fork ();
+  if (pid == 0)
+    {
+      if (dup2 (out, STDOUT_FILENO) != -1 && dup2 (out, STDERR_FILENO) != -1)
+	execvp (av[0], av);
+      int why = errno;
+      while (write (report[1], &why, sizeof why) < 0 && errno == EINTR)
+	;
+      _exit (127);
+    }
+  int err = pid < 0 ? errno : 0;
+  close (report[1]);
+  if (pid > 0)
+    {
+      ssize_t n;
+      do
+	n = read (report[0], &err, sizeof err);
+      while (n < 0 && errno == EINTR);
+      if (n != (ssize_t) sizeof err)
+	err = 0;
+      else
+	while (waitpid (pid, 0, 0) < 0 && errno == EINTR)
+	  ;
+    }
+  close (report[0]);
+  *child = pid;
+  return err;
+}
+#endif
+
 /* Starts `sh -c CMD' if SHELL, and else ARGV with a search of PATH, with
    its standard output and error going to a pipe.  Returns 0, the pid of
    the child and the read end of the pipe, or -1.  */
@@ -893,6 +935,10 @@ __v_os_capture_start (v_array argv, v_string cmd, int shell, int *pid,
   int p[2];
   if (pipe_cloexec (p) != 0)
     return -1;
+#if defined(__OpenBSD__)
+  pid_t child = 0;
+  int err = spawn_to_fd (av, p[1], &child);
+#else
   posix_spawn_file_actions_t fa;
   if (posix_spawn_file_actions_init (&fa) != 0)
     {
@@ -908,6 +954,7 @@ __v_os_capture_start (v_array argv, v_string cmd, int shell, int *pid,
     err = shell ? posix_spawn (&child, "/bin/sh", &fa, 0, av, v_environ)
 		: posix_spawnp (&child, av[0], &fa, 0, av, v_environ);
   posix_spawn_file_actions_destroy (&fa);
+#endif
   close (p[1]);
   if (err)
     {
