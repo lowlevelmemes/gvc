@@ -5112,6 +5112,10 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
 		       nullptr, e->loc);
 }
 
+static void lambda_captures_block (FnCtx &fc, Block *b,
+				   std::vector<std::string> params,
+				   std::vector<Capture> &out);
+
 /* Collect identifiers used in E that are local variables of FC.  */
 
 static void
@@ -5144,11 +5148,66 @@ lambda_captures (FnCtx &fc, Expr *e, const std::vector<std::string> &params,
     lambda_captures (fc, x, params, out);
   for (auto *x : e->rargs)
     lambda_captures (fc, x, params, out);
+  /* The branches of an if or a match, whose own variables it does not
+     capture.  */
+  for (auto &br : e->ifs)
+    {
+      lambda_captures (fc, br.cond, params, out);
+      std::vector<std::string> inner = params;
+      for (auto &g : br.guard_vars)
+	inner.push_back (g);
+      lambda_captures_block (fc, br.body, inner, out);
+    }
+  for (auto &mb : e->matches)
+    {
+      for (auto *p : mb.patterns)
+	lambda_captures (fc, p, params, out);
+      lambda_captures_block (fc, mb.body, params, out);
+    }
+  lambda_captures_block (fc, e->block, params, out);
+}
+
+static void
+lambda_captures_block (FnCtx &fc, Block *b, std::vector<std::string> params,
+		       std::vector<Capture> &out)
+{
+  if (!b)
+    return;
+  for (Stmt *s : b->stmts)
+    {
+      if (!s)
+	continue;
+      for (auto *x : s->rhs)
+	lambda_captures (fc, x, params, out);
+      lambda_captures (fc, s->expr, params, out);
+      lambda_captures (fc, s->msg, params, out);
+      if (s->kind == S_DECL)
+	for (auto *x : s->lhs)
+	  if (x && x->kind == E_IDENT)
+	    params.push_back (x->name);
+      if (s->kind != S_DECL)
+	for (auto *x : s->lhs)
+	  lambda_captures (fc, x, params, out);
+      lambda_captures_block (fc, s->body, params, out);
+    }
 }
 
 Value
 lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t)
 {
+  /* As with the official compiler, a lambda may leave out the last
+     parameters, which it then takes and ignores.  */
+  if (e->names.size () < fn_t->params.size ())
+    {
+      Expr *full = new Expr (*e);
+      while (full->names.size () < fn_t->params.size ())
+	{
+	  full->names.push_back ("_");
+	  if (!full->names_mut.empty ())
+	    full->names_mut.push_back (false);
+	}
+      e = full;
+    }
   if (e->names.size () != fn_t->params.size ())
     {
       error_at (e->loc, "the lambda has %u parameters, but %u are expected",
