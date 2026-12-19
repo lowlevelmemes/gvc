@@ -3548,6 +3548,10 @@ type_implements (VType *t, VType *iface, std::string *why)
 	}
     }
   VType *u = unalias (t);
+  /* The fields of an alias of a reference are those of what it refers
+     to, as with the official compiler.  */
+  if (u->kind == TK_PTR && u->elem)
+    u = unalias (u->elem);
   for (auto &fi : iface->iface->fields)
     {
       bool found = false;
