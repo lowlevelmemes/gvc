@@ -6060,6 +6060,70 @@ bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected, location_t loc,
   return ok;
 }
 
+/* Whether T names a type parameter that SUBST replaces, and which.  */
+
+static const std::string *
+names_type_param (TypeRef *t, const std::map<std::string, VType *> &subst)
+{
+  if (!t)
+    return nullptr;
+  if (t->kind == TR_NAME && t->mod.empty ())
+    {
+      auto it = subst.find (t->name);
+      if (it != subst.end ())
+	return &it->first;
+    }
+  for (TypeRef *a : t->args)
+    if (const std::string *n = names_type_param (a, subst))
+      return n;
+  if (t->sig)
+    {
+      for (auto &p : t->sig->params)
+	if (const std::string *n = names_type_param (p.type, subst))
+	  return n;
+      if (const std::string *n = names_type_param (t->sig->ret, subst))
+	return n;
+    }
+  if (const std::string *n = names_type_param (t->elem, subst))
+    return n;
+  return names_type_param (t->elem2, subst);
+}
+
+/* As the official V compiler, refuse that the function literal FD, which
+   has no type parameters, captures a parameter of the generic function it
+   is written in whose type names one of those of that function.  */
+
+static void
+check_generic_captures (FnCtx &fc, FnDecl *fd)
+{
+  if (fc.subst.empty () || !fc.fn || !fc.fn->decl)
+    return;
+  FnDecl *outer = fc.fn->decl;
+  for (auto &c : fd->captures)
+    {
+      LocalVar *lv = fc.lookup_var (c.name);
+      if (!lv || lv->captured)
+	continue;
+      TypeRef *t = nullptr;
+      if (outer->is_method && outer->receiver.name == c.name)
+	t = outer->receiver.type;
+      for (auto &p : outer->sig.params)
+	if (p.name == c.name)
+	  t = p.type;
+      if (const std::string *n = names_type_param (t, fc.subst))
+	{
+	  error_at (c.loc, "the type of %qs depends on %qs, which the "
+			   "function literal has to name after its captures, "
+			   "as in %<[%s] [%s]%>",
+		    c.name.c_str (), n->c_str (), c.name.c_str (),
+		    n->c_str ());
+	  return;
+	}
+    }
+}
+
+static Value lower_fn_lit_1 (FnCtx &, Expr *, VType *);
+
 Value
 lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -6074,11 +6138,21 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
 	fc.subst[b.first] = b.second;
       std::vector<std::string> gp;
       gp.swap (fd->generic_params);
-      Value v = lower_fn_lit (fc, e, expected);
+      Value v = lower_fn_lit_1 (fc, e, expected);
       fd->generic_params.swap (gp);
       fc.subst = saved;
       return v;
     }
+  check_generic_captures (fc, fd);
+  return lower_fn_lit_1 (fc, e, expected);
+}
+
+/* Likewise, with the type parameters of the literal bound.  */
+
+static Value
+lower_fn_lit_1 (FnCtx &fc, Expr *e, VType *expected)
+{
+  FnDecl *fd = e->fn;
   std::vector<VType *> ptypes;
   std::vector<bool> pmut;
   std::vector<std::string> pnames;
