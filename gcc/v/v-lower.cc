@@ -5115,6 +5115,19 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
       if (!s->lhs_mut[i] && s->lhs.size () == 1)
 	if (LocalVar *lv = fc.lookup_var (l->name))
 	  lv->init_expr = s->rhs[i];
+      /* Also one made in an unsafe block, which may be mutable.  */
+      const Expr *of = s->rhs.size () == s->lhs.size ()
+		       ? strip_parens (s->rhs[i]) : nullptr;
+      if (of && of->kind == E_UNSAFE && of->block
+	  && of->block->stmts.size () == 1
+	  && of->block->stmts[0]->kind == S_EXPR
+	  && of->block->stmts[0]->expr)
+	of = strip_parens (of->block->stmts[0]->expr);
+      if (of && of->kind == E_IDENT)
+	if (LocalVar *src = fc.lookup_var (of->name))
+	  if (src->elem_ref == 1)
+	    if (LocalVar *lv = fc.lookup_var (l->name))
+	      lv->elem_ref = 2;
     }
 }
 
@@ -6930,9 +6943,14 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	      /* As with the official compiler, `for mut x in &arr` too
 		 gives a reference, which can be changed.  */
 	      if (by_ref)
-		fc.declare (s->val_var, ptr_to (elem), p, s->val_mut,
-			    loop_var (fc, s, false, ptr_to (elem)))
-		  ->auto_deref = s->val_mut;
+		{
+		  LocalVar *lv = fc.declare (s->val_var, ptr_to (elem), p,
+					     s->val_mut,
+					     loop_var (fc, s, false,
+						       ptr_to (elem)));
+		  lv->auto_deref = s->val_mut;
+		  lv->elem_ref = 1;
+		}
 	      else
 		{
 		  LocalVar *lv = fc.declare (s->val_var, elem, p, true,

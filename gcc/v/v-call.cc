@@ -3078,7 +3078,12 @@ lower_print (FnCtx &fc, Expr *e, int fd, bool nl)
       /* As V's documentation has it, a value that a smart cast narrows
 	 from an interface is a reference to what it holds, which prints
 	 after `&`, as with the official compiler.  */
-      if (iface_narrowed_p (fc, e->args[0]) && fc.uncast_path.empty ())
+      LocalVar *lv = v_printed_var (fc, v);
+      if ((iface_narrowed_p (fc, e->args[0]) && fc.uncast_path.empty ())
+	  /* The official compiler does so for a `mut` parameter that is a
+	     fixed array too.  */
+	  || (flag_v_issue_compatible && v.mut_ref && lv && lv->is_param
+	      && unalias (v.type)->kind == TK_FIXED))
 	s = build_call_n (rt ("__v_string_concat"), 2, build_v_string ("&"),
 			  s);
     }
@@ -4697,6 +4702,37 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
   *handled = true;
   location_t loc = call->loc;
   Value r = recv;
+  if (name == "str" && args.empty () && recv.t)
+    {
+      VType *rt_ = unalias (recv.type);
+      VType *pe = rt_->kind == TK_PTR && rt_->elem ? unalias (rt_->elem)
+						   : nullptr;
+      LocalVar *lv = v_printed_var (fc, recv);
+      /* As with the official compiler, str() of a reference to an array, a
+	 map or a sum is what printing that reference shows, `&nil` where it
+	 is null.  */
+      if (pe && (pe->kind == TK_ARRAY || pe->kind == TK_MAP
+		 || pe->kind == TK_FIXED
+		 || (pe->kind == TK_SUM
+		     && !find_method (rt_->elem, "str", nullptr))))
+	return to_string (fc, recv, loc);
+      /* That of the variable of a loop over a reference to an array of
+	 numbers has an `&` too, and, with the official compiler, that of a
+	 `mut` parameter that is an array, which interpolation shows without
+	 one.  */
+      bool number = pe && lv && lv->elem_ref
+		    && (is_numeric (pe) || pe->kind == TK_BOOL);
+      if (number
+	  || (flag_v_issue_compatible && recv.mut_ref && lv && lv->is_param
+	      && (rt_->kind == TK_ARRAY || rt_->kind == TK_FIXED)))
+	{
+	  Value s = to_string (fc, recv, loc);
+	  if (s.ok ())
+	    s.t = build_call_n (rt ("__v_string_concat"), 2,
+				build_v_string ("&"), s.t);
+	  return s;
+	}
+    }
   /* Auto deref.  */
   if (r.t)
     while (unalias (r.type)->kind == TK_PTR)

@@ -3107,12 +3107,34 @@ quoted (FnCtx &fc, tree s, char q)
 		bt.string);
 }
 
+/* The variable that the value V to print is the name of, or null, also where
+   the name stands for what it is narrowed to.  */
+
+LocalVar *
+v_printed_var (FnCtx &fc, const Value &v)
+{
+  Expr *x = v.src ? strip_parens (v.src) : nullptr;
+  if (!x || x->kind != E_IDENT || fc.find_cast (x->name))
+    return nullptr;
+  return fc.lookup_var (x->name);
+}
+
 Value
 to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 {
   if (!v.ok ())
     return v;
   v = default_literal (v);
+  /* As with the official compiler, the variable of a loop over a reference
+     to an array prints as the element that it refers to.  */
+  if (unalias (v.type)->kind == TK_PTR && unalias (v.type)->elem)
+    if (LocalVar *lv = v_printed_var (fc, v))
+      if (lv->elem_ref)
+	{
+	  Value d = deref (v);
+	  d.src = nullptr;
+	  return to_string (fc, d, loc, quote, indent);
+	}
   VType *t = v.type;
   VType *u = unalias (t);
   /* The official compiler takes a reference to a struct variable within it
@@ -5653,6 +5675,7 @@ struct CaptureInfo
   bool shared_view = false;
   /* The closure has an atomic copy of the field per call.  */
   bool is_atomic = false;
+  int elem_ref = 0;	/* See LocalVar.  */
   tree field;
 };
 
@@ -5817,6 +5840,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 	  lv->is_ref = true;
 	  lv->captured = true;
 	  lv->captured_ref = c.by_ref && !c.shares;
+	  lv->elem_ref = c.elem_ref;
 	  auto o = outer.find (c.name);
 	  if (o != outer.end ())
 	    {
@@ -5928,6 +5952,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  ci.name = c.name;
 	  ci.type = lv->type;
 	  ci.is_mut = c.is_mut;
+	  ci.elem_ref = lv->elem_ref;
 	  /* As with the official compiler, a dynamic array or a reference
 	     that a `mut` parameter refers to is captured without `mut` as a
 	     copy of its header or of the reference, which later changes to

@@ -133,6 +133,9 @@ struct LocalVar
   /* An immutable parameter or receiver of a reference type, which == and
      != compare by address.  */
   bool ref_param = false;
+  /* The variable of `for x in &array`, 1, or a copy of one, 2, which print
+     as the element that they refer to.  */
+  int elem_ref = 0;
   bool captured = false;	/* An anonymous function's capture.  */
   /* A capture of a `mut` parameter, which refers to the caller's value
      as the parameter does.  */
@@ -563,6 +566,7 @@ Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
 		   bool check = true, bool store = false);
 tree gated_index (FnCtx &fc, tree i, tree len);
 bool mut_ref_number_param (FnCtx &fc, Expr *e);
+LocalVar *v_printed_var (FnCtx &fc, const Value &v);
 bool holds_whole (VType *a, VType *et);
 tree array_data_ptr (tree arr, VType *elem);
 std::string qualified_type_name (VType *t);

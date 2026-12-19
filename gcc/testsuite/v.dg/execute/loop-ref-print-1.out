@@ -1,0 +1,98 @@
+5
+5
+&5
+&Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+[&Num{
+    n: 1
+}, &Num{
+    n: 1
+}]
+&Option(Num{
+    n: 1
+})
+[loop-ref-print-1.v:49] y: Num{
+    n: 1
+}
+true
+1.5
+Num{
+    n: 3
+}
+&Num{
+    n: 4
+}
+&Num{
+    n: 4
+}
+&Num{
+    n: 4
+}
+&Num{
+    n: 4
+}
+Num{
+    n: 1
+}
+[loop-ref-print-1.v:76] x: Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+[&Num{
+    n: 1
+}]
+&Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+true
+Num{
+    n: 3
+}
+Num{
+    n: 3
+}
+Num{
+    n: 0
+}
+cu4
+&cu4
+s
+b
+5
+[1, 2]
+[1, 2]
+{'a': 1}
+{'a': 1}
+Nums([6])
+0 Num{
+    n: 1
+}
+Num{
+    n: 1
+}
+z &Num{
+    n: 7
+}
+&Num{
+    n: 7
+}
+&Ty('q')
+&Ty('q')
+Num{
+    n: 1
+}

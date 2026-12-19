@@ -9749,6 +9749,13 @@ lower_dump (FnCtx &fc, Expr *e, VType *expected)
   Value vv (val, v.type);
   vv.lvalue = DECL_P (val);
   vv.src = v.src;
+  if (unalias (v.type)->kind == TK_PTR && unalias (v.type)->elem)
+    if (LocalVar *lv = v_printed_var (fc, v))
+      if (lv->elem_ref)
+	{
+	  vv = deref (vv);
+	  vv.src = nullptr;
+	}
   tree text = dump_text (fc, vv, e->loc);
   if (!text)
     return error_value ();
