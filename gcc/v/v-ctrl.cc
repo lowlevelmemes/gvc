@@ -2291,6 +2291,11 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       if (strip_parens (x)->kind == E_COMPTIME_SELECTOR
 	  && t->kind == TK_OPTION)
 	in_main = true;
+      /* And so does an option or a result that a local variable holds,
+	 where V's documentation has the rule for calls only.  */
+      if (strip_parens (x)->kind == E_IDENT
+	  && fc.lookup_var (strip_parens (x)->name))
+	in_main = true;
       const char *fname = fc.fn ? fc.fn->name.c_str () : "";
       if (!in_main && t->kind == TK_OPTION && ret->kind != TK_OPTION)
 	{
