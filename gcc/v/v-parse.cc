@@ -212,6 +212,7 @@ private:
   TypeRef *parse_type_arg ();
   bool keyword_call_p () const;
   bool shared_name_p () const;
+  bool shared_param_name_p () const;
   bool typed_fixed_lit_ahead ();
   Expr *parse_typed_fixed_lit ();
   Expr *parse_select_expr ();
@@ -980,6 +981,8 @@ Parser::parse_params (FnSig &sig, bool allow_unnamed)
       Item it;
       it.named = false;
       it.p.loc = loc ();
+      if (shared_param_name_p ())
+	toks_[pos_].kind = T_NAME;
       if (accept (K_MUT))
 	it.p.is_mut = true;
       else if (accept (K_SHARED))
@@ -2401,8 +2404,41 @@ Parser::shared_name_p () const
     case T_PIPE_ASSIGN: case T_CARET_ASSIGN: case T_SHL_ASSIGN:
     case T_SHR_ASSIGN: case T_USHR_ASSIGN: case T_AND_ASSIGN:
     case T_OR_ASSIGN: case T_INC: case T_DEC: case K_IN: case T_NOT_IN:
-    case K_IS: case T_NOT_IS: case K_AS: case K_OR:
+    case K_IS: case T_NOT_IS: case K_AS: case K_OR: case T_STR_MID:
+    case T_STR_END:
       return true;
+    case T_LPAREN: case T_LBRACKET:
+      /* `shared[i]' and `shared(x)', written together.  */
+      return LOCATION_LINE (n.loc) == LOCATION_LINE (toks_[pos_].loc)
+	     && (size_t) LOCATION_COLUMN (n.loc)
+		== (size_t) LOCATION_COLUMN (toks_[pos_].loc) + 6;
+    default:
+      return false;
+    }
+}
+
+/* Whether the parameter that starts here at `shared' has that name, as in
+   `fn f(shared &T)', as a type follows it, rather than being a shared one,
+   `fn f(shared x T)'.  */
+
+bool
+Parser::shared_param_name_p () const
+{
+  if (toks_[pos_].kind != K_SHARED || pos_ + 2 >= toks_.size ())
+    return false;
+  const Token &n = toks_[pos_ + 1], &m = toks_[pos_ + 2];
+  switch (n.kind)
+    {
+    case T_AMP: case T_AND: case T_LBRACKET: case T_QUESTION: case T_NOT:
+    case K_FN: case K_STRUCT:
+      return true;
+    case T_NAME:
+      if (is_upper_name (n.val))
+	return true;
+      if (n.val == "map")
+	return m.kind == T_LBRACKET;
+      return is_builtin_type_name (n.val)
+	     && (m.kind == T_COMMA || m.kind == T_RPAREN || m.nl_before);
     default:
       return false;
     }
