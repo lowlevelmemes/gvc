@@ -2111,13 +2111,14 @@ attr_text (const Attr &a)
 }
 
 /* The type index of T, as typeof(T).idx has it: a stable hash of its
-   name.  */
+   name.  As with the official compiler, bits 16 to 23 are left for the
+   depth of a reference.  __v_iface_type_idx in libv computes the same.  */
 
 tree
 type_index_cst (VType *t)
 {
   /* As with the official compiler, the builtin types have fixed indexes,
-     to which a reference to one adds 65536 times its depth.  */
+     and a reference adds 65536 times its depth to that of its type.  */
   static const std::map<std::string, int> fixed = {
     { "void", 1 }, { "voidptr", 2 }, { "byteptr", 3 }, { "charptr", 4 },
     { "i8", 5 }, { "i16", 6 }, { "i32", 7 }, { "int", 8 },
@@ -2135,25 +2136,26 @@ type_index_cst (VType *t)
   else if (t && t->kind == TK_FLOAT_LIT)
     t = bt.f64;
   int depth = 0;
-  VType *b = t;
-  while (b && b->kind == TK_PTR && b->elem && depth < 255)
+  while (t && t->kind == TK_PTR && t->elem && depth < 255)
     {
-      b = b->elem;
+      t = t->elem;
       depth++;
     }
-  if (b)
+  if (t)
     {
-      auto it = fixed.find (b->name);
+      auto it = fixed.find (t->name);
       if (it != fixed.end ())
 	return isize_cst (it->second + (depth << 16));
     }
-  unsigned h = 0;
+  uint32_t h = 2166136261u;
   /* That of a function type, whose name does not tell all of its
      parameters apart, is one of its C name.  */
   std::string tn = !t ? "" : t->kind == TK_FN ? t->cname : t->name;
   for (char ch : tn)
-    h = h * 31 + (unsigned char) ch;
-  return isize_cst (h & 0x7fffffff);
+    h = (h ^ (unsigned char) ch) * 16777619u;
+  h = (h ^ h >> 15) & 0x7f00ffff;
+  /* Not one of the fixed ones.  */
+  return isize_cst ((h < 64 ? h + 64 : h) + (depth << 16));
 }
 
 /* The struct NAME of the builtin module, or null.  */

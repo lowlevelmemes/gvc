@@ -984,8 +984,8 @@ __v_iface_type_idx (const void *p)
     return 0;
   const v_typeinfo *t = *(const v_typeinfo *const *) itab;
   /* As the front end has it: the builtin types have the official
-     compiler's fixed indexes, to which a reference to one adds 65536 times
-     its depth; the others a hash of their name.  */
+     compiler's fixed indexes, the others a hash of their name, to which a
+     reference adds 65536 times its depth.  */
   static const struct { const char *name; v_int idx; } fixed[] = {
     { "voidptr", 2 }, { "i8", 5 }, { "i16", 6 }, { "i32", 7 }, { "int", 8 },
     { "i64", 9 }, { "isize", 10 }, { "u8", 11 }, { "u16", 12 }, { "u32", 13 },
@@ -1004,10 +1004,11 @@ __v_iface_type_idx (const void *p)
       if (i == t->name.len && !*f)
 	return fixed[k].idx + (depth << 16);
     }
-  unsigned h = 0;
-  for (v_int i = 0; i < t->name.len; i++)
-    h = h * 31 + t->name.str[i];
-  return (v_int) (h & 0x7fffffff);
+  uint32_t h = 2166136261u;
+  for (v_int i = depth; i < t->name.len; i++)
+    h = (h ^ t->name.str[i]) * 16777619u;
+  h = (h ^ h >> 15) & 0x7f00ffff;
+  return (v_int) (h < 64 ? h + 64 : h) + (depth << 16);
 }
 
 int
