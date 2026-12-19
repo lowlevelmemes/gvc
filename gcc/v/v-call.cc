@@ -1040,9 +1040,56 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		      build2 (LT_EXPR, boolean_type_node, have,
 			      build_int_cst (TREE_TYPE (have), need)),
 		      build_panic_str (msg, sp->loc), build_empty_stmt (loc)));
+      /* The variadic parameter of a generic function that its caller gives
+	 values of one type, `call('name', 1, 2)': as with the official
+	 compiler, it may supply functions of other parameters, of which
+	 only those that fit the values are called.  */
+      Expr *px = strip_parens (sp->a);
+      const Param *vp = px->kind == E_IDENT && fc.fn && fc.fn->decl
+			&& !fc.fn->decl->sig.params.empty ()
+			? &fc.fn->decl->sig.params.back () : nullptr;
+      bool pack = vp && vp->name == px->name && vp->type
+		  && (vp->is_variadic || vp->type->kind == TR_VARIADIC);
+      if (pack)
+	{
+	  TypeRef *et = vp->type->kind == TR_VARIADIC ? vp->type->elem
+			: vp->type;
+	  pack = et && et->kind == TR_NAME && et->mod.empty ()
+		 && fc.subst.count (et->name);
+	}
       std::vector<Expr *> ex (args.begin (), args.end () - 1);
       for (size_t k = 0; k < need; k++)
 	{
+	  VType *dt = f->params[na - 1 + k];
+	  VType *du = unalias (dt);
+	  bool from_string = unalias (au->elem)->kind == TK_STRING
+			     && (du->kind == TK_INT || du->kind == TK_FLOAT
+				 || du->kind == TK_BOOL)
+			     && du->name != "rune" && du->name != "char"
+			     && du->name != "uint";
+	  if ((pack || reflected) && !from_string
+	      && !f->param_mut[na - 1 + k] && !type_has_generic (dt)
+	      && unalias (au->elem) != du
+	      && !v_converts_quietly (fc, au->elem, dt, "argument"))
+	    {
+	      /* The official compiler passes zeros of the parameters'
+		 types.  */
+	      if (!flag_v_strictly_conforming)
+		fc.add (build_panic ("array decompose: elements of type "
+				     + au->elem->name + " for a parameter of "
+				     "type " + dt->name, sp->loc));
+	      static unsigned zero_counter;
+	      Expr *id = new_expr (E_IDENT, sp->loc);
+	      id->name = "__v_zero_" + std::to_string (zero_counter++);
+	      tree zt = fc.tmp_for (dt);
+	      Value z = zero_val (dt);
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (zt), zt, z.t));
+	      LocalVar *zv = fc.declare (id->name, dt, zt, false, sp->loc);
+	      zv->implicit = true;
+	      zv->used = true;
+	      ex.push_back (id);
+	      continue;
+	    }
 	  Expr *id = new_expr (E_IDENT, sp->loc);
 	  id->name = name;
 	  Expr *in = new_expr (E_INT, sp->loc);
@@ -1053,16 +1100,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  /* As with the official compiler, the strings of `...args` in a
 	     reflected method call are converted to the numbers and bools
 	     that the parameters are, as `s.int()` converts them.  */
-	  VType *pu = unalias (f->params[na - 1 + k]);
-	  if (reflected && unalias (au->elem)->kind == TK_STRING
-	      && (pu->kind == TK_INT || pu->kind == TK_FLOAT
-		  || pu->kind == TK_BOOL)
-	      && pu->name != "rune" && pu->name != "char"
-	      && pu->name != "uint")
+	  if ((reflected || pack) && from_string)
 	    {
 	      Expr *sel = new_expr (E_SELECTOR, sp->loc);
 	      sel->a = ix;
-	      sel->name = pu->name;
+	      sel->name = du->name;
 	      Expr *call = new_expr (E_CALL, sp->loc);
 	      call->a = sel;
 	      ix = call;

@@ -1577,11 +1577,21 @@ static bool
 payload_converts (FnCtx &fc, VType *from, VType *to, const char *ctx)
 {
   VType *uf = unalias (from), *ut = unalias (to);
-  if (uf->kind == TK_VOID || ut->kind == TK_VOID || is_error (from)
-      || is_error (to))
-    return false;
   if ((ut->kind == TK_PTR || ut->kind == TK_VOIDPTR)
       && uf->kind != TK_PTR && uf->kind != TK_VOIDPTR)
+    return false;
+  return v_converts_quietly (fc, from, to, ctx);
+}
+
+/* Whether a value of type FROM converts to TO in the context CTX, found
+   without diagnostics.  */
+
+bool
+v_converts_quietly (FnCtx &fc, VType *from, VType *to, const char *ctx)
+{
+  VType *uf = unalias (from), *ut = unalias (to);
+  if (uf->kind == TK_VOID || ut->kind == TK_VOID || is_error (from)
+      || is_error (to))
     return false;
   diagnostics::buffer quiet (*global_dc);
   diagnostics::buffer *saved_buf = global_dc->get_diagnostic_buffer ();

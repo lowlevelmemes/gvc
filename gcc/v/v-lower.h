@@ -556,6 +556,7 @@ bool late_place_p (FnCtx &fc, Expr *l, Expr *value);
 Expr *pre_evaluate_indexes (FnCtx &fc, Expr *l);
 Value value_to_tmp (FnCtx &fc, Value v);
 Value default_value (FnCtx &fc, VType *t, location_t loc);
+bool v_converts_quietly (FnCtx &fc, VType *from, VType *to, const char *ctx);
 Value lower_array_lit (FnCtx &fc, Expr *e, VType *expected);
 Value lower_map_lit (FnCtx &fc, Expr *e, VType *expected);
 Value make_array_from (FnCtx &fc, VType *arr_type,
