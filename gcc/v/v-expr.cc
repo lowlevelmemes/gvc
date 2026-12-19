@@ -9659,6 +9659,7 @@ lower_sizeof (FnCtx &fc, Expr *e)
 	    t = fc.resolve (a->type);
 	  else
 	    {
+	      WholeValue whole (fc, a->a);
 	      fc.push_stmts ();
 	      Value v = lower_expr (fc, a->a);
 	      fc.pop_stmts ();
@@ -9667,6 +9668,7 @@ lower_sizeof (FnCtx &fc, Expr *e)
 	}
       else
 	{
+	  WholeValue whole (fc, e->a);
 	  fc.push_stmts ();
 	  Value v = lower_expr (fc, e->a);
 	  fc.pop_stmts ();
