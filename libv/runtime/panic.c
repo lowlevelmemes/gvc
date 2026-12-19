@@ -68,14 +68,16 @@ panic_stop (int version, _Unwind_Action actions,
       /* Nothing recovered the panic, and every defer ran.  As with the
 	 official compiler, a panic in a defer that ran for an earlier
 	 one, which it aborted, shows after it: `first`, then a line
-	 `\tpanic: second`.  */
+	 `\tpanic: second`, and `first [recovered]` where the defer had
+	 recovered the earlier one.  */
       v_panic *p = (v_panic *) ue;
       v_string msg = p->msg;
       for (v_panic *q = p->prev; q; q = q->prev)
-	if (!q->recovered)
-	  msg = __v_string_concat (__v_string_concat (q->msg,
-						      V_LIT ("\n\tpanic: ")),
-				   msg);
+	{
+	  v_string sep = q->recovered ? V_LIT (" [recovered]\n\tpanic: ")
+				      : V_LIT ("\n\tpanic: ");
+	  msg = __v_string_concat (__v_string_concat (q->msg, sep), msg);
+	}
       __v_panic_print (msg);
       __v_glue_exit (1);
     }
@@ -113,14 +115,32 @@ __v_recover (bool unwinding, v_string *msg)
   return true;
 }
 
-/* A function that recovered a panic returns normally.  */
+/* The panic that unwinds the thread, or null: a function that recovers
+   panics notes it when it is entered.  */
+
+void *
+__v_panic_current (void)
+{
+  return cur_panic;
+}
+
+/* Whether a defer recovered the panic that unwinds the thread.  */
+
+bool
+__v_panic_recovered (void)
+{
+  return cur_panic && cur_panic->recovered;
+}
+
+/* A function that recovered a panic returns normally.  Those raised since it
+   was entered, when ENTRY unwound the thread, are over: the recovered one,
+   and those that it replaced.  ENTRY, if any, runs the defer that called
+   the function, and goes on after it.  */
 
 void
-__v_panic_end (void)
+__v_panic_end (void *entry)
 {
-  v_panic *p = cur_panic;
-  if (p && p->recovered)
-    cur_panic = p->prev;
+  cur_panic = (v_panic *) entry;
 }
 
 /* Continue the unwinding of the current panic, at the end of an

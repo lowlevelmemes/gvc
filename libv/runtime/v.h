@@ -192,7 +192,9 @@ void __v_panic_at (v_string msg, v_string file, v_int line, v_string fn)
   V_NORETURN;
 /* Panic recovery, in panic.c.  */
 bool __v_recover (bool unwinding, v_string *msg);
-void __v_panic_end (void);
+void *__v_panic_current (void);
+bool __v_panic_recovered (void);
+void __v_panic_end (void *entry);
 void __v_panic_resume (void) V_NORETURN;
 void __v_panic_cstr (const char *msg) V_NORETURN;
 void __v_panic_index (v_int idx, v_int len, int kind) V_NORETURN;

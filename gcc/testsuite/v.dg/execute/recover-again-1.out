@@ -1,0 +1,6 @@
+again: first
+outer defer second after first
+got late
+0
+b
+end

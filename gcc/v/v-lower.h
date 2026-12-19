@@ -322,6 +322,8 @@ public:
   bool recover_fn = false;
   tree unwinding_var = NULL_TREE;
   tree recovered_var = NULL_TREE;
+  /* The panic that unwound the thread when the function was entered.  */
+  tree entry_panic_var = NULL_TREE;
   /* Labels for goto.  */
   std::map<std::string, tree> labels;
   /* For `$res()`.  */

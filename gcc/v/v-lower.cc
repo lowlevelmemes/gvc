@@ -3886,6 +3886,9 @@ begin_recover (FnCtx &fc, Block *body)
   fc.recover_fn = true;
   fc.unwinding_var = fc.make_var (boolean_type_node);
   fc.recovered_var = fc.make_var (boolean_type_node);
+  fc.entry_panic_var = fc.make_var (ptr_type_node);
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, fc.entry_panic_var,
+		  build_call_n (rt ("__v_panic_current"), 0)));
   fc.add (build2 (MODIFY_EXPR, boolean_type_node, fc.unwinding_var,
 		  boolean_false_node));
   fc.add (build2 (MODIFY_EXPR, boolean_type_node, fc.recovered_var,
@@ -3918,13 +3921,19 @@ finish_recover (FnCtx &fc, tree body, VType *ret)
   if (!fc.recover_fn)
     return body;
   tree handler = alloc_stmt_list ();
-  append_to_statement_list_force (build_call_n (rt ("__v_panic_end"), 0),
+  append_to_statement_list_force (build_call_n (rt ("__v_panic_end"), 1,
+						fc.entry_panic_var),
 				  &handler);
   tree zero = NULL_TREE;
   if (ret && unalias (ret)->kind != TK_VOID)
     zero = build_zero_cst (gcc_type (ret));
   append_to_statement_list_force (build_return (fc, zero), &handler);
-  tree cond = build3 (COND_EXPR, void_type_node, fc.recovered_var, handler,
+  /* A defer that recovered a panic may have raised another one since, which
+     goes on.  */
+  tree stopped = build2 (TRUTH_ANDIF_EXPR, boolean_type_node,
+			 fc.recovered_var,
+			 build_call_n (rt ("__v_panic_recovered"), 0));
+  tree cond = build3 (COND_EXPR, void_type_node, stopped, handler,
 		      build_call_n (rt ("__v_panic_resume"), 0));
   return build2 (TRY_CATCH_EXPR, void_type_node, body, cond);
 }
@@ -8416,6 +8425,8 @@ rt_before_vinit_use (const char *name)
     { "__v_mutex_", "lock shared data, as that needs the V run time" },
     { "__v_chan_", "use a channel, as that needs the V run time" },
     { "__v_recover", "recover from panics, as that needs the V run time" },
+    { "__v_panic_current", "recover from panics, as that needs the V run "
+			   "time" },
     { "__v_panic_end", "recover from panics, as that needs the V run time" },
     { "__v_panic_resume", "recover from panics, as that needs the V run "
 			  "time" },
