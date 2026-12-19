@@ -1828,9 +1828,13 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 	}
       if (n == "location")
 	{
+	  /* `file:line:column` of the method's name, its column counted
+	     from 0, as with the official compiler.  */
 	  expanded_location xl = expand_location (b.method->decl->loc);
 	  std::string where = std::string (xl.file ? xl.file : "") + ":"
-			      + std::to_string (xl.line);
+			      + std::to_string (xl.line) + ":"
+			      + std::to_string (xl.column > 0 ? xl.column - 1
+						: 0);
 	  return Value (build_v_string (where), bt.string);
 	}
       /* method.params, as V's documentation has it, is method.args.  */
