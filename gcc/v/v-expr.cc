@@ -3948,6 +3948,19 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
       if (bu && bu->kind == TK_ENUM)
 	a_want = bt0;
     }
+  /* As V's documentation has it, an array or a map literal compared with
+     `==` or `!=` takes the element or value type of the other operand,
+     also where it is on the left: `[1, 2] == items` of `[]i32` items.  */
+  if (!a_want && (la->kind == E_ARRAY_LIT || la->kind == E_MAP_LIT)
+      && (e->op == T_EQ || e->op == T_NE))
+    {
+      VType *bt0 = expr_type_quiet (fc, e->b);
+      VType *bu = bt0 ? unalias (bt0) : nullptr;
+      if (bu
+	  && (la->kind == E_ARRAY_LIT ? !la->flag && bu->kind == TK_ARRAY
+	      : bu->kind == TK_MAP))
+	a_want = bt0;
+    }
   /* `&f == p` of a function F and a voidptr P: F, as with the official
      compiler (see lower_prefix).  */
   if (!a_want && la->kind == E_PREFIX && la->op == T_AMP
