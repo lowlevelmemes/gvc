@@ -944,6 +944,13 @@ Parser::parse_params (FnSig &sig, bool allow_unnamed)
       else if (name_like () && peek_kind () != T_DOT
 	       && peek_kind () != T_COMMA && peek_kind () != T_RPAREN
 	       && !(peek_kind () == T_LBRACKET && is_upper_name (cur ().val))
+	       /* `map[K]V`, written together, is a map type, as with the
+		  official compiler, not a parameter `map` of `[K]V`.  */
+	       && !(at (T_NAME) && cur ().val == "map"
+		    && peek_kind () == T_LBRACKET
+		    && LOCATION_LINE (peek ().loc) == LOCATION_LINE (loc ())
+		    && (size_t) LOCATION_COLUMN (peek ().loc)
+		       == (size_t) LOCATION_COLUMN (loc ()) + 3)
 	       && !(at (T_NAME) && is_builtin_type_name (cur ().val)
 		    && peek ().nl_before)
 	       && !peek ().nl_before
