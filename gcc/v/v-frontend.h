@@ -90,6 +90,7 @@ struct FieldInfo
   bool is_embed = false;
   bool is_volatile = false;
   bool is_atomic = false;	/* `name atomic T`.  */
+  bool is_c_ptr = false;	/* Declared as a charptr or a byteptr.  */
   const Attrs *attrs = nullptr;
   tree field = NULL_TREE;
   location_t loc = UNKNOWN_LOCATION;

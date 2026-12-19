@@ -3158,6 +3158,10 @@ resolve_struct (VType *t)
       fi.is_global = fd.is_global;
       fi.is_embed = fd.is_embed;
       fi.is_volatile = fd.is_volatile;
+      fi.is_c_ptr = fd.type && fd.type->kind == TR_NAME
+		    && fd.type->mod.empty ()
+		    && (fd.type->name == "charptr"
+			|| fd.type->name == "byteptr");
       /* `name atomic T`.  */
       if (fd.type && fd.type->kind == TR_ATOMIC && fi.type
 	  && !is_error (fi.type))

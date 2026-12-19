@@ -265,6 +265,10 @@ public:
   /* Lowering the value of `$zero(T)` or `$new(T)`, whose required fields are
      not checked.  */
   bool type_zero = false;
+  /* Lowering the fields that a literal of an instance of a generic struct
+     leaves out, whose null references the official compiler does not
+     report.  */
+  bool generic_defaults = false;
   /* Closures.  */
   tree static_chain = NULL_TREE;
   /* In an anonymous function, the locals of the functions around it

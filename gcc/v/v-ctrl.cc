@@ -4319,15 +4319,28 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	  VType *ft = unalias (f.type);
 	  /* As the official V compiler has it, a reference field without a
-	     default value cannot be left null, also in unsafe code; nor,
-	     outside unsafe code, can a function or interface field, which
-	     the official compiler only notes.  */
+	     default value cannot be left null, also in unsafe code, which it
+	     checks only in literals of structs that are no instances of
+	     generic ones, and not for C's pointers; nor, outside unsafe code,
+	     can a function or interface field, which the official compiler
+	     only notes.  */
+	  struct Saved
+	  {
+	    bool &flag, value;
+	    ~Saved () { flag = value; }
+	  } saved_gd = { fc.generic_defaults, fc.generic_defaults };
+	  if (u->generic_of)
+	    fc.generic_defaults = true;
 	  if (!f.def && !u->is_c && !fc.discard && !fc.implicit_zero
 	      && !c_interop_code (fc))
 	    {
 	      if (ft->kind == TK_PTR)
-		error_at (e->loc, "reference field %<%s.%s%> must be "
-			  "initialized", t->name.c_str (), f.name.c_str ());
+		stricter_rule (e->loc, fc.generic_defaults || fc.type_zero
+				       || f.is_c_ptr
+				       ? Upstream::none : Upstream::error,
+			       "reference field %<%s.%s%> must be "
+			       "initialized", t->name.c_str (),
+			       f.name.c_str ());
 	      else if (ft->kind == TK_IFACE && fc.unsafe_depth == 0)
 		stricter_rule (e->loc, Upstream::note,
 			       "interface field %<%s.%s%> must be initialized",
