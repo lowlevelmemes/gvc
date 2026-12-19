@@ -2459,8 +2459,10 @@ Parser::parse_for ()
   bool is_c = false;
   {
     int depth = 0;
-    /* The body of a function literal in the header is not the loop's.  */
+    /* The body of a function literal in the header is not the loop's, nor
+       are the blocks of `unsafe', `if' and `match' there.  */
     bool fn_lit = false;
+    int blocks = 0;
     for (size_t i = pos_; i < toks_.size (); i++)
       {
 	TokKind k = toks_[i].kind;
@@ -2470,9 +2472,13 @@ Parser::parse_for ()
 	  depth--;
 	else if (k == K_FN && depth == 0)
 	  fn_lit = true;
-	else if (k == T_LBRACE && depth == 0 && fn_lit)
+	else if ((k == K_IF || k == K_MATCH || k == K_UNSAFE || k == K_ELSE)
+		 && depth == 0)
+	  blocks = 1;
+	else if (k == T_LBRACE && depth == 0 && (fn_lit || blocks))
 	  {
 	    int bd = 0;
+	    blocks = 0;
 	    for (; i < toks_.size (); i++)
 	      {
 		if (toks_[i].kind == T_LBRACE)
