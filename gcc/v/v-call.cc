@@ -2000,6 +2000,10 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	  /* The untyped number literals passed for each type parameter, a
 	     float one before an integer one.  */
 	  std::map<std::string, VType *> lits;
+	  /* The types that references given to `mut value T` give T, after
+	     what the function literals give it, which say whether T is the
+	     reference, as `fn (mut value &T)` does.  */
+	  std::vector<std::pair<VType *, VType *> > deref_muts;
 	  for (size_t i = 0; i < args.size () && i < ps.size (); i++)
 	    {
 	      if (!type_has_generic (ps[i]))
@@ -2077,7 +2081,11 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		    pt = unalias (pt)->elem;
 		  VType *at = v.type;
 		  if (mut_generic && unalias (at)->kind == TK_PTR)
-		    at = unalias (at)->elem;
+		    {
+		      deref_muts.push_back (std::make_pair (pt,
+							    unalias (at)->elem));
+		      continue;
+		    }
 		  if (pt->kind == TK_GENERIC
 		      && (at->kind == TK_INT_LIT || at->kind == TK_FLOAT_LIT))
 		    {
@@ -2145,6 +2153,8 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      if (at)
 		unify (pt, at, inferred);
 	    }
+	  for (auto &dm : deref_muts)
+	    unify (dm.first, dm.second, inferred);
 	  if (f->variadic && args.size () > ps.size ())
 	    ;
 	  /* Infer from the expected return type.  */
