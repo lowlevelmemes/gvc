@@ -4763,9 +4763,14 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (bad)
     return error_value ();
-  /* As V's documentation has it, what a union that may hold an interface
-     does not initialize is cleared, so that the interface is none.  */
-  if (u->st->is_union && ce && !fc.in_init && holds_interface (u))
+  /* What a union literal does not initialize is cleared, as V's
+     documentation has it for unions that may hold an interface, which is
+     then none, rather than what the stack held.  */
+  if (u->st->is_union && ce && !fc.in_init && !fc.discard
+      && (holds_interface (u)
+	  || ce->length () != 1
+	  || !tree_int_cst_equal (TYPE_SIZE (TREE_TYPE ((*ce)[0].index)),
+				  TYPE_SIZE (gt))))
     {
       tree tmp = fc.tmp (gt);
       fc.add (build2 (MODIFY_EXPR, gt, tmp, build_constructor (gt, NULL)));
