@@ -4931,6 +4931,11 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
   Value rhs = pre ? *pre : lower_expr (fc, s->rhs[0], lv.type);
   if (!rhs.ok ())
     return;
+  /* A literal count of the width of the place or more, which `x << 40` is
+     refused for, gives 0 here, as with the official compiler.  */
+  if ((op == T_SHL || op == T_SHR || op == T_USHR)
+      && rhs.type->kind == TK_INT_LIT)
+    rhs = default_literal (rhs);
   if (atomic)
     {
       atomic_update (fc, addr, lv.type, op, rhs, s->loc);
