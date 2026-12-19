@@ -161,6 +161,9 @@ struct VType
   VType *ret = nullptr;
   bool variadic = false;	/* Last parameter is ...T (an array).  */
   bool c_variadic = false;
+  /* The names of the parameters of the first function literal that has
+     the type.  */
+  std::vector<std::string> param_names;
   /* Tuples, sum variants, generic arguments.  */
   std::vector<VType *> elems;
   std::vector<std::string> variant_names;

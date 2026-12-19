@@ -5659,6 +5659,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   std::string name = base + "__anon_fn_" + std::to_string (++closure_counter);
   tree decl = new_function (name, fntype, false, false);
   DECL_SOURCE_LOCATION (decl) = loc;
+  if (ft->param_names.empty () && fd)
+    ft->param_names = pnames;
   std::vector<CaptureInfo> caps;
   tree env_type = NULL_TREE;
   if (!captures.empty ())

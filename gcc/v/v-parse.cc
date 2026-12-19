@@ -3234,7 +3234,7 @@ Parser::looks_like_generic_args () const
   /* Current token is `['.  Decide whether this starts generic arguments
      (followed by `(` or `{` or `.`) rather than an index.  */
   size_t i = pos_ + 1;
-  int depth = 1;
+  int depth = 1, parens = 0;
   bool all_types = true;
   bool first = true;
   while (i < toks_.size () && depth > 0)
@@ -3281,7 +3281,11 @@ Parser::looks_like_generic_args () const
 	}
       else if (t.kind == T_EOF)
 	return false;
-      else if (depth == 1 && t.kind == T_COMMA)
+      else if (t.kind == T_LPAREN)
+	parens++;
+      else if (t.kind == T_RPAREN)
+	parens--;
+      else if (depth == 1 && parens == 0 && t.kind == T_COMMA)
 	first = true;
       if (depth == 1
 	  && (t.kind == T_INT || t.kind == T_STRING || t.kind == T_DOTDOT

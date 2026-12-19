@@ -1478,6 +1478,29 @@ comptime_subject_type (FnCtx &fc, Expr *e)
   return v.ok () ? v.type : nullptr;
 }
 
+/* The names of the parameters of functions of type T, which the type does
+   not have: as with the official compiler, those of the first function
+   that the compiled module declares with the type, or else those of the
+   first literal of one.  */
+
+static std::vector<std::string>
+fn_type_param_names (VType *t)
+{
+  if (comp.current)
+    for (FnInfo *f : comp.current->all_fns)
+      {
+	if (!f->decl || f->decl->is_method || f->is_c || f->is_generic
+	    || f->is_static_method || f->generic_of
+	    || f->decl->sig.params.size () != t->params.size ())
+	  continue;
+	resolve_fn (f);
+	if (fn_type (f->params, f->param_mut, f->ret, f->variadic,
+		     f->c_variadic) == t)
+	  return f->param_names;
+      }
+  return t->param_names;
+}
+
 void
 lower_comptime_for (FnCtx &fc, Stmt *s)
 {
@@ -1605,6 +1628,26 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	}
       return;
     }
+  /* Those of a function type, though not of an alias of one, as with the
+     official compiler.  */
+  if (what == "params")
+    if (VType *t = comptime_subject_type (fc, src->a))
+      if (unalias (t)->kind == TK_FN)
+	{
+	  std::vector<std::string> names;
+	  if (t->kind == TK_FN)
+	    names = fn_type_param_names (t);
+	  for (size_t i = 0; i < names.size () && i < t->params.size (); i++)
+	    {
+	      FnCtx::ComptimeBinding b;
+	      b.kind = "param";
+	      b.type = t->params[i];
+	      b.str = names[i];
+	      b.index = (int) i;
+	      run (b);
+	    }
+	  return;
+	}
   /* `$for attr in method.attributes` and `field.attributes`: the
      attributes of the method or of the field that an outer `$for`
      binds, as with the official compiler.  */
