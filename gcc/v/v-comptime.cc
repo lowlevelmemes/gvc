@@ -68,11 +68,14 @@ lower_at_ident (FnCtx &fc, Expr *e)
     s = fc.mod ? fc.mod->path : "main";
   else if (n == "STRUCT")
     s = fc.fn && fc.fn->recv ? fc.fn->recv->name : "";
+  /* The file that a `#line` directive names, as it names it, as with the
+     official compiler; @DIR stays that of the file of the source, as V's
+     documentation has it.  */
   else if (n == "FILE")
-    s = abs_path (file);
+    s = fc.file && file != fc.file->path ? file : abs_path (file);
   else if (n == "DIR")
     {
-      std::string a = abs_path (file);
+      std::string a = abs_path (fc.file ? fc.file->path : file);
       size_t sl = a.rfind ('/');
       s = sl == std::string::npos ? "." : a.substr (0, sl);
     }
