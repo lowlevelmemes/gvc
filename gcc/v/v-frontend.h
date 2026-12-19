@@ -442,6 +442,10 @@ struct TypeCtx
 /* The type that `typeof(E)`, written as a type at LOC, names in FC.  */
 VType *typeof_type (FnCtx &fc, Expr *e, location_t loc);
 VType *type_argument (FnCtx &fc, TypeRef *t);
+/* The anonymous struct, or union with IS_UNION, of FIELDS, public and mutable
+   ones: the same type for the same fields.  */
+VType *anon_struct_of (const std::vector<std::pair<std::string, VType *> >
+		       &fields, bool is_union);
 
 VType *resolve_type (TypeRef *t, const TypeCtx &ctx);
 VType *lookup_type_name (const std::string &mod_alias,

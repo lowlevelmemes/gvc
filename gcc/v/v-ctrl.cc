@@ -4059,6 +4059,43 @@ holds_interface (VType *t, int depth = 0)
   return u->kind == TK_IFACE;
 }
 
+VType *
+anon_struct_of (const std::vector<std::pair<std::string, VType *> > &fields,
+		bool is_union)
+{
+  static std::map<std::string, VType *> known;
+  std::string key = is_union ? "union;" : "";
+  for (auto &f : fields)
+    key += f.first + ":" + f.second->cname + ";";
+  VType *&t = known[key];
+  if (t)
+    return t;
+  /* A name that is the same in each module, as the linker merges what is
+     generated for types by their names.  */
+  unsigned HOST_WIDE_INT h = HOST_WIDE_INT_UC (14695981039346656037);
+  for (unsigned char c : key)
+    h = (h ^ c) * HOST_WIDE_INT_UC (1099511628211);
+  char buf[40];
+  snprintf (buf, sizeof buf, "_VAnonLit_" HOST_WIDE_INT_PRINT_PADDED_HEX, h);
+  t = new VType ();
+  t->kind = TK_STRUCT;
+  t->name = is_union ? "union" : "struct";
+  t->cname = buf;
+  t->mod = comp.current;
+  t->st = new StructInfo ();
+  t->st->is_union = is_union;
+  t->st->resolved = true;
+  for (auto &f : fields)
+    {
+      FieldInfo fi;
+      fi.name = f.first;
+      fi.type = f.second;
+      fi.is_pub = fi.is_mut = true;
+      t->st->fields.push_back (fi);
+    }
+  return t;
+}
+
 Value
 lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -4091,38 +4128,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		  return error_value ();
 		}
 	      std::vector<Value> vals;
-	      std::string key = is_union ? "union;" : "";
+	      std::vector<std::pair<std::string, VType *> > fields;
 	      for (size_t i = 0; i < e->args.size (); i++)
 		{
 		  Value v = default_literal (lower_expr (fc, e->args[i]));
 		  if (!v.ok ())
 		    return error_value ();
 		  vals.push_back (v);
-		  key += e->names[i] + ":" + v.type->cname + ";";
+		  fields.push_back (std::make_pair (e->names[i], v.type));
 		}
-	      static std::map<std::string, VType *> anon_types;
-	      static int anon_n;
-	      VType *at = anon_types[key];
-	      if (!at)
-		{
-		  at = new VType ();
-		  at->kind = TK_STRUCT;
-		  at->name = is_union ? "union" : "struct";
-		  at->cname = "_VAnonLit" + std::to_string (++anon_n);
-		  at->mod = fc.mod;
-		  at->st = new StructInfo ();
-		  at->st->is_union = is_union;
-		  at->st->resolved = true;
-		  for (size_t i = 0; i < vals.size (); i++)
-		    {
-		      FieldInfo fi;
-		      fi.name = e->names[i];
-		      fi.type = vals[i].type;
-		      fi.is_pub = fi.is_mut = true;
-		      at->st->fields.push_back (fi);
-		    }
-		  anon_types[key] = at;
-		}
+	      VType *at = anon_struct_of (fields, is_union);
 	      complete_struct (at);
 	      vec<constructor_elt, va_gc> *ce = NULL;
 	      for (size_t i = 0; i < vals.size (); i++)

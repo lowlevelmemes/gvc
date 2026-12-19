@@ -2808,7 +2808,29 @@ lookup_type_name (const std::string &mod_alias, const std::string &name,
   return quiet ? nullptr : bt.err;
 }
 
-static int anon_struct_counter;
+/* Add to OUT the names that T and its parts name without a module.  */
+
+static void
+typeref_names (TypeRef *t, std::set<std::string> &out)
+{
+  if (!t)
+    return;
+  if (t->kind == TR_NAME && t->mod.empty ())
+    out.insert (t->name);
+  for (auto *a : t->args)
+    typeref_names (a, out);
+  typeref_names (t->elem, out);
+  typeref_names (t->elem2, out);
+  if (t->sig)
+    {
+      for (auto &p : t->sig->params)
+	typeref_names (p.type, out);
+      typeref_names (t->sig->ret, out);
+    }
+  if (t->anon)
+    for (auto &f : t->anon->fields)
+      typeref_names (f.type, out);
+}
 
 VType *
 resolve_type (TypeRef *t, const TypeCtx &ctx)
@@ -2951,18 +2973,38 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	if (!t->anon)
 	  return bt.err;
 	/* Cache on the decl so that the same anonymous struct type is
-	   used each time.  */
-	static std::map<StructDecl *, VType *> anon_cache;
-	auto it = anon_cache.find (t->anon);
+	   used each time, for each of the types that the type parameters
+	   in it stand for.  */
+	std::string targs;
+	if (ctx.subst && !ctx.subst->empty ())
+	  {
+	    std::set<std::string> names;
+	    typeref_names (t, names);
+	    for (auto &s : *ctx.subst)
+	      if (s.second && names.count (s.first))
+		targs += "_" + s.second->cname;
+	  }
+	static std::map<std::pair<StructDecl *, std::string>, VType *>
+	  anon_cache;
+	auto it = anon_cache.find (std::make_pair (t->anon, targs));
 	if (it != anon_cache.end ())
 	  return it->second;
 	VType *st = new VType ();
 	st->kind = TK_STRUCT;
-	char buf[64];
-	snprintf (buf, sizeof buf, "_VAnonStruct%d", ++anon_struct_counter);
+	/* Named after where it is declared, which is the same in each module
+	   that uses it, as the linker merges what is generated for types by
+	   their names.  */
+	expanded_location x = expand_location (t->anon->loc != UNKNOWN_LOCATION
+					       ? t->anon->loc : t->loc);
+	std::string file = x.file ? lbasename (x.file) : "";
+	for (char &c : file)
+	  if (!ISALNUM (c))
+	    c = '_';
+	std::string buf = "_VAnonStruct_" + file + "_" + std::to_string (x.line)
+			  + "_" + std::to_string (x.column);
 	st->name = t->kind == TR_ANON_UNION ? "union" : "struct";
 	st->cname = std::string (ctx.mod ? ctx.mod->cprefix + "__" : "")
-		    + buf;
+		    + buf + targs;
 	st->decl = t->anon;
 	t->anon->name = buf;
 	t->anon->mod = ctx.mod;
@@ -2973,7 +3015,7 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	st->st->is_union = t->kind == TR_ANON_UNION;
 	if (ctx.subst)
 	  st->st->subst = *ctx.subst;
-	anon_cache[t->anon] = st;
+	anon_cache[std::make_pair (t->anon, targs)] = st;
 	return st;
       }
     }
