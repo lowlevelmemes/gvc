@@ -112,7 +112,9 @@ method_entry_type ()
   if (!t)
     t = build_record ("__v_method_entry",
 		      { { "name", gcc_string_type () },
-			{ "fn", ptr_type_node } });
+			{ "fn", ptr_type_node },
+			{ "sig", ptr_type_node },
+			{ "flags", v_int_type () } });
   return t;
 }
 
@@ -123,7 +125,8 @@ field_entry_type ()
   if (!t)
     t = build_record ("__v_field_entry",
 		      { { "name", gcc_string_type () },
-			{ "offset", v_int_type () } });
+			{ "offset", v_int_type () },
+			{ "sig", ptr_type_node } });
   return t;
 }
 
@@ -394,6 +397,106 @@ string_entry (const std::string &s)
   return build_v_string (s);
 }
 
+/* The text that tells type T from others in the signatures that run-time
+   checks of interfaces compare: equal for the types that same_type has the
+   same.  */
+
+static std::string
+sig_text (VType *t)
+{
+  VType *u = unalias (t);
+  switch (u->kind)
+    {
+    case TK_OPTION:
+    case TK_RESULT:
+      return (u->kind == TK_OPTION ? "?" : "!")
+	     + (u->elem ? sig_text (u->elem) : std::string ());
+    case TK_PTR:
+      return "&" + u->elem->cname;
+    case TK_FN:
+      {
+	std::string s = "fn(";
+	for (size_t i = 0; i < u->params.size (); i++)
+	  s += (u->param_mut[i] ? "&" + u->params[i]->cname
+		: sig_text (u->params[i])) + ",";
+	return s + (u->variadic ? "...)" : ")")
+	       + (u->ret ? sig_text (u->ret) : std::string ());
+      }
+    default:
+      return u->cname;
+    }
+}
+
+/* That of a method with parameters PS, passed by reference where MUTS says
+   so, and the result RET, as a pointer to its text; null if it depends on
+   type parameters.  Arguments of interfaces are converted to the interface
+   that the method takes.  */
+
+static tree
+method_sig (const std::vector<VType *> &ps, const std::vector<bool> &muts,
+	    VType *ret)
+{
+  std::string s = "(";
+  for (size_t i = 0; i < ps.size (); i++)
+    {
+      if (type_has_generic (ps[i]))
+	return null_pointer_node;
+      bool m = i < muts.size () && muts[i];
+      s += (m ? "mut " : "")
+	   + (!m && unalias (ps[i])->kind == TK_IFACE ? std::string ("interface")
+	      : sig_text (ps[i])) + ",";
+    }
+  if (ret && type_has_generic (ret))
+    return null_pointer_node;
+  s += ")" + (ret ? sig_text (ret) : std::string ());
+  return fold_convert (ptr_type_node,
+		       build_string_literal (s.size () + 1, s.c_str ()));
+}
+
+static tree
+field_sig (VType *t)
+{
+  if (type_has_generic (t))
+    return null_pointer_node;
+  std::string s = sig_text (t);
+  return fold_convert (ptr_type_node,
+		       build_string_literal (s.size () + 1, s.c_str ()));
+}
+
+/* An entry of the methods of a type descriptor.  */
+
+static tree
+method_entry (const std::string &name, tree fn, tree sig, int flags)
+{
+  tree t = method_entry_type ();
+  tree f = TYPE_FIELDS (t);
+  vec<constructor_elt, va_gc> *ee = NULL;
+  CONSTRUCTOR_APPEND_ELT (ee, f, string_entry (name));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, fn);
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, sig);
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, isize_cst (flags));
+  return build_constructor (t, ee);
+}
+
+/* And one of its fields.  */
+
+static tree
+field_entry (const std::string &name, tree offset, tree sig)
+{
+  tree t = field_entry_type ();
+  tree f = TYPE_FIELDS (t);
+  vec<constructor_elt, va_gc> *ee = NULL;
+  CONSTRUCTOR_APPEND_ELT (ee, f, string_entry (name));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, offset);
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, sig);
+  return build_constructor (t, ee);
+}
+
 tree
 typeinfo_decl (VType *t)
 {
@@ -402,6 +505,10 @@ typeinfo_decl (VType *t)
     return it->second;
   tree ti_t = typeinfo_type ();
   std::string name = "__v_typeinfo_" + sanitize (t->cname);
+  /* An interface's method that needs a `mut` receiver does not when
+     conforming, which other modules may be compiled without.  */
+  if (flag_v_strictly_conforming && unalias (t)->kind == TK_IFACE)
+    name += "__strict";
   tree var = comdat_var (name, ti_t);
   typeinfos[t] = var;
   VType *u = unalias (t);
@@ -421,15 +528,15 @@ typeinfo_decl (VType *t)
 	  vec<constructor_elt, va_gc> *ce = NULL;
 	  for (size_t i = 0; i < u->iface->methods.size (); i++)
 	    {
-	      vec<constructor_elt, va_gc> *ee = NULL;
-	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (method_entry_type ()),
-				      string_entry (u->iface->methods[i].name));
-	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
-						      (method_entry_type ())),
-				      null_pointer_node);
+	      const IfaceMethod &im = u->iface->methods[i];
+	      int flags = (im.is_mut && !flag_v_strictly_conforming ? 1 : 0)
+			  | (im.is_unsafe ? 2 : 0);
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
-				      build_constructor (method_entry_type (),
-							 ee));
+				      method_entry (im.name, null_pointer_node,
+						    method_sig (im.params,
+								im.param_mut,
+								im.ret),
+						    flags));
 	    }
 	  tree arr = comdat_var (name + "_methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -444,15 +551,10 @@ typeinfo_decl (VType *t)
 	  vec<constructor_elt, va_gc> *ce = NULL;
 	  for (size_t i = 0; i < u->iface->fields.size (); i++)
 	    {
-	      vec<constructor_elt, va_gc> *ee = NULL;
-	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (field_entry_type ()),
-				      string_entry (u->iface->fields[i].name));
-	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
-						      (field_entry_type ())),
-				      isize_cst (0));
+	      const FieldInfo &fi = u->iface->fields[i];
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
-				      build_constructor (field_entry_type (),
-							 ee));
+				      field_entry (fi.name, isize_cst (0),
+						   field_sig (fi.type)));
 	    }
 	  tree arr = comdat_var (name + "_fields", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -472,18 +574,22 @@ typeinfo_decl (VType *t)
 	  vec<constructor_elt, va_gc> *ce = NULL;
 	  for (size_t i = 0; i < ms.size (); i++)
 	    {
-	      vec<constructor_elt, va_gc> *ee = NULL;
-	      CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (method_entry_type ()),
-				      string_entry (ms[i].first->name));
-	      tree th = method_thunk (t, ms[i].first, ms[i].second, nullptr,
-				      true);
-	      CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
-						      (method_entry_type ())),
-				      fold_convert (ptr_type_node,
-						    build_fold_addr_expr (th)));
+	      FnInfo *f = ms[i].first;
+	      tree th = method_thunk (t, f, ms[i].second, nullptr, true);
+	      FnDecl *fd = f->decl ? f->decl
+			   : f->generic_of ? f->generic_of->decl : nullptr;
+	      int flags = (f->recv_mut || f->recv_ptr ? 1 : 0)
+			  | (fd && find_attr (fd->attrs, "unsafe") ? 2 : 0);
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
-				      build_constructor (method_entry_type (),
-							 ee));
+				      method_entry (f->name,
+						    fold_convert
+						      (ptr_type_node,
+						       build_fold_addr_expr
+							 (th)),
+						    method_sig (f->params,
+								f->param_mut,
+								f->ret),
+						    flags));
 	    }
 	  tree arr = comdat_var (name + "_methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -498,16 +604,20 @@ typeinfo_decl (VType *t)
 	  /* Its fields and, for the interfaces that casts look up at run
 	     time, those of the structs embedded in it, which its own
 	     fields hide.  */
-	  std::vector<std::pair<std::string, tree> > fl;
+	  std::vector<tree> fl;
 	  std::set<std::string> seen;
 	  std::function<void (VType *, tree, int)> add
 	    = [&] (VType *st, tree base, int depth) {
 		for (auto &fi : st->st->fields)
 		  if (seen.insert (fi.name).second)
-		    fl.push_back (std::make_pair
-				    (fi.name, size_binop (PLUS_EXPR, base,
-							  byte_position
-							    (fi.field))));
+		    fl.push_back (field_entry
+				    (fi.name,
+				     fold_convert (v_int_type (),
+						   size_binop
+						     (PLUS_EXPR, base,
+						      byte_position
+							(fi.field))),
+				     field_sig (fi.type)));
 		for (auto &fi : st->st->fields)
 		  {
 		    VType *et = unalias (fi.type);
@@ -528,18 +638,7 @@ typeinfo_decl (VType *t)
 						fl.size ());
 	      vec<constructor_elt, va_gc> *ce = NULL;
 	      for (size_t i = 0; i < fl.size (); i++)
-		{
-		  vec<constructor_elt, va_gc> *ee = NULL;
-		  CONSTRUCTOR_APPEND_ELT (ee, TYPE_FIELDS (field_entry_type ()),
-					  string_entry (fl[i].first));
-		  CONSTRUCTOR_APPEND_ELT (ee, DECL_CHAIN (TYPE_FIELDS
-							  (field_entry_type ())),
-					  fold_convert (v_int_type (),
-							fl[i].second));
-		  CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
-					  build_constructor
-					    (field_entry_type (), ee));
-		}
+		CONSTRUCTOR_APPEND_ELT (ce, size_int (i), fl[i]);
 	      tree arr = comdat_var (name + "_fields", at);
 	      DECL_INITIAL (arr) = build_constructor (at, ce);
 	      add_global_decl (arr);

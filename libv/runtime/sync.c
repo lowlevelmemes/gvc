@@ -144,21 +144,44 @@ typedef struct itab_cache
 static itab_cache *itabs;
 static volatile int itabs_lock;
 
+static bool
+same_sig (const char *a, const char *want)
+{
+  if (!want || a == want)
+    return true;
+  if (!a)
+    return false;
+  while (*a && *a == *want)
+    a++, want++;
+  return *a == *want;
+}
+
+/* The method of T that implements the method M of an interface.  */
+
 static const v_method_entry *
-find_method (const v_typeinfo *t, v_string name)
+find_method (const v_typeinfo *t, const v_method_entry *m)
 {
   for (v_int i = 0; i < t->nmethods; i++)
-    if (__v_string_eq (t->methods[i].name, name))
-      return &t->methods[i];
+    if (__v_string_eq (t->methods[i].name, m->name))
+      {
+	const v_method_entry *f = &t->methods[i];
+	if (!same_sig (f->sig, m->sig)
+	    || ((m->flags & V_METHOD_MUT) && !(f->flags & V_METHOD_MUT))
+	    || ((f->flags & V_METHOD_UNSAFE) && !(m->flags & V_METHOD_UNSAFE)))
+	  return 0;
+	return f;
+      }
   return 0;
 }
 
+/* The field of T that is the field F of an interface.  */
+
 static const v_field_entry *
-find_field (const v_typeinfo *t, v_string name)
+find_field (const v_typeinfo *t, const v_field_entry *f)
 {
   for (v_int i = 0; i < t->nfields; i++)
-    if (__v_string_eq (t->fields[i].name, name))
-      return &t->fields[i];
+    if (__v_string_eq (t->fields[i].name, f->name))
+      return same_sig (t->fields[i].sig, f->sig) ? &t->fields[i] : 0;
   return 0;
 }
 
@@ -166,10 +189,10 @@ static bool
 implements (const v_typeinfo *t, const v_typeinfo *iface)
 {
   for (v_int i = 0; i < iface->nmethods; i++)
-    if (!find_method (t, iface->methods[i].name))
+    if (!find_method (t, &iface->methods[i]))
       return false;
   for (v_int i = 0; i < iface->nfields; i++)
-    if (!find_field (t, iface->fields[i].name))
+    if (!find_field (t, &iface->fields[i]))
       return false;
   return true;
 }
@@ -200,10 +223,10 @@ __v_iface_cast (const v_iface *src, const v_typeinfo *target)
   void **tab = (void **) __v_alloc ((1 + nm + nf) * (v_int) sizeof (void *));
   tab[0] = (void *) t;
   for (v_int i = 0; i < target->nmethods; i++)
-    tab[1 + i] = find_method (t, target->methods[i].name)->fn;
+    tab[1 + i] = find_method (t, &target->methods[i])->fn;
   v_int *offs = (v_int *) (tab + 1 + nm);
   for (v_int i = 0; i < target->nfields; i++)
-    offs[i] = find_field (t, target->fields[i].name)->offset;
+    offs[i] = find_field (t, &target->fields[i])->offset;
   itab_cache *c = (itab_cache *) __v_alloc (sizeof (itab_cache));
   c->type = t;
   c->iface = target;

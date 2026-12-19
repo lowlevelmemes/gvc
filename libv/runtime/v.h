@@ -71,16 +71,27 @@ typedef struct v_iface
   const void *itab;
 } v_iface;
 
+/* SIG spells the types of the parameters and of the result, or is null in an
+   interface where they depend on type parameters.  */
 typedef struct v_method_entry
 {
   v_string name;
   void *fn;
+  const char *sig;
+  v_int flags;
 } v_method_entry;
+
+/* The flags of a method: in a type, that its receiver is `mut` or a reference,
+   and that it is @[unsafe]; in an interface, that it needs such a receiver,
+   and that it may be @[unsafe].  */
+#define V_METHOD_MUT 1
+#define V_METHOD_UNSAFE 2
 
 typedef struct v_field_entry
 {
   v_string name;
   v_int offset;
+  const char *sig;
 } v_field_entry;
 
 typedef struct v_typeinfo
