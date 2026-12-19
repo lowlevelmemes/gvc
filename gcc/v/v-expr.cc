@@ -759,11 +759,14 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
     return to_sum (fc, deref (v), sum, loc);
   if (idx < 0)
     {
-      /* A variant which is itself a sum containing the type.  */
+      /* A variant which is itself a sum containing the type, that of a
+	 literal by default.  */
       const std::vector<VType *> &vs = sum_variants (us);
+      VType *lt = v.type->kind == TK_INT_LIT ? bt.int_
+		  : v.type->kind == TK_FLOAT_LIT ? bt.f64 : v.type;
       for (size_t i = 0; i < vs.size (); i++)
 	if (vs[i] && unalias (vs[i])->kind == TK_SUM
-	    && sum_variant_index (unalias (vs[i]), v.type) >= 0)
+	    && sum_variant_index (unalias (vs[i]), lt) >= 0)
 	  {
 	    Value inner = to_sum (fc, v, vs[i], loc);
 	    return make_sum (sum, (int) i, inner.t);
