@@ -3127,6 +3127,10 @@ static Value
 lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
 	       const char *name = "it")
 {
+  /* A function literal in parentheses is that function literal, as with
+     the official compiler.  */
+  if (arg->kind == E_PAREN && arg->a && strip_parens (arg)->kind == E_FN_LIT)
+    arg = strip_parens (arg);
   /* A selector that names a function, as `Type.from` or `mod.f`, without
      the element in it: a function to call with the element.  */
   bool fn_selector = false;
