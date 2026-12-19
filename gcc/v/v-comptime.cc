@@ -1997,6 +1997,22 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	    if (FnInfo *mi = find_method (t, kv.first, nullptr))
 	      if (mi->decl)
 		ms.push_back ({ kv.first, mi });
+      /* As with the official compiler, an alias has those of the type that
+	 it names in the end too, but not those of the aliases between.  */
+      if (t->kind == TK_ALIAS && u != t)
+	{
+	  std::set<std::string> base;
+	  for (VType *b : { u, u->generic_of })
+	    if (b)
+	      for (auto &kv : b->methods)
+		if (kv.first.compare (0, 7, "static:") != 0
+		    && kv.second->decl && !kv.second->decl->is_operator
+		    && !t->methods.count (kv.first)
+		    && base.insert (kv.first).second)
+		  if (FnInfo *mi = find_method (u, kv.first, nullptr))
+		    if (mi->decl)
+		      ms.push_back ({ kv.first, mi });
+	}
       std::sort (ms.begin (), ms.end (),
 		 [] (const std::pair<std::string, FnInfo *> &a,
 		     const std::pair<std::string, FnInfo *> &b) {

@@ -1,0 +1,9 @@
+['parent_method', 'both']
+['alias_method', 'parent_method', 'both']
+['parent_method', 'both', 'twice']
+alias_method
+1
+parent_method
+2
+both
+4
