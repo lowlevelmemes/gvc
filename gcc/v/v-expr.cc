@@ -5078,6 +5078,24 @@ lower_lvalue (FnCtx &fc, Expr *e)
 static Value
 lower_lvalue_1 (FnCtx &fc, Expr *e)
 {
+  /* What a single read of a shared map gives is the receiver of a method,
+     or what holds it, too: a copy, which a `mut` method does not take.  */
+  if (fc.lvalue_for_read && !fc.discard)
+    if (Expr *m = self_locking_read (e))
+      {
+	tree blk;
+	std::string name;
+	if (unlocked_shared_map (fc, m, &blk, &name))
+	  {
+	    Value v = lower_expr (fc, e);
+	    if (v.ok () && v.t && DECL_P (v.t))
+	      {
+		v.lvalue = true;
+		v.is_mut = false;
+	      }
+	    return v;
+	  }
+      }
   switch (e->kind)
     {
     case E_IDENT:
