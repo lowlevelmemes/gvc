@@ -2159,6 +2159,26 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		      }
 		  continue;
 		}
+	      /* A shared argument is passed as its block: what it holds,
+		 which nothing needs to lock here, gives its type.  */
+	      if (a->is_shared)
+		{
+		  tree blk;
+		  std::string sname;
+		  VType *sht = nullptr;
+		  fc.push_stmts ();
+		  bool found = shared_block (fc, strip_parens (a), &blk, &sname,
+					     &sht);
+		  fc.pop_stmts ();
+		  if (found && sht)
+		    {
+		      VType *pt = unalias (ps[i])->kind == TK_SHARED
+				  ? unalias (ps[i])->elem : ps[i];
+		      unify (pt, unalias (sht)->kind == TK_SHARED
+				 ? unalias (sht)->elem : sht, inferred);
+		      continue;
+		    }
+		}
 	      fc.push_stmts ();
 	      Value v;
 	      if (a->kind == E_FN_LIT || a->kind == E_LAMBDA)
