@@ -5056,6 +5056,9 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   if (!t || is_error (t))
     return error_value ();
   VType *u = unalias (t);
+  if (e->type && (u->kind == TK_ARRAY || u->kind == TK_FIXED)
+      && refuse_bare_iface (u->elem, e->loc))
+    return error_value ();
   Expr *len_e = nullptr, *cap_e = nullptr, *init_e = nullptr;
   for (size_t i = 0; i < e->names.size (); i++)
     {

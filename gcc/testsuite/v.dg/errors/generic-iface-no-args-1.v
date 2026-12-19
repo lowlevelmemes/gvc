@@ -1,7 +1,6 @@
-// Calling a method of a generic interface used without type arguments, whose
-// type parameters neither its arguments nor what is expected give, is not
-// supported: the official compiler calls that of each type that the interface
-// holds with its own types.
+// Nothing with a method whose result is of a type parameter implements a
+// generic interface used without type arguments, as with the official
+// compiler, so there is nothing to call it on.
 interface Store[T] {
 	len() int
 	first() T
@@ -27,7 +26,7 @@ mut:
 
 fn main() {
 	mut r := Registry{}
-	r.data['int'] = IntStore{[5]}
+	r.data['int'] = IntStore{[5]} // { dg-error "method .first. has a different return type" }
 	x := r.data['int'].first() // { dg-message "calling method .first. of generic interface .Store. used without type arguments" }
 	println(x)
 	println(r.data['int'].len())

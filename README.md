@@ -205,9 +205,3 @@ deliberate differences take its behaviour, `-fv-unscoped-globals`
 included, and `@[before_vinit]` is an unknown attribute. Locals that the
 official compiler leaves references to dangling still live on the heap, as
 what such programs do is undefined.
-
-## Known gaps
-
-- A method of a generic interface used without type arguments, as the
-  values of a `map[string]Store` of `Store[A]` and `Store[B]`, cannot be
-  called where its arguments do not give the type parameters.

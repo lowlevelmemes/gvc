@@ -7790,6 +7790,8 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 		     "type (%<?%s(...)%>)", to->name.c_str ());
       return error_value ();
     }
+  if (refuse_bare_iface (to, loc))
+    return error_value ();
   VType *ut = unalias (to);
   /* As with the official compiler, `?[]T([])` does not give the empty
      array its type, unlike `[]T([])` and the payload of an option

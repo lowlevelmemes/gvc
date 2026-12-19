@@ -3424,7 +3424,8 @@ resolve_struct (VType *t)
       FieldInfo fi;
       fi.name = fd.name;
       fi.type = resolve_type (fd.type, ctx);
-      if (!t->is_c && unknown_c_layout (fi.type, fd.loc))
+      if ((!t->is_c && unknown_c_layout (fi.type, fd.loc))
+	  || refuse_bare_iface (fi.type, fd.loc))
 	fi.type = bt.err;
       fi.def = fd.def;
       fi.is_pub = fd.is_pub;
@@ -3701,6 +3702,8 @@ resolve_fn (FnInfo *f)
       if (p.is_variadic && fd->sig.c_variadic && fd->is_c)
 	break;
       VType *pt = resolve_type (p.type, ctx);
+      if (refuse_bare_iface (pt, p.loc))
+	pt = bt.err;
       /* As with the official V compiler, mut parameters are references
 	 to values that a function changes in place.  A `mut value T` or a
 	 `mut value ?T` of a generic T takes any type, int and string
@@ -4386,6 +4389,23 @@ builtin_field_type (VType *t, const std::string &name)
   return nullptr;
 }
 
+/* Whether T is a generic interface without its type arguments, which, as
+   with the official compiler, may be that of the values of maps and arrays,
+   of results and of the variants of sums only, after reporting it at LOC.  */
+
+bool
+refuse_bare_iface (VType *t, location_t loc)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (u && u->kind == TK_OPTION && u->elem)
+    u = unalias (u->elem);
+  if (!u || u->kind != TK_IFACE || !u->is_generic_template)
+    return false;
+  error_at (loc, "generic interface %qs needs type arguments here, as in "
+		 "%<%s[int]%>", u->name.c_str (), u->name.c_str ());
+  return true;
+}
+
 bool
 type_implements (VType *t, VType *iface, std::string *why)
 {
@@ -4461,7 +4481,10 @@ type_implements (VType *t, VType *iface, std::string *why)
 	      *why = "method `" + m.name + "` has different parameter types";
 	    return false;
 	  }
-      if (!same_type (f->ret, m.ret) && m.ret->kind != TK_GENERIC)
+      /* As with the official compiler, the result of a method of a generic
+	 interface without its type arguments is not any type.  */
+      if (!same_type (f->ret, m.ret)
+	  && (m.ret->kind != TK_GENERIC || iface->is_generic_template))
 	{
 	  if (why)
 	    *why = "method `" + m.name + "` has a different return type";
