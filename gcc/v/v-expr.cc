@@ -3909,6 +3909,16 @@ infix_operands_1 (FnCtx &fc, Expr *e, VType *expected, Value &a, Value &b)
   if (a.ok () && a.t && TREE_SIDE_EFFECTS (a.t) && !a.lvalue && !fc.discard
       && a.type->kind != TK_VOID)
     a.t = save_to_tmp (fc, a.t);
+  /* Also a place that the right operand may change, `v - f(mut v)`: its
+     value before.  */
+  else if (a.ok () && a.t && a.lvalue && !fc.discard && !fc.type_only
+	   && a.type->kind != TK_VOID && may_change_state (e->b))
+    {
+      tree tmp = fc.tmp (TREE_TYPE (a.t));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, a.t));
+      a.t = tmp;
+      a.lvalue = false;
+    }
   VType *want = nullptr;
   if (a.ok ())
     {

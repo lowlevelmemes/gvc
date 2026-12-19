@@ -4328,15 +4328,20 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
       fc.push_scope ();
       le = pre_evaluate_indexes (fc, le);
       VType *lt = expr_static_type (fc, le);
-      /* The operator of a struct, which it overloads, takes the value
-	 that the place has before the value given it is evaluated, as
-	 with the official compiler.  */
+      /* The operator of a struct or a sum, which it overloads, takes the
+	 value that the place has before the value given it is evaluated,
+	 as with the official compiler.  */
       Value left;
-      if (lt && unalias (lt)->kind == TK_STRUCT)
+      if (lt && (unalias (lt)->kind == TK_STRUCT
+		 || unalias (lt)->kind == TK_SUM))
 	{
 	  left = lower_expr (fc, le);
 	  if (left.ok ())
-	    left = Value (save_to_tmp (fc, left.t), left.type);
+	    {
+	      tree tmp = fc.tmp (TREE_TYPE (left.t));
+	      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, left.t));
+	      left = Value (tmp, left.type);
+	    }
 	}
       Value pre = lower_expr (fc, s->rhs[0], lt);
       if (pre.ok ())
@@ -4424,6 +4429,20 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
   tree addr = save_to_tmp (fc, build_fold_addr_expr (lv.t));
   Value cur (build_simple_mem_ref (addr), lv.type);
   cur.lvalue = true;
+  /* The value that a struct or a sum, of an operator it overloads, has
+     before a value that may change it is evaluated, as with the official
+     compiler.  */
+  Value before;
+  if (!pre && !left && may_change_state (s->rhs[0])
+      && (unalias (lv.type)->kind == TK_STRUCT
+	  || unalias (lv.type)->kind == TK_SUM)
+      && find_method (lv.type, tok_kind_name (op), nullptr))
+    {
+      tree tmp = fc.tmp (TREE_TYPE (cur.t));
+      fc.add (build2 (MODIFY_EXPR, TREE_TYPE (tmp), tmp, cur.t));
+      before = Value (tmp, lv.type);
+      left = &before;
+    }
   Value rhs = pre ? *pre : lower_expr (fc, s->rhs[0], lv.type);
   if (!rhs.ok ())
     return;
