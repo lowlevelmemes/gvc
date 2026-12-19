@@ -4143,6 +4143,19 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (e->positional && !e->args.empty ())
     {
+      /* As with the official compiler, T{a, b} of a type parameter that
+	 is an array is the literal of the array of a and b.  */
+      if (e->type && e->type->kind == TR_NAME && e->type->mod.empty ()
+	  && fc.subst.count (e->type->name)
+	  && (u->kind == TK_ARRAY || u->kind == TK_FIXED))
+	{
+	  Expr *lit = new Expr ();
+	  lit->kind = E_ARRAY_LIT;
+	  lit->loc = e->loc;
+	  lit->args = e->args;
+	  lit->flag = u->kind == TK_FIXED;
+	  return lower_expr (fc, lit, t);
+	}
       error_at (e->loc, "array elements must be written inside %<[...]%>");
       return error_value ();
     }
