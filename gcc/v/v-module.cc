@@ -828,6 +828,18 @@ build_file_scope (FileUnit *fu)
       if (imp.all_symbols)
 	fs.all_of.push_back (it->second);
     }
+  /* As with the official compiler, what a module other than main declares
+     may be named with the module's name in the module itself, as V's
+     documentation has it for constants, but where a global or a constant of
+     the module, whose fields it then reads, has that name.  */
+  if (!fu->mod || fu->mod->name == "main" || fs.aliases.count (fu->mod->name))
+    return;
+  for (auto *f : fu->mod->files)
+    for (auto *d : f->decls)
+      if ((d->kind == D_GLOBAL || d->kind == D_CONST)
+	  && d->name == fu->mod->name)
+	return;
+  fs.aliases[fu->mod->name] = fu->mod;
 }
 
 void
@@ -2564,7 +2576,8 @@ register_fn (Module *m, FnDecl *fd)
   /* As with the official V compiler, a function does not have the name
      of a module that its file imports.  */
   if (m->is_current && fd->file && !fd->is_c
-      && file_scope (fd->file).aliases.count (fd->name))
+      && file_scope (fd->file).aliases.count (fd->name)
+      && file_scope (fd->file).aliases[fd->name] != fd->file->mod)
     error_at (fd->loc, "duplicate of an import symbol %qs",
 	      fd->name.c_str ());
   if (m->fns.count (fd->name))

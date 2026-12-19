@@ -418,7 +418,14 @@ check_import_name (FnCtx &fc, FileUnit *file, const std::string &name,
       || loc == UNKNOWN_LOCATION)
     return;
   static std::set<location_t> reported;
-  if (file && file_scope (file).aliases.count (name))
+  bool imported = false;
+  if (file)
+    {
+      auto &al = file_scope (file).aliases;
+      auto it = al.find (name);
+      imported = it != al.end () && it->second != fc.mod;
+    }
+  if (imported)
     {
       if (reported.insert (loc).second)
 	error_at (loc, "duplicate of an import symbol %qs", name.c_str ());
