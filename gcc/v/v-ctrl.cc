@@ -3442,7 +3442,13 @@ type_has_defaults (VType *t, int depth)
   switch (u->kind)
     {
     case TK_FIXED:
-      return u->len > 0 && type_has_defaults (u->elem, depth + 1);
+      {
+	/* Elements that are channels and maps of their own too.  */
+	VType *eu = u->elem ? unalias (u->elem) : nullptr;
+	return u->len > 0
+	       && (type_has_defaults (u->elem, depth + 1)
+		   || (eu && (eu->kind == TK_CHAN || eu->kind == TK_MAP)));
+      }
     case TK_SUM:
       {
 	const std::vector<VType *> &vs = sum_variants (u);
@@ -3493,6 +3499,43 @@ default_value (FnCtx &fc, VType *t, location_t loc)
   return zero_val (t);
 }
 
+/* A channel or a map of its own, of type T: what fields and elements of
+   arrays of such types start out as, as with the official compiler.  */
+
+static Value
+own_container (VType *t)
+{
+  VType *u = unalias (t);
+  if (u->kind == TK_CHAN && u->elem)
+    return Value (build_call_n (rt ("__v_chan_new"), 2,
+				elem_size_tree (u->elem), isize_cst (0)),
+		  t);
+  if (u->kind == TK_MAP && u->elem && u->elem2)
+    return Value (build_call_n (rt ("__v_map_new"), 3,
+				elem_size_tree (u->elem),
+				elem_size_tree (u->elem2),
+				build_int_cst (integer_type_node,
+					       unalias (u->elem)->kind
+					       == TK_STRING)),
+		  t);
+  return Value ();
+}
+
+/* The default of an element of an array of ET that has no `init:`: a
+   channel or a map of its own, or the default of a struct, a fixed array
+   or a sum.  */
+
+static Value
+element_default (FnCtx &fc, VType *et, location_t loc)
+{
+  VType *u = unalias (et);
+  if (u->kind == TK_CHAN || u->kind == TK_MAP)
+    return own_container (et);
+  if (u->kind == TK_STRUCT || u->kind == TK_FIXED || u->kind == TK_SUM)
+    return default_value (fc, et, loc);
+  return zero_val (et);
+}
+
 static Value
 lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
 {
@@ -3529,26 +3572,21 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
       fake.loc = f.loc;
       return lower_struct_init (fc, &fake, f.type);
     }
-  /* A sum starts out as the default of its first variant.  */
-  if (ft->kind == TK_SUM && type_has_defaults (ft))
+  /* A sum starts out as the default of its first variant, and a fixed
+     array of channels or maps with ones of their own.  */
+  if ((ft->kind == TK_SUM || ft->kind == TK_FIXED) && type_has_defaults (ft))
     return default_value (fc, f.type, f.loc);
   /* As with the official compiler, a channel field starts out as a
      channel of its own, which has no buffer, like the arrays and maps
-     that fields start out with.  */
-  if (ft->kind == TK_CHAN && ft->elem)
-    return Value (build_call_n (rt ("__v_chan_new"), 2,
-				elem_size_tree (ft->elem), isize_cst (0)),
-		  f.type);
-  /* A map field starts out as an empty map of its own, as V's
-     documentation has it, which copies of the struct share.  */
-  if (ft->kind == TK_MAP && ft->elem && ft->elem2)
-    return Value (build_call_n (rt ("__v_map_new"), 3,
-				elem_size_tree (ft->elem),
-				elem_size_tree (ft->elem2),
-				build_int_cst (integer_type_node,
-					       unalias (ft->elem)->kind
-					       == TK_STRING)),
-		  f.type);
+     that fields start out with.  A map field starts out as an empty map
+     of its own, as V's documentation has it, which copies of the struct
+     share.  */
+  if (ft->kind == TK_CHAN || ft->kind == TK_MAP)
+    {
+      Value v = own_container (f.type);
+      if (v.ok ())
+	return v;
+    }
   return zero_val (f.type);
 }
 
@@ -4391,7 +4429,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 	base = unalias (base->elem);
       bool need_fill = init_e || base->kind == TK_STRING
 		       || (base->kind == TK_STRUCT && !base->is_c)
-		       || (base->kind == TK_SUM && type_has_defaults (base));
+		       || (base->kind == TK_SUM && type_has_defaults (base))
+		       || base->kind == TK_CHAN || base->kind == TK_MAP;
       /* Defaults that are constants are those of the array as a whole, so
 	 that the array may initialize a global statically.  */
       if (need_fill && !init_e && u->len > 0
@@ -4436,11 +4475,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 	  Value v;
 	  if (init_e)
 	    v = lower_expr (fc, init_e, et);
-	  else if (uet->kind == TK_STRUCT || uet->kind == TK_FIXED
-		   || uet->kind == TK_SUM)
-	    v = default_value (fc, et, e->loc);
 	  else
-	    v = zero_val (et);
+	    v = element_default (fc, et, e->loc);
 	  fc.pop_scope ();
 	  v = convert_to (fc, v, et, e->loc);
 	  if (v.ok ())
@@ -4494,7 +4530,8 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
 		      || (uet0->kind == TK_STRUCT && type_contains_pointers (et)));
   /* So are the defaults of the fields of the elements, as with the
      official compiler, which gives each element arrays of its own.  */
-  if (!init_e && type_has_defaults (et))
+  if (!init_e && (type_has_defaults (et) || uet0->kind == TK_CHAN
+		  || uet0->kind == TK_MAP))
     per_elem = true;
   if (per_elem)
     {
@@ -4514,7 +4551,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       if (init_e)
 	fc.declare ("index", bt.int_, idx, false, e->loc)->implicit = true;
       Value v = init_e ? lower_expr (fc, init_e, et)
-			: default_value (fc, et, e->loc);
+			: element_default (fc, et, e->loc);
       fc.pop_scope ();
       v = convert_to (fc, v, et, init_e ? init_e->loc : e->loc);
       if (!v.ok ())
