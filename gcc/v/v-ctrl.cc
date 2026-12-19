@@ -3854,6 +3854,26 @@ promoted_place (tree s, VType *st, const std::string &n, VType **ft)
   return NULL_TREE;
 }
 
+/* Whether values of type T have the storage of an interface in them.  */
+
+static bool
+holds_interface (VType *t, int depth = 0)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || depth > 8)
+    return false;
+  if (u->kind == TK_OPTION || u->kind == TK_FIXED)
+    return holds_interface (u->elem, depth + 1);
+  if (u->kind == TK_STRUCT && u->st)
+    {
+      resolve_struct (u);
+      for (auto &fi : u->st->fields)
+	if (holds_interface (fi.type, depth + 1))
+	  return true;
+    }
+  return u->kind == TK_IFACE;
+}
+
 Value
 lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -4486,6 +4506,18 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (bad)
     return error_value ();
+  /* As V's documentation has it, what a union that may hold an interface
+     does not initialize is cleared, so that the interface is none.  */
+  if (u->st->is_union && ce && !fc.in_init && holds_interface (u))
+    {
+      tree tmp = fc.tmp (gt);
+      fc.add (build2 (MODIFY_EXPR, gt, tmp, build_constructor (gt, NULL)));
+      for (auto &elt : *ce)
+	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (elt.index),
+			build3 (COMPONENT_REF, TREE_TYPE (elt.index), tmp,
+				elt.index, NULL_TREE), elt.value));
+      return Value (tmp, t);
+    }
   tree c = build_constructor (gt, ce);
   bool all_const = true;
   if (ce)
