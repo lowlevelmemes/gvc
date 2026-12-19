@@ -2326,10 +2326,24 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	      if (a->kind == E_STRUCT_INIT && !a->type
 		  && unalias (ps[i])->kind == TK_OPTION)
 		continue;
-	      if (a->kind == E_STRUCT_INIT && !a->type
-		  && unalias (ps[i])->kind == TK_STRUCT)
+	      VType *st = unalias (ps[i]);
+	      if (f->variadic && i + 1 == ps.size () && st->kind == TK_ARRAY)
+		st = unalias (st->elem);
+	      while (st->kind == TK_PTR && st->elem)
+		st = unalias (st->elem);
+	      /* The fields given for a type parameter make an anonymous struct
+		 of it, as with the official compiler.  */
+	      if (a->kind == E_STRUCT_INIT && !a->type && !a->positional
+		  && !a->names.empty () && st->kind == TK_GENERIC)
 		{
-		  VType *st = unalias (ps[i]);
+		  TypeRef *ar = new TypeRef ();
+		  ar->kind = TR_ANON_STRUCT;
+		  ar->loc = a->loc;
+		  a->type = ar;
+		}
+	      if (a->kind == E_STRUCT_INIT && !a->type
+		  && st->kind == TK_STRUCT)
+		{
 		  resolve_struct (st);
 		  for (size_t k = 0; k < a->names.size () && k < a->args.size ();
 		       k++)
