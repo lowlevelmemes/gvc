@@ -707,6 +707,7 @@ bool comptime_string (FnCtx &fc, Expr *e, std::string &out);
 /* The narrowings of attributes to their schemas that the compile-time
    condition E, which holds, gives, in the bindings that they change, as
    they were.  */
+std::string bind_ref_pattern (FnCtx &fc, Expr *e);
 void narrow_attr_schemas (FnCtx &fc, Expr *e,
 			  std::vector<std::pair<std::string, VType *> > &saved,
 			  bool truth = true);

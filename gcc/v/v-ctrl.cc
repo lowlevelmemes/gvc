@@ -1280,6 +1280,7 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	      saved.swap (before);
 	      if (br.cond)
 		narrow_attr_schemas (fc, br.cond, saved);
+	      std::string bound = bind_ref_pattern (fc, br.cond);
 	      Value r;
 	      if (as_stmt)
 		{
@@ -1288,6 +1289,8 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		}
 	      else
 		r = lower_block_value (fc, br.body, expected);
+	      if (!bound.empty ())
+		fc.subst.erase (bound);
 	      for (size_t k = saved.size (); k-- > 0;)
 		if (fc.ct.count (saved[k].first))
 		  fc.ct[saved[k].first].schema = saved[k].second;

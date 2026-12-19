@@ -1139,6 +1139,42 @@ attr_strings (FnCtx &fc, const Attrs &as)
   return out;
 }
 
+/* Whether the compile-time condition E is `T is &V' of a V that names no
+   type: as with the official compiler, it holds for references, and V is
+   what T refers to in the branch.  Sets NAME to V's.  */
+
+static bool
+ref_pattern (FnCtx &fc, Expr *e, std::string &name)
+{
+  e = strip_parens (e);
+  if (!e || e->kind != E_IS || fc.subst.empty () || !e->type
+      || e->type->kind != TR_PTR || !e->type->elem)
+    return false;
+  TypeRef *v = e->type->elem;
+  if (v->kind != TR_NAME || !v->mod.empty () || !v->args.empty ()
+      || v->name.size () != 1 || !ISUPPER (v->name[0])
+      || fc.subst.count (v->name) || (fc.mod && fc.mod->types.count (v->name)))
+    return false;
+  name = v->name;
+  return true;
+}
+
+/* Bind in FC what the condition E of a branch that is taken binds (see
+   ref_pattern).  Returns the name that it bound, or an empty string.  */
+
+std::string
+bind_ref_pattern (FnCtx &fc, Expr *e)
+{
+  std::string name;
+  if (!e || !ref_pattern (fc, e, name) || strip_parens (e)->flag)
+    return "";
+  VType *t = comptime_type_of (fc, strip_parens (e)->a);
+  if (!t || t->kind != TK_PTR)
+    return "";
+  fc.subst[name] = t->elem;
+  return name;
+}
+
 void
 narrow_attr_schemas (FnCtx &fc, Expr *e,
 		     std::vector<std::pair<std::string, VType *> > &saved,
@@ -1316,7 +1352,9 @@ eval_comptime_cond (FnCtx &fc, Expr *e)
 	    return e->flag ? !r : r;
 	  }
 	VType *t = comptime_type_of (fc, e->a);
-	bool r = type_matches (t, e->type, fc);
+	std::string v;
+	bool r = ref_pattern (fc, e, v) ? t && t->kind == TK_PTR
+		 : type_matches (t, e->type, fc);
 	return e->flag ? !r : r;
       }
     case E_SELECTOR:
@@ -1391,7 +1429,12 @@ lower_comptime_if (FnCtx &fc, Stmt *s)
   if (c || s->else_stmt)
     narrow_attr_schemas (fc, s->expr, saved, c);
   if (c)
-    fc.add (lower_block (fc, s->body));
+    {
+      std::string bound = bind_ref_pattern (fc, s->expr);
+      fc.add (lower_block (fc, s->body));
+      if (!bound.empty ())
+	fc.subst.erase (bound);
+    }
   else if (s->else_stmt)
     {
       if (s->else_stmt->kind == S_COMPTIME_IF)
