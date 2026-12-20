@@ -1108,8 +1108,7 @@ comptime_fn_type (TypeRef *t, const TypeCtx &ctx)
   std::string key;
   if (ctx.subst)
     for (auto &s : *ctx.subst)
-      key += s.first + "=" + (s.second ? s.second->cname : std::string ())
-	     + ";";
+      key += s.first + "=" + type_identity (s.second) + ";";
   auto k = std::make_pair (t, key);
   auto it = known.find (k);
   if (it != known.end ())

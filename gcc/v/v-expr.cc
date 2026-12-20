@@ -8969,6 +8969,10 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 					   ? std::string ("")
 					   : c->mod->cprefix + "__")
 					+ c->decl->name;
+		      if (!plain_module_p (c->mod)
+			  || !plain_name_p (c->decl->name))
+			sym += symbol_hash (c->mod->path + "."
+					    + c->decl->name);
 		      tree gt = gcc_type (c->type);
 		      var = comdat_var (sym, gt);
 		      DECL_INITIAL (var) = fold_convert (gt, c->folded);

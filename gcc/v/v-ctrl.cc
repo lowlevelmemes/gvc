@@ -4557,22 +4557,17 @@ anon_struct_of (const std::vector<std::pair<std::string, VType *> > &fields,
   static std::map<std::string, VType *> known;
   std::string key = is_union ? "union;" : "";
   for (auto &f : fields)
-    key += f.first + ":" + f.second->cname + ";";
+    key += f.first + ":" + type_identity (f.second) + ";";
   VType *&t = known[key];
   if (t)
     return t;
-  /* A name that is the same in each module, as the linker merges what is
-     generated for types by their names.  */
-  unsigned HOST_WIDE_INT h = HOST_WIDE_INT_UC (14695981039346656037);
-  for (unsigned char c : key)
-    h = (h ^ c) * HOST_WIDE_INT_UC (1099511628211);
-  char buf[40];
-  snprintf (buf, sizeof buf, "_VAnonLit_" HOST_WIDE_INT_PRINT_PADDED_HEX, h);
   t = new VType ();
   t->kind = TK_STRUCT;
   t->name = is_union ? "union" : "struct";
-  t->cname = buf;
-  t->mod = comp.current;
+  /* A name that is the same in each module, as the linker merges what is
+     generated for types by their names.  */
+  t->cname = "_VAnonLit_" + symbol_hash (key).substr (2);
+  t->ident = "lit";
   t->st = new StructInfo ();
   t->st->is_union = is_union;
   t->st->resolved = true;

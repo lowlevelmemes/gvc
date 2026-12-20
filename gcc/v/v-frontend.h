@@ -151,7 +151,10 @@ struct VType
 {
   TypeKind kind;
   std::string name;	/* V spelling, used in messages and printing.  */
-  std::string cname;	/* Symbol-safe spelling.  */
+  std::string cname;	/* Symbol-safe spelling, not unique.  */
+  /* For the anonymous structs and those of functions: what tells them from
+     others of their module.  */
+  std::string ident;
   VType *elem = nullptr;	/* ptr/array/fixed/map key/option/... */
   VType *elem2 = nullptr;	/* map value.  */
   long long len = 0;		/* Fixed array length.  */
@@ -241,6 +244,20 @@ bool is_pointer (VType *t);
 bool is_ptr_like (VType *t);
 bool type_has_generic (VType *t);
 std::string type_name (VType *t);
+
+/* A text that tells T from all other types, the same in each module.  */
+std::string type_identity (VType *t);
+/* The hash of the TEXT that tells something from others, as the end of its
+   symbol.  */
+std::string symbol_hash (const std::string &text);
+/* The name of T in the symbols that are gvc's own, for T only.  */
+std::string type_symbol (VType *t);
+/* Whether the names of module M, or of T in the names of generic instances,
+   cannot be read otherwise, and whether NAME has only one `_' at a time,
+   between small letters and digits.  */
+bool plain_module_p (Module *m);
+bool plain_type_p (VType *t);
+bool plain_name_p (const std::string &name);
 
 /* Build the GCC type for T.  */
 tree gcc_type (VType *t);

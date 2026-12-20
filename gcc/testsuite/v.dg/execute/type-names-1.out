@@ -1,0 +1,49 @@
+[[1, 2, 3], [4, 5, 6]]
+[[1, 2], [3], []]
+[Aa{
+    s: 'x'
+}, Aa{
+    s: 'y'
+}, Aa{
+    s: 'z'
+}]
+Aa_3{
+    n: 1
+    m: 2
+}
+Box[T] 7
+Box_int s
+2
+3
+Aa_bb{
+    n: 1
+} Cc{
+    s: 'c'
+}
+Aa{
+    s: 'a'
+} Bb_cc{
+    s: 'bc'
+}
+5 Local@local@local_a{
+    n: 7
+}
+five Local@local@local_a{
+    n: 7
+}
+5 Local@local@local_b{
+    s: 's'
+    n: 5
+}
+five Local@local@local_b{
+    s: 's'
+    n: 5
+}
+array of 3 ints
+3 arrays of ints
+Box[int] 7
+Box_int t
+a map of 2 ints
+2 maps of ints
+a function of mut Aa
+a function of Aa_mut

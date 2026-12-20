@@ -5423,7 +5423,6 @@ static void lower_assign_stmt_1 (FnCtx &fc, Stmt *s);
 static void
 lower_local_struct (FnCtx &fc, Stmt *s)
 {
-  static int counter;
   StructDecl *sd = s->sdecl;
   if (!sd)
     return;
@@ -5452,8 +5451,14 @@ lower_local_struct (FnCtx &fc, Stmt *s)
   t->decl = sd;
   t->mod = fc.mod;
   t->name = sd->name + "@local@" + where;
+  /* The same in each module that has an instance of a generic function.  */
+  expanded_location x = expand_location (sd->loc);
+  t->ident = sd->name + "@" + where + "@" + (x.file ? lbasename (x.file) : "")
+	     + ":" + std::to_string (x.line) + ":" + std::to_string (x.column);
+  for (auto &p : fc.subst)
+    t->ident += "," + p.first + "=" + type_identity (p.second);
   t->cname = (fc.mod && !fc.mod->cprefix.empty () ? fc.mod->cprefix + "__"
-	      : std::string ()) + sd->name + "__local" + std::to_string (++counter);
+	      : std::string ()) + sd->name + "__local";
   t->st = new StructInfo ();
   t->st->is_union = sd->is_union;
   fc.local_types[sd->name] = t;

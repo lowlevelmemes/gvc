@@ -48,15 +48,6 @@ component (tree obj, const char *name)
   return build3 (COMPONENT_REF, TREE_TYPE (f), obj, f, NULL_TREE);
 }
 
-static std::string
-sanitize (const std::string &s)
-{
-  std::string r;
-  for (char c : s)
-    r += ISALNUM (c) || c == '_' ? c : '_';
-  return r;
-}
-
 /* A public, one-only (COMDAT) read-only variable.  */
 
 tree
@@ -196,8 +187,7 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
 	      VType *iface = nullptr, bool dyn = false)
 {
   resolve_fn (f);
-  std::string name = "__v_thunk_" + sanitize (c->cname) + "__"
-		     + sanitize (f->symbol);
+  std::string name = "__v_thunk_" + type_symbol (c) + "." + f->symbol;
   const IfaceMethod *im = nullptr;
   if (iface && unalias (iface)->iface)
     for (auto &m : unalias (iface)->iface->methods)
@@ -214,7 +204,7 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
       any |= conv[i];
     }
   if (any)
-    name += dyn ? "__dyn" : "__" + sanitize (unalias (iface)->cname);
+    name += dyn ? ".dyn" : "." + type_symbol (unalias (iface));
   auto it = thunks.find (name);
   if (it != thunks.end ())
     return it->second;
@@ -302,7 +292,7 @@ method_thunk (VType *c, FnInfo *f, const std::vector<std::string> &path,
 static tree
 auto_str_thunk (VType *c)
 {
-  std::string name = "__v_autostr_" + sanitize (c->cname);
+  std::string name = "__v_autostr_" + type_symbol (c);
   auto it = thunks.find (name);
   if (it != thunks.end ())
     return it->second;
@@ -413,18 +403,18 @@ sig_text (VType *t)
       return (u->kind == TK_OPTION ? "?" : "!")
 	     + (u->elem ? sig_text (u->elem) : std::string ());
     case TK_PTR:
-      return "&" + u->elem->cname;
+      return "&" + type_identity (u->elem);
     case TK_FN:
       {
 	std::string s = "fn(";
 	for (size_t i = 0; i < u->params.size (); i++)
-	  s += (u->param_mut[i] ? "&" + u->params[i]->cname
+	  s += (u->param_mut[i] ? "&" + type_identity (u->params[i])
 		: sig_text (u->params[i])) + ",";
 	return s + (u->variadic ? "...)" : ")")
 	       + (u->ret ? sig_text (u->ret) : std::string ());
       }
     default:
-      return u->cname;
+      return type_identity (u);
     }
 }
 
@@ -512,11 +502,11 @@ typeinfo_decl (VType *t)
   if (it != typeinfos.end ())
     return it->second;
   tree ti_t = typeinfo_type ();
-  std::string name = "__v_typeinfo_" + sanitize (t->cname);
+  std::string name = "__v_typeinfo_" + type_symbol (t);
   /* An interface's method that needs a `mut` receiver does not when
      issue-compatible, which other modules may be compiled without.  */
   if (flag_v_issue_compatible && unalias (t)->kind == TK_IFACE)
-    name += "__strict";
+    name += ".strict";
   tree var = comdat_var (name, ti_t);
   typeinfos[t] = var;
   VType *u = unalias (t);
@@ -546,7 +536,7 @@ typeinfo_decl (VType *t)
 								im.ret, true),
 						    flags));
 	    }
-	  tree arr = comdat_var (name + "_methods", at);
+	  tree arr = comdat_var (name + ".methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
 	  add_global_decl (arr);
 	  methods = build_fold_addr_expr (arr);
@@ -565,7 +555,7 @@ typeinfo_decl (VType *t)
 						   field_sig (fi.type),
 						   fi.is_mut));
 	    }
-	  tree arr = comdat_var (name + "_fields", at);
+	  tree arr = comdat_var (name + ".fields", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
 	  add_global_decl (arr);
 	  fields = build_fold_addr_expr (arr);
@@ -605,7 +595,7 @@ typeinfo_decl (VType *t)
 								f->ret, false),
 						    flags));
 	    }
-	  tree arr = comdat_var (name + "_methods", at);
+	  tree arr = comdat_var (name + ".methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
 	  add_global_decl (arr);
 	  methods = build_fold_addr_expr (arr);
@@ -654,7 +644,7 @@ typeinfo_decl (VType *t)
 	      vec<constructor_elt, va_gc> *ce = NULL;
 	      for (size_t i = 0; i < fl.size (); i++)
 		CONSTRUCTOR_APPEND_ELT (ce, size_int (i), fl[i]);
-	      tree arr = comdat_var (name + "_fields", at);
+	      tree arr = comdat_var (name + ".fields", at);
 	      DECL_INITIAL (arr) = build_constructor (at, ce);
 	      add_global_decl (arr);
 	      fields = build_fold_addr_expr (arr);
@@ -666,7 +656,7 @@ typeinfo_decl (VType *t)
   tree strfn = null_pointer_node;
   if (!is_iface && u->kind != TK_VOID)
     {
-      std::string sname = "__v_strthunk_" + sanitize (t->cname);
+      std::string sname = "__v_strthunk_" + type_symbol (t);
       tree ft = build_function_type_list (gcc_string_type (), ptr_type_node,
 					  integer_type_node, NULL_TREE);
       tree d = new_function (sname, ft, true);
@@ -732,7 +722,7 @@ typeinfo_decl (VType *t)
       if (u->kind == TK_STRUCT && u->is_c)
 	break;
       {
-	std::string ename = "__v_eqthunk_" + sanitize (t->cname);
+	std::string ename = "__v_eqthunk_" + type_symbol (t);
 	tree ft = build_function_type_list (boolean_type_node, ptr_type_node,
 					    ptr_type_node, NULL_TREE);
 	tree d = new_function (ename, ft, true);
@@ -919,7 +909,7 @@ ref_typeinfo_decl (VType *t)
     return var;
   tree plain = typeinfo_decl (t);
   tree ti_t = typeinfo_type ();
-  var = comdat_var ("__v_typeinfo_" + sanitize (t->cname) + "__ref", ti_t);
+  var = comdat_var ("__v_typeinfo_" + type_symbol (t) + ".ref", ti_t);
   VType *du = deep_unalias (t);
   vec<constructor_elt, va_gc> *ce = NULL;
   for (auto &elt : *CONSTRUCTOR_ELTS (DECL_INITIAL (plain)))
@@ -955,8 +945,8 @@ tree
 itab_decl (VType *concrete, VType *iface, bool of_ref)
 {
   VType *ui = unalias (iface);
-  std::string name = "__v_itab_" + sanitize (concrete->cname) + "__"
-		     + sanitize (ui->cname) + (of_ref ? "__ref" : "");
+  std::string name = "__v_itab_" + type_symbol (concrete) + "."
+		     + type_symbol (ui) + (of_ref ? ".ref" : "");
   auto it = itabs.find (name);
   if (it != itabs.end ())
     return it->second;
@@ -2013,7 +2003,7 @@ str_fn_decl (VType *t, bool boxed)
 				      integer_type_node, NULL_TREE);
   bool strict = flag_v_issue_compatible;
   tree decl = new_function ((boxed ? "__v_boxed_str_" : "__v_str_")
-			    + sanitize (t->cname), ft, !strict, !strict);
+			    + type_symbol (t), ft, !strict, !strict);
   fns[t] = decl;
   queue_job ([=] () { gen_str_body (decl, t, boxed); });
   return decl;
@@ -2053,7 +2043,7 @@ emit_boxed_iface_str ()
   std::map<std::string, VType *> types;
   for (auto &kv : typeinfos)
     if (unalias (kv.first)->kind != TK_IFACE)
-      types[kv.first->cname] = kv.first;
+      types[type_identity (kv.first)] = kv.first;
   for (auto &kv : types)
     {
       VType *t = kv.second, *u = unalias (t);
@@ -2106,7 +2096,7 @@ enum_name_fn (VType *t)
     return it->second;
   tree gt = gcc_type (t);
   tree ft = build_function_type_list (gcc_string_type (), gt, NULL_TREE);
-  tree decl = new_function ("__v_enum_str_" + sanitize (t->cname), ft, true);
+  tree decl = new_function ("__v_enum_str_" + type_symbol (t), ft, true);
   enum_fns[t] = decl;
   queue_job ([=] () {
     current_function_decl = decl;
@@ -2285,7 +2275,7 @@ gen_eq_body (tree decl, VType *t)
 					     ptr_type_node, NULL_TREE);
 	/* One for each type of values, which maps of other keys share.  */
 	static std::map<std::string, tree> eqps;
-	std::string cbname = "__v_eqp_" + sanitize (vt->cname);
+	std::string cbname = "__v_eqp_" + type_symbol (vt);
 	tree &cb_slot = eqps[cbname];
 	bool made = cb_slot != NULL_TREE;
 	if (!made)
@@ -2448,7 +2438,7 @@ eq_fn_decl (VType *t)
     return it->second;
   tree gt = gcc_type (t);
   tree ft = build_function_type_list (boolean_type_node, gt, gt, NULL_TREE);
-  tree decl = new_function ("__v_eq_" + sanitize (t->cname), ft, true);
+  tree decl = new_function ("__v_eq_" + type_symbol (t), ft, true);
   eq_fns[t] = decl;
   queue_job ([=] () { gen_eq_body (decl, t); });
   return decl;

@@ -2468,6 +2468,27 @@ symbol_type_name (VType *t)
   return t->cname;
 }
 
+/* Whether the function or method that is not generic, or the one that F is an
+   instance of, has the symbol SYM in its module.  */
+
+static bool
+declared_symbol_p (Module *m, const std::string &sym)
+{
+  static std::map<Module *, std::pair<size_t, std::set<std::string> > > known;
+  if (!m)
+    return false;
+  auto &k = known[m];
+  if (k.first != m->all_fns.size ())
+    {
+      k.first = m->all_fns.size ();
+      k.second.clear ();
+      for (FnInfo *f : m->all_fns)
+	if (!f->is_generic)
+	  k.second.insert (f->symbol);
+    }
+  return k.second.count (sym) != 0;
+}
+
 /* Name of a type as it appears in method symbols.  */
 
 static std::string
@@ -3195,14 +3216,17 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	/* Cache on the decl so that the same anonymous struct type is
 	   used each time, for each of the types that the type parameters
 	   in it stand for.  */
-	std::string targs;
+	std::string targs, tkey;
 	if (ctx.subst && !ctx.subst->empty ())
 	  {
 	    std::set<std::string> names;
 	    typeref_names (t, names);
 	    for (auto &s : *ctx.subst)
 	      if (s.second && names.count (s.first))
-		targs += "_" + s.second->cname;
+		{
+		  targs += "_" + s.second->cname;
+		  tkey += type_identity (s.second) + ",";
+		}
 	    /* As with the official compiler, that of a field of a generic
 	       struct does not know the type parameters of the struct.  */
 	    if (!targs.empty () && !anon_type_params_ok)
@@ -3218,7 +3242,7 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	  }
 	static std::map<std::pair<StructDecl *, std::string>, VType *>
 	  anon_cache;
-	auto it = anon_cache.find (std::make_pair (t->anon, targs));
+	auto it = anon_cache.find (std::make_pair (t->anon, tkey));
 	if (it != anon_cache.end ())
 	  return it->second;
 	VType *st = new VType ();
@@ -3237,6 +3261,7 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	st->name = t->kind == TR_ANON_UNION ? "union" : "struct";
 	st->cname = std::string (ctx.mod ? ctx.mod->cprefix + "__" : "")
 		    + buf + targs;
+	st->ident = buf + "[" + tkey + "]";
 	st->decl = t->anon;
 	t->anon->name = buf;
 	t->anon->mod = ctx.mod;
@@ -3247,7 +3272,7 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	st->st->is_union = t->kind == TR_ANON_UNION;
 	if (ctx.subst)
 	  st->st->subst = *ctx.subst;
-	anon_cache[std::make_pair (t->anon, targs)] = st;
+	anon_cache[std::make_pair (t->anon, tkey)] = st;
 	return st;
       }
     }
@@ -3786,6 +3811,9 @@ resolve_fn (FnInfo *f)
 				+ symbol_type_name (a);
 	  f->v_symbol = f->sym_base + "_" + f->sym_recv_args + f->sym_sep
 			+ f->sym_method;
+	  if (!plain_type_p (rt) || !plain_name_p (f->sym_method)
+	      || declared_symbol_p (f->mod, f->v_symbol))
+	    f->v_symbol += symbol_hash (type_identity (rt) + "." + fd->name);
 	  f->symbol = f->v_symbol;
 	}
     }
@@ -3880,10 +3908,11 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
   /* The symbols of the official compiler: Type_R1__R2__method for the
      methods of generic types, Type_M__R__method where a method has type
      parameters of its own, and fn_T_A1_A2 for functions.  */
+  std::string margs;
   if (!g->sym_base.empty () && !g->is_static_method)
     {
       size_t nr = std::min (g->n_recv_generics, targs.size ());
-      std::string rargs = g->sym_recv_args, margs;
+      std::string rargs = g->sym_recv_args;
       for (size_t i = 0; i < targs.size (); i++)
 	{
 	  std::string &s = i < nr ? rargs : margs;
@@ -3921,6 +3950,39 @@ instantiate_fn (FnInfo *g, const std::vector<VType *> &targs,
       for (auto *a : targs)
 	f->symbol += "_" + type_arg_symbol_name (symbol_type_name (a));
     }
+  /* Where another instance could have that name too, or where a function that
+     the module declares has it, it ends with a hash of what it is.  */
+  {
+    const FnDecl *d = g->decl;
+    std::string text = g->mod ? g->mod->path + "." : std::string (".");
+    bool plain = plain_module_p (g->mod)
+		 && (d->is_operator || plain_name_p (d->name));
+    if (d->is_method)
+      {
+	TypeCtx ctx;
+	ctx.mod = g->mod;
+	ctx.file = d->file;
+	ctx.subst = &f->subst;
+	VType *rt = resolve_type (d->receiver.type, ctx);
+	while (rt && rt->kind == TK_PTR)
+	  rt = rt->elem;
+	plain = plain && rt && plain_type_p (rt);
+	text += "(" + type_identity (rt) + ").";
+      }
+    else if (!d->static_type.empty ())
+      {
+	plain = plain && d->static_type.find ('_') == std::string::npos;
+	text += d->static_type + "::";
+      }
+    text += d->name + "[";
+    for (auto &p : f->subst)
+      {
+	plain = plain && p.second && plain_type_p (p.second);
+	text += p.first + "=" + type_identity (p.second) + ",";
+      }
+    if (!plain || declared_symbol_p (g->mod, f->symbol))
+      f->symbol += symbol_hash (text);
+  }
   f->is_static_method = g->is_static_method;
   bool concrete = true;
   for (auto *a : targs)

@@ -116,6 +116,241 @@ key_of (VType *t)
   return buf;
 }
 
+/* ---------------------------------------------------------------------
+   Names in symbols.  The linker merges what modules generate for types and
+   for the instances of generic functions by its name, and those of the
+   official compiler are not unique: `[][3]int' and `[3][]int' are both
+   Array_int_3 in them, and Box[int] is what a struct Box_int is.  */
+
+/* Append what tells T from all other types to S.  SEEN has the structs whose
+   fields S has already.  */
+
+static void
+add_identity (VType *t, std::string &s, std::set<VType *> &seen)
+{
+  if (!t)
+    {
+      s += "void";
+      return;
+    }
+  auto list = [&] (const std::vector<VType *> &ts) {
+    for (VType *x : ts)
+      {
+	add_identity (x, s, seen);
+	s += ",";
+      }
+  };
+  switch (t->kind)
+    {
+    case TK_PTR:
+      s += "&";
+      return add_identity (t->elem, s, seen);
+    case TK_ARRAY:
+      s += "[]";
+      return add_identity (t->elem, s, seen);
+    case TK_FIXED:
+      s += "[" + std::to_string (t->len) + "]";
+      return add_identity (t->elem, s, seen);
+    case TK_MAP:
+      s += "map[";
+      add_identity (t->elem, s, seen);
+      s += "]";
+      return add_identity (t->elem2, s, seen);
+    case TK_OPTION:
+      s += "?";
+      return add_identity (t->elem, s, seen);
+    case TK_RESULT:
+      s += "!";
+      return add_identity (t->elem, s, seen);
+    case TK_CHAN:
+      s += "chan ";
+      return add_identity (t->elem, s, seen);
+    case TK_THREAD:
+      s += "thread ";
+      return add_identity (t->elem, s, seen);
+    case TK_SHARED:
+      s += "shared ";
+      return add_identity (t->elem, s, seen);
+    case TK_TUPLE:
+      s += "(";
+      list (t->elems);
+      s += ")";
+      return;
+    case TK_FN:
+      s += "fn(";
+      for (size_t i = 0; i < t->params.size (); i++)
+	{
+	  if (i < t->param_mut.size () && t->param_mut[i])
+	    s += "mut ";
+	  if (t->variadic && i + 1 == t->params.size ())
+	    s += "...";
+	  add_identity (t->params[i], s, seen);
+	  s += ",";
+	}
+      s += t->c_variadic ? "C...)" : ")";
+      return add_identity (t->ret, s, seen);
+    case TK_GENERIC:
+      s += "$" + t->name;
+      return;
+    case TK_STRUCT:
+    case TK_ENUM:
+    case TK_ALIAS:
+    case TK_SUM:
+    case TK_IFACE:
+      break;
+    default:
+      s += t->name;
+      return;
+    }
+  if (t->generic_of)
+    {
+      add_identity (t->generic_of, s, seen);
+      s += "[";
+      list (t->elems);
+      s += "]";
+      return;
+    }
+  if (t->atomic_arg)
+    {
+      s += "atomic ";
+      return add_identity (t->elem, s, seen);
+    }
+  /* A struct literal without a name is the same wherever it is.  */
+  s += (t->is_c ? std::string ("C") : t->mod && t->decl ? t->mod->path
+	: std::string ())
+       + "." + (!t->ident.empty () ? t->ident
+		: t->decl ? t->decl->name : t->cname);
+  /* Modules may declare a type of C otherwise, and what is in anonymous
+     structs and those of functions depends on where they are.  */
+  if ((!t->is_c && t->ident.empty ()) || !seen.insert (t).second)
+    return;
+  if (t->kind == TK_ALIAS)
+    {
+      s += "=";
+      return add_identity (unalias (t), s, seen);
+    }
+  if (t->kind != TK_STRUCT)
+    return;
+  resolve_struct (t);
+  s += t->st->is_union ? "|{" : t->st->is_packed ? "-{" : "{";
+  for (auto &f : t->st->fields)
+    {
+      s += f.name + " ";
+      add_identity (f.type, s, seen);
+      s += ";";
+    }
+  s += "}";
+}
+
+std::string
+type_identity (VType *t)
+{
+  std::string s;
+  std::set<VType *> seen;
+  add_identity (t, s, seen);
+  return s;
+}
+
+std::string
+symbol_hash (const std::string &text)
+{
+  unsigned HOST_WIDE_INT h = HOST_WIDE_INT_UC (14695981039346656037);
+  for (unsigned char c : text)
+    h = (h ^ c) * HOST_WIDE_INT_UC (1099511628211);
+  char buf[24];
+  /* Names of V have no period.  */
+  snprintf (buf, sizeof buf, ".h" HOST_WIDE_INT_PRINT_PADDED_HEX, h);
+  return buf;
+}
+
+bool
+plain_name_p (const std::string &name)
+{
+  if (name.empty () || !ISLOWER (name[0]) || name.back () == '_')
+    return false;
+  for (size_t i = 0; i < name.size (); i++)
+    if (name[i] == '_' ? name[i + 1] == '_'
+	: !ISLOWER (name[i]) && !ISDIGIT (name[i]))
+      return false;
+  return true;
+}
+
+/* Whether NAME starts like the name of a builtin type, or like what stands for
+   a reference or for a type argument of a name that C has.  */
+
+static bool
+starts_as_type_p (const std::string &name)
+{
+  size_t n = name.find ('_');
+  std::string w = name.substr (0, n);
+  return (n != std::string::npos && w == "v") || w == "ptr" || w == "nil"
+	 || primitive_type (w);
+}
+
+bool
+plain_module_p (Module *m)
+{
+  if (!m || m->cprefix.empty ())
+    return true;
+  size_t i = 0;
+  for (;;)
+    {
+      size_t dot = m->path.find ('.', i);
+      std::string part = m->path.substr (i, dot == std::string::npos
+					    ? dot : dot - i);
+      if (!plain_name_p (part) || (i == 0 && starts_as_type_p (part)))
+	return false;
+      if (dot == std::string::npos)
+	return true;
+      i = dot + 1;
+    }
+}
+
+bool
+plain_type_p (VType *t)
+{
+  switch (t->kind)
+    {
+    case TK_BOOL: case TK_INT: case TK_FLOAT: case TK_STRING:
+    case TK_VOIDPTR:
+      return true;
+    case TK_PTR: case TK_ARRAY:
+      return plain_type_p (t->elem);
+    case TK_MAP:
+      return plain_type_p (t->elem) && plain_type_p (t->elem2);
+    case TK_STRUCT: case TK_ENUM: case TK_ALIAS: case TK_SUM: case TK_IFACE:
+      break;
+    default:
+      return false;
+    }
+  if (t->generic_of)
+    {
+      for (VType *a : t->elems)
+	if (!plain_type_p (a))
+	  return false;
+      return plain_type_p (t->generic_of);
+    }
+  if (t->is_c || !t->ident.empty () || !t->decl || !plain_module_p (t->mod))
+    return false;
+  const std::string &n = t->decl->name;
+  for (char c : n)
+    if (!ISALNUM (c))
+      return false;
+  return !n.empty () && ISUPPER (n[0]);
+}
+
+std::string
+type_symbol (VType *t)
+{
+  std::string s;
+  for (char c : t->cname)
+    s += ISALNUM (c) || c == '_' ? c : '_';
+  /* A scalar or a declared type that has no `_' is told by its name.  */
+  bool own = plain_type_p (t) && !t->generic_of && t->kind != TK_PTR
+	     && t->kind != TK_ARRAY && t->kind != TK_MAP;
+  return own ? s : s + symbol_hash (type_identity (t));
+}
+
 VType *
 ptr_to (VType *t)
 {
