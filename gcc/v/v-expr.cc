@@ -1196,7 +1196,7 @@ may_back_iface (VType *t)
   else
     {
       for (VType *i : ifaces)
-	if (type_implements (t, i, nullptr))
+	if (type_implements (t, i, nullptr, true))
 	  {
 	    r = true;
 	    break;
@@ -1228,6 +1228,11 @@ may_back_iface (VType *t)
    interface holds a copy of where it may not be modified, as the official
    compiler accepts it (it then modifies the immutable value).  */
 static bool iface_arg_copy = false;
+
+/* Whether it is an argument that is `mut`, which the methods of the
+   interface may change even where it does not say so, as with the official
+   compiler.  */
+bool iface_mut_arg = false;
 
 static bool
 iface_refers (const Value &v, VType *ui, location_t loc)
@@ -1536,7 +1541,7 @@ elems_to_iface (VType *a, VType *iface)
   if (ui->kind == TK_SUM)
     return eu->kind != TK_SUM && sum_variant_index (ui, e) >= 0;
   if (eu->kind == TK_IFACE)
-    return true;
+    return type_implements (eu, ui);
   if (eu->kind == TK_PTR)
     {
       e = eu->elem;
@@ -1598,7 +1603,7 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 			   : unalias (v.type)->elem
 		  : v.type;
   std::string why;
-  if (!type_implements (decl_t, ui, &why))
+  if (!type_implements (decl_t, ui, &why, iface_mut_arg))
     {
       error_at (loc, "%qs does not implement interface %qs: %s",
 		decl_t->name.c_str (), iface->name.c_str (), why.c_str ());
@@ -1613,7 +1618,7 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
     {
       VType *base = unalias (decl_t);
       if (base->kind != TK_PTR && base->kind != TK_IFACE
-	  && type_implements (base, ui))
+	  && type_implements (base, ui, nullptr, iface_mut_arg))
 	decl_t = base;
     }
   tree obj;
@@ -2713,6 +2718,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    error_at (loc, "%qs does not implement interface %qs without a "
 		      "cast, %<%s(...)%>", v.type->name.c_str (),
 		      to->name.c_str (), to->name.c_str ());
+	    return error_value ();
+	  }
+	/* As with the official compiler, an interface is another one only
+	   where it declares all that the other does.  */
+	VType *fi = f->kind == TK_PTR && f->elem ? unalias (f->elem) : f;
+	std::string why;
+	if (fi->kind == TK_IFACE && fi != t && !type_implements (fi, t, &why))
+	  {
+	    error_at (loc, "%qs does not implement interface %qs: %s",
+		      v.type->name.c_str (), to->name.c_str (), why.c_str ());
 	    return error_value ();
 	  }
 	/* An immutable argument is held as a copy (see iface_refers).  */
@@ -8488,7 +8503,21 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
     case TK_SUM:
       return to_sum (fc, v, to, loc);
     case TK_IFACE:
-      return to_iface (fc, v, to, loc);
+      {
+	/* As with the official compiler, a cast makes an interface only one
+	   that it embeds, but in a generic function; `as` looks at what it
+	   holds.  */
+	VType *fi = uf->kind == TK_PTR && uf->elem ? unalias (uf->elem) : uf;
+	if (fi->kind == TK_IFACE && fi != ut && fc.subst.empty ()
+	    && !iface_embeds_p (fi, ut))
+	  {
+	    error_at (loc, "cannot implement interface %qs with a different "
+		      "interface %qs; use %<as %s%>", to->name.c_str (),
+		      fi->name.c_str (), to->name.c_str ());
+	    return error_value ();
+	  }
+	return to_iface (fc, v, to, loc);
+      }
     case TK_OPTION:
     case TK_RESULT:
       /* ?&T(o) of an option O of T: an option of a reference to a copy of

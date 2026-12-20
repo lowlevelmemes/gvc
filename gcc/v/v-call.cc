@@ -1712,7 +1712,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		  vec_safe_push (av, tv.t);
 		  continue;
 		}
+	      iface_mut_arg = true;
 	      tv = convert_to (fc, tv, pt, a->loc, "argument");
+	      iface_mut_arg = false;
 	      if (!tv.ok ())
 		{
 		  ok = false;
@@ -1803,7 +1805,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		  if (vu->kind != TK_IFACE && vu->kind != TK_PTR
 		      && vu->kind != TK_VOIDPTR)
 		    v = Value (addr_of (fc, v), ptr_to (v.type));
+		  iface_mut_arg = true;
 		  Value c = convert_to (fc, v, pt, a->loc, "argument");
+		  iface_mut_arg = false;
 		  if (!c.ok ())
 		    {
 		      ok = false;

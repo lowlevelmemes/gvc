@@ -126,7 +126,8 @@ field_entry_type ()
     t = build_record ("__v_field_entry",
 		      { { "name", gcc_string_type () },
 			{ "offset", v_int_type () },
-			{ "sig", ptr_type_node } });
+			{ "sig", ptr_type_node },
+			{ "flags", v_int_type () } });
   return t;
 }
 
@@ -484,7 +485,7 @@ method_entry (const std::string &name, tree fn, tree sig, int flags)
 /* And one of its fields.  */
 
 static tree
-field_entry (const std::string &name, tree offset, tree sig)
+field_entry (const std::string &name, tree offset, tree sig, int flags)
 {
   tree t = field_entry_type ();
   tree f = TYPE_FIELDS (t);
@@ -494,6 +495,8 @@ field_entry (const std::string &name, tree offset, tree sig)
   CONSTRUCTOR_APPEND_ELT (ee, f, offset);
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ee, f, sig);
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, isize_cst (flags));
   return build_constructor (t, ee);
 }
 
@@ -530,7 +533,7 @@ typeinfo_decl (VType *t)
 	    {
 	      const IfaceMethod &im = u->iface->methods[i];
 	      int flags = (im.is_mut && !flag_v_issue_compatible ? 1 : 0)
-			  | (im.is_unsafe ? 2 : 0);
+			  | (im.is_unsafe ? 2 : 0) | (im.is_mut ? 4 : 0);
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 				      method_entry (im.name, null_pointer_node,
 						    method_sig (im.params,
@@ -554,7 +557,8 @@ typeinfo_decl (VType *t)
 	      const FieldInfo &fi = u->iface->fields[i];
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 				      field_entry (fi.name, isize_cst (0),
-						   field_sig (fi.type)));
+						   field_sig (fi.type),
+						   fi.is_mut));
 	    }
 	  tree arr = comdat_var (name + "_fields", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -568,6 +572,10 @@ typeinfo_decl (VType *t)
       std::vector<std::pair<FnInfo *, std::vector<std::string> > > ms;
       std::set<std::string> seen;
       collect_methods (t, ms, seen, std::vector<std::string> ());
+      /* Those that take a shared value are no methods of an interface.  */
+      for (size_t i = ms.size (); i-- > 0;)
+	if (takes_shared_p (ms[i].first->decl))
+	  ms.erase (ms.begin () + i);
       if (!ms.empty ())
 	{
 	  tree at = build_array_type_nelts (method_entry_type (), ms.size ());
@@ -579,7 +587,8 @@ typeinfo_decl (VType *t)
 	      FnDecl *fd = f->decl ? f->decl
 			   : f->generic_of ? f->generic_of->decl : nullptr;
 	      int flags = (f->recv_mut || f->recv_ptr ? 1 : 0)
-			  | (fd && find_attr (fd->attrs, "unsafe") ? 2 : 0);
+			  | (fd && find_attr (fd->attrs, "unsafe") ? 2 : 0)
+			  | (f->recv_mut ? 4 : 0);
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 				      method_entry (f->name,
 						    fold_convert
@@ -617,7 +626,8 @@ typeinfo_decl (VType *t)
 						     (PLUS_EXPR, base,
 						      byte_position
 							(fi.field))),
-				     field_sig (fi.type)));
+				     field_sig (fi.type),
+				     fi.is_mut || fi.is_global));
 		for (auto &fi : st->st->fields)
 		  {
 		    VType *et = unalias (fi.type);

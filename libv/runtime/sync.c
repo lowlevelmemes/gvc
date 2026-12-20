@@ -167,7 +167,7 @@ find_method (const v_typeinfo *t, const v_method_entry *m)
 	const v_method_entry *f = &t->methods[i];
 	if (!same_sig (f->sig, m->sig)
 	    || ((m->flags & V_METHOD_MUT) && !(f->flags & V_METHOD_MUT))
-	    || ((f->flags & V_METHOD_UNSAFE) && !(m->flags & V_METHOD_UNSAFE)))
+	    || (f->flags & ~m->flags & (V_METHOD_UNSAFE | V_METHOD_CHANGES)))
 	  return 0;
 	return f;
       }
@@ -181,7 +181,9 @@ find_field (const v_typeinfo *t, const v_field_entry *f)
 {
   for (v_int i = 0; i < t->nfields; i++)
     if (__v_string_eq (t->fields[i].name, f->name))
-      return same_sig (t->fields[i].sig, f->sig) ? &t->fields[i] : 0;
+      return same_sig (t->fields[i].sig, f->sig)
+	     && !(f->flags & ~t->fields[i].flags & V_FIELD_MUT)
+	     ? &t->fields[i] : 0;
   return 0;
 }
 

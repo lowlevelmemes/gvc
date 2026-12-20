@@ -82,17 +82,24 @@ typedef struct v_method_entry
 } v_method_entry;
 
 /* The flags of a method: in a type, that its receiver is `mut` or a reference,
-   and that it is @[unsafe]; in an interface, that it needs such a receiver,
-   and that it may be @[unsafe].  */
+   that it is @[unsafe], and that its receiver is `mut`; in an interface, that
+   it needs such a receiver, that it may be @[unsafe], and that it may change
+   the value.  */
 #define V_METHOD_MUT 1
 #define V_METHOD_UNSAFE 2
+#define V_METHOD_CHANGES 4
 
 typedef struct v_field_entry
 {
   v_string name;
   v_int offset;
   const char *sig;
+  v_int flags;
 } v_field_entry;
+
+/* The flag of a field: that it is mutable, and in an interface, that it has to
+   be.  */
+#define V_FIELD_MUT 1
 
 typedef struct v_typeinfo
 {

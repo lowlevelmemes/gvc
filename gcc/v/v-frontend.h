@@ -498,7 +498,11 @@ int enum_value_index (VType *t, const std::string &name);
 std::string symbol_part (const std::string &name);
 /* NAME without its `@', if it has one.  */
 std::string plain_name (const std::string &name);
-bool type_implements (VType *t, VType *iface, std::string *why = nullptr);
+/* MUT_ARG: for an argument that is `mut`.  */
+bool type_implements (VType *t, VType *iface, std::string *why = nullptr,
+		      bool mut_arg = false);
+bool iface_embeds_p (VType *t, VType *iface, int depth = 0);
+bool takes_shared_p (const FnDecl *fd);
 
 /* v-lower.cc: code generation.  */
 tree get_fn_decl (FnInfo *f);

@@ -415,8 +415,9 @@ type_matches (VType *t, TypeRef *tr, FnCtx &fc)
   if (unalias (want)->kind == TK_FN && unalias (want) == unalias (t))
     return true;
   /* Interfaces: implementation check.  */
-  if (unalias (want)->kind == TK_IFACE && unalias (t)->kind != TK_IFACE)
-    return type_implements (t, unalias (want));
+  if (unalias (want)->kind == TK_IFACE)
+    return type_implements (unalias (t)->kind == TK_IFACE ? unalias (t) : t,
+			    unalias (want));
   if (unalias (want)->kind == TK_SUM)
     return sum_variant_index (unalias (want), t) >= 0;
   return false;

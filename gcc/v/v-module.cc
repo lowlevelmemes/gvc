@@ -3671,6 +3671,10 @@ add_iface_members (VType *t, InterfaceDecl *id, TypeCtx &ctx)
       for (auto &p : md->sig.params)
 	{
 	  VType *pt = resolve_type (p.type, mctx);
+	  /* The official compiler does not know the syntax here.  */
+	  if (p.is_shared)
+	    error_at (p.loc, "a method of an interface cannot take a "
+		      "%<shared%> argument");
 	  if (p.is_variadic)
 	    {
 	      im.variadic = true;
@@ -4491,6 +4495,19 @@ builtin_field_type (VType *t, const std::string &name)
   return nullptr;
 }
 
+/* Whether the method FD has a shared receiver or takes a shared argument.  */
+
+bool
+takes_shared_p (const FnDecl *fd)
+{
+  if (fd->receiver.is_shared)
+    return true;
+  for (auto &p : fd->sig.params)
+    if (p.is_shared)
+      return true;
+  return false;
+}
+
 /* Whether T is a generic interface without its type arguments, which, as
    with the official compiler, may be that of the values of maps and arrays,
    of results and of the variants of sums only, after reporting it at LOC.  */
@@ -4508,30 +4525,120 @@ refuse_bare_iface (VType *t, location_t loc)
   return true;
 }
 
+/* Whether the interface T embeds the interface IFACE, itself or through
+   those that it embeds.  */
+
 bool
-type_implements (VType *t, VType *iface, std::string *why)
+iface_embeds_p (VType *t, VType *iface, int depth)
+{
+  resolve_iface (t);
+  if (depth < 100)
+    for (VType *e : t->iface->embeds)
+      if (unalias (e) == iface || iface_embeds_p (unalias (e), iface, depth + 1))
+	return true;
+  return false;
+}
+
+/* Whether the parameters PS of a method, passed by reference where MUTS says
+   so, are those of the method M of an interface.  */
+
+static bool
+same_params (const std::vector<VType *> &ps, const std::vector<bool> &muts,
+	     const IfaceMethod &m)
+{
+  for (size_t i = 0; i < m.params.size (); i++)
+    {
+      bool a = i < muts.size () && muts[i];
+      bool b = i < m.param_mut.size () && m.param_mut[i];
+      /* A `mut` one refers to the argument, which another one is.  */
+      if (a != b)
+	return false;
+      if (!same_type (ps[i], m.params[i])
+	  && m.params[i]->kind != TK_GENERIC
+	  /* As with the official compiler, a parameter may be of an
+	     interface that implements the interface of the method's,
+	     which method tables then convert arguments to.  */
+	  && !(!a && unalias (ps[i])->kind == TK_IFACE
+	       && unalias (m.params[i])->kind == TK_IFACE
+	       && type_implements (ps[i], m.params[i])))
+	return false;
+    }
+  return true;
+}
+
+/* Whether the interface T declares all that the interface IFACE does, alike,
+   as with the official compiler.  */
+
+static bool
+iface_implements (VType *t, VType *iface, std::string *why)
+{
+  /* Two interfaces whose methods take values of themselves ask about each
+     other again, which proves nothing.  */
+  static std::set<std::pair<VType *, VType *> > asked;
+  resolve_iface (t);
+  if (t == iface)
+    return true;
+  std::pair<VType *, VType *> key (t, iface);
+  if (!asked.insert (key).second)
+    return false;
+  std::string wrong;
+  for (auto &m : iface->iface->methods)
+    {
+      const IfaceMethod *n = nullptr;
+      for (auto &x : t->iface->methods)
+	if (x.name == m.name)
+	  n = &x;
+      if (!n)
+	wrong = "missing method `" + m.name + "`";
+      else if (n->is_unsafe && !m.is_unsafe)
+	wrong = "method `" + m.name + "` is @[unsafe], but that of the "
+		"interface is not";
+      else if (n->is_mut && !m.is_mut)
+	wrong = "method `" + m.name + "` may change the value, but that of "
+		"the interface is not in its `mut:` section";
+      /* The official compiler does not mind.  */
+      else if (m.is_mut && !n->is_mut && !flag_v_issue_compatible)
+	wrong = "method `" + m.name + "` is not in a `mut:` section";
+      else if (n->params.size () != m.params.size ())
+	wrong = "method `" + m.name + "` has a different number of "
+		"parameters";
+      else if (!same_params (n->params, n->param_mut, m))
+	wrong = "method `" + m.name + "` has different parameter types";
+      else if (!same_type (n->ret, m.ret) && m.ret->kind != TK_GENERIC)
+	wrong = "method `" + m.name + "` has a different return type";
+      if (!wrong.empty ())
+	break;
+    }
+  if (wrong.empty ())
+    for (auto &f : iface->iface->fields)
+      {
+	const FieldInfo *g = nullptr;
+	for (auto &x : t->iface->fields)
+	  if (x.name == f.name)
+	    g = &x;
+	if (!g || !same_type (g->type, f.type))
+	  wrong = "missing field `" + f.name + "`";
+	/* Nor this, which makes a field that may only be read one that may
+	   be written.  */
+	else if (f.is_mut && !g->is_mut && !flag_v_issue_compatible)
+	  wrong = "field `" + f.name + "` is not in a `mut:` section";
+	if (!wrong.empty ())
+	  break;
+      }
+  asked.erase (key);
+  if (why && !wrong.empty ())
+    *why = wrong;
+  return wrong.empty ();
+}
+
+bool
+type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 {
   resolve_iface (iface);
   if (t->kind == TK_PTR)
     t = t->elem;
   if (t->kind == TK_IFACE)
-    {
-      resolve_iface (t);
-      for (auto &m : iface->iface->methods)
-	{
-	  bool found = false;
-	  for (auto &n : t->iface->methods)
-	    if (n.name == m.name)
-	      found = true;
-	  if (!found)
-	    {
-	      if (why)
-		*why = "missing method `" + m.name + "`";
-	      return false;
-	    }
-	}
-      return true;
-    }
+    return iface_implements (t, iface, why);
   for (auto &m : iface->iface->methods)
     {
       FnInfo *f = find_method (t, m.name, nullptr);
@@ -4561,6 +4668,23 @@ type_implements (VType *t, VType *iface, std::string *why)
 		   "interface is not";
 	  return false;
 	}
+      /* Nor has an interface a value that is shared to give.  */
+      if (fd && takes_shared_p (fd))
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` takes a `shared` value";
+	  return false;
+	}
+      /* As with the official compiler, a method that may change its receiver
+	 is none of an interface that does not say so, but for an argument
+	 that is `mut`.  */
+      if (fd && fd->receiver.is_mut && !m.is_mut && !mut_arg)
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` has a `mut` receiver, but that of "
+		   "the interface is not in its `mut:` section";
+	  return false;
+	}
       if (f->is_generic && f->generic_params.size () > 0 && !f->generic_of)
 	continue;
       resolve_fn (f);
@@ -4571,22 +4695,12 @@ type_implements (VType *t, VType *iface, std::string *why)
 		   "parameters";
 	  return false;
 	}
-      for (size_t i = 0; i < m.params.size (); i++)
-	if (!same_type (f->params[i], m.params[i])
-	    && m.params[i]->kind != TK_GENERIC
-	    /* As with the official compiler, a parameter may be of an
-	       interface that implements the interface of the method's,
-	       which method tables then convert arguments to.  */
-	    && !(i < f->param_mut.size () && !f->param_mut[i]
-		 && !m.param_mut[i]
-		 && unalias (f->params[i])->kind == TK_IFACE
-		 && unalias (m.params[i])->kind == TK_IFACE
-		 && type_implements (f->params[i], m.params[i])))
-	  {
-	    if (why)
-	      *why = "method `" + m.name + "` has different parameter types";
-	    return false;
-	  }
+      if (!same_params (f->params, f->param_mut, m))
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` has different parameter types";
+	  return false;
+	}
       /* As with the official compiler, the result of a method of a generic
 	 interface without its type arguments is not any type.  */
       if (!same_type (f->ret, m.ret)
@@ -4614,7 +4728,7 @@ type_implements (VType *t, VType *iface, std::string *why)
     u = unalias (u->elem);
   for (auto &fi : iface->iface->fields)
     {
-      bool found = false;
+      bool found = false, changes = true;
       /* Not the fields of the `mut:' section, through which an array could
 	 be made longer than its elements.  */
       if (VType *ft = fi.is_mut ? nullptr : builtin_field_type (t, fi.name))
@@ -4628,7 +4742,10 @@ type_implements (VType *t, VType *iface, std::string *why)
 	    for (auto &f : s->st->fields)
 	      {
 		if (f.name == fi.name && same_type (f.type, fi.type))
-		  return true;
+		  {
+		    changes = f.is_mut || f.is_global;
+		    return true;
+		  }
 		if (f.is_embed && unalias (f.type)->kind == TK_STRUCT
 		    && has (unalias (f.type)))
 		  return true;
@@ -4641,6 +4758,14 @@ type_implements (VType *t, VType *iface, std::string *why)
 	{
 	  if (why)
 	    *why = "missing field `" + fi.name + "`";
+	  return false;
+	}
+      /* As with the official compiler, what the interface may change is
+	 mutable.  */
+      if (fi.is_mut && !changes)
+	{
+	  if (why)
+	    *why = "field `" + fi.name + "` must be mutable";
 	  return false;
 	}
     }
