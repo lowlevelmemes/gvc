@@ -4247,11 +4247,14 @@ find_method_as (VType *t, const std::string &name, VType **found_on,
 	}
       break;
     }
-  /* Embedded structs, also of what an alias of a reference refers to.  */
+  /* Embedded structs, also of what an alias of a reference refers to; but
+     not for operators: as with the official compiler, those of an embedded
+     struct do not compare or add the structs that embed it.  */
   VType *u = unalias (t);
   if (u && u->kind == TK_PTR)
     u = unalias (u->elem);
-  if (u && u->kind == TK_STRUCT)
+  bool is_operator = !name.empty () && !ISIDST (name[0]) && name[0] != '@';
+  if (u && u->kind == TK_STRUCT && !is_operator)
     {
       resolve_struct (u);
       for (auto &fi : u->st->fields)
@@ -4299,6 +4302,17 @@ find_method (VType *t, const std::string &name, VType **found_on,
      without the `@` that it may be declared with.  */
   return find_method_as (t, name[0] == '@' ? name.substr (1) : "@" + name,
 			 found_on, embed_path);
+}
+
+/* The method `next` of T itself, which makes it something to loop over: as
+   with the official compiler, not that of a struct embedded in it.  */
+
+FnInfo *
+own_next (VType *t)
+{
+  std::vector<std::string> embeds;
+  FnInfo *f = find_method (t, "next", nullptr, &embeds);
+  return embeds.empty () ? f : nullptr;
 }
 
 ConstInfo *
@@ -4593,7 +4607,7 @@ const_int_value (Expr *e, const TypeCtx &ctx, bool *ok)
 /* ---------------------------------------------------------------------
    Interface satisfaction.  */
 
-static bool
+bool
 same_type (VType *a, VType *b)
 {
   if (a == b || unalias (a) == unalias (b))

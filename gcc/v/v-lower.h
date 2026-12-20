@@ -644,6 +644,7 @@ Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
 const std::vector<VType *> &sum_variants (VType *t);
+bool number_widens (VType *f, VType *t);
 bool union_read_ok (FnCtx &fc, Value &m, location_t loc,
 		    Upstream upstream = Upstream::none);
 Value field_access (FnCtx &fc, Value obj, const std::string &name,

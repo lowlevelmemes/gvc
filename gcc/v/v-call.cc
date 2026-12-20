@@ -4270,8 +4270,14 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 			     : Value (build_empty_stmt (loc), bt.void_);
 	    }
 	}
-      FnInfo *m = c_receiver_method (find_method (rt0, mname, nullptr),
+      std::vector<std::string> embeds;
+      FnInfo *m = c_receiver_method (find_method (rt0, mname, nullptr,
+						  &embeds),
 				     unalias (recv.type)->kind == TK_PTR);
+      /* As with the official compiler, x.str () is that of X, not of a struct
+	 embedded in it.  */
+      if (mname == "str" && e->args.empty () && !embeds.empty ())
+	m = nullptr;
       /* As with the official compiler, a value narrowed to a variant of a
 	 sum that has no such method has that of the sum, which takes the
 	 sum.  Not so for interfaces, as V's documentation has it.  */

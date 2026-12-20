@@ -7443,8 +7443,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
     }
   if (s->val_mut && fc.unsafe_depth == 0 && !fc.discard
       && (ct->kind == TK_ARRAY || ct->kind == TK_FIXED || ct->kind == TK_MAP
-	  || ct->kind == TK_STRING || !find_method (coll.type, "next",
-						    nullptr)))
+	  || ct->kind == TK_STRING || !own_next (coll.type)))
     {
       /* The official compiler checks neither constants nor the immutable
 	 fields of mutable structs.  */
@@ -7677,7 +7676,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
     }
   /* Custom iterators: a type with a `next() ?T` method, an interface
      that declares one included.  */
-  FnInfo *next = find_method (coll.type, "next", nullptr);
+  FnInfo *next = own_next (coll.type);
   const IfaceMethod *inext = nullptr;
   if (!next && ct->kind == TK_IFACE)
     {

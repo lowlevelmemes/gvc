@@ -5359,6 +5359,42 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     for (size_t k = 0; k < fields.size (); k++)
       place (k);
   }
+  /* The field of the struct that the literal updates that gives the field F:
+     of another struct than T, one of the same name and type, or of another
+     type of number.  */
+  auto in_base = [&] (const FieldInfo &f) -> const FieldInfo * {
+    if (!base || !base_st)
+      return base ? &f : nullptr;
+    for (auto &bf : base_st->st->fields)
+      if (bf.name == f.name
+	  && (same_type (bf.type, f.type)
+	      || unalias (bf.type) == unalias (f.type)
+	      || (is_numeric (unalias (bf.type))
+		  && is_numeric (unalias (f.type)))))
+	return &bf;
+    return nullptr;
+  };
+  /* Whether GIVEN has each field of the embedded struct S, which then needs
+     no value of its own.  */
+  std::function<bool (VType *, const std::vector<std::pair<std::string,
+							    Expr *> > &)>
+    all_given = [&] (VType *s, const std::vector<std::pair<std::string,
+							   Expr *> > &given_) {
+      if (s->kind == TK_PTR && s->elem)
+	s = unalias (s->elem);
+      if (s->kind != TK_STRUCT)
+	return false;
+      resolve_struct (s);
+      for (auto &g : s->st->fields)
+	{
+	  bool has = false;
+	  for (auto &p : given_)
+	    has |= p.first == g.name;
+	  if (!has && !(g.is_embed && all_given (unalias (g.type), given_)))
+	    return false;
+	}
+      return true;
+    };
   /* The members of a union that get their default values after the ones
      that the literal gives.  */
   vec<constructor_elt, va_gc> *late = NULL;
@@ -5451,11 +5487,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	      v = convert_to (fc, v, f.type, it->second->loc, "field value");
 	    }
 	}
-      else if (promoted.count (f.name) && f.def)
+      else if (promoted.count (f.name) && (f.def || in_base (f)))
 	{
-	  /* The default of the embedded struct, of which the literal gives
-	     some fields, as with the official compiler.  */
-	  Value d = lower_field_default (fc, f, u);
+	  /* The embedded struct of what the literal updates, or its default,
+	     of which the literal gives some fields, as with the official
+	     compiler.  */
+	  Value d = in_base (f) ? Value (build3 (COMPONENT_REF,
+						 TREE_TYPE (in_base (f)->field),
+						 base, in_base (f)->field,
+						 NULL_TREE), f.type)
+		    : lower_field_default (fc, f, u);
 	  if (d.ok () && d.t)
 	    {
 	      tree tmp = fc.tmp (TREE_TYPE (d.t));
@@ -5503,7 +5544,8 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  else
 	    v = d;
 	}
-      else if (promoted.count (f.name))
+      else if (promoted.count (f.name)
+	       && (!base_st || all_given (unalias (f.type), promoted[f.name])))
 	{
 	  /* Build the embedded struct from promoted field values.  */
 	  Expr *sub = new_expr (E_STRUCT_INIT, e->loc);
@@ -5527,25 +5569,36 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       else if (base && !base_st)
 	v = Value (build3 (COMPONENT_REF, TREE_TYPE (f.field), base, f.field,
 			   NULL_TREE), f.type);
-      else if (base_st && [&] () {
-		 for (auto &bf : base_st->st->fields)
-		   if (bf.name == f.name)
-		     return true;
-		 return false;
-	       } ())
+      else if (const FieldInfo *bf = base_st ? in_base (f) : nullptr)
 	{
-	  for (auto &bf : base_st->st->fields)
-	    if (bf.name == f.name)
-	      {
-		Value bv (build3 (COMPONENT_REF, TREE_TYPE (bf.field), base,
-				  bf.field, NULL_TREE), bf.type);
-		bv.through_union = base_st->st->is_union && !base_st->is_c;
-		if (union_read_ok (fc, bv, e->c->loc))
-		  v = convert_to (fc, bv, f.type, e->c->loc, "struct update");
-		else
-		  v = error_value ();
-		break;
-	      }
+	  Value bv (build3 (COMPONENT_REF, TREE_TYPE (bf->field), base,
+			    bf->field, NULL_TREE), bf->type);
+	  bv.through_union = base_st->st->is_union && !base_st->is_c;
+	  if (!union_read_ok (fc, bv, e->c->loc)
+	      || !check_visible_field (fc, base_st, bf->name, e->c->loc))
+	    v = error_value ();
+	  else
+	    {
+	      /* The official compiler takes any number for another, and gives
+		 the field garbage.  */
+	      if (!number_widens (bv.type, f.type) && !fc.discard
+		  && stricter_rule (e->c->loc, Upstream::none, "cannot use "
+				    "%qs as %qs in struct update",
+				    bv.type->name.c_str (),
+				    f.type->name.c_str ()))
+		v = error_value ();
+	      else
+		v = convert_to (fc, bv, f.type, e->c->loc, "struct update");
+	    }
+	}
+      else if (base_st && !u->st->is_union)
+	{
+	  /* As V's documentation has it, a default value does not stand for
+	     what the other struct lacks.  */
+	  if (!fc.discard)
+	    error_at (e->c->loc, "struct %qs is not compatible with struct "
+		      "%qs", base_st->name.c_str (), t->name.c_str ());
+	  return error_value ();
 	}
       else
 	{

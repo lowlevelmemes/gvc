@@ -2014,6 +2014,21 @@ int_argument_promotes (VType *f, VType *t)
   return int_implicitly_widens (f, t);
 }
 
+/* Whether a number of type F is one of type T with the same value, where both
+   are types of numbers.  */
+
+bool
+number_widens (VType *f, VType *t)
+{
+  f = unalias (f);
+  t = unalias (t);
+  if (f == t || !is_numeric (f) || !is_numeric (t))
+    return true;
+  if (f->kind == TK_INT && t->kind == TK_INT)
+    return int_argument_promotes (f, t);
+  return t->kind == TK_FLOAT && (f->kind == TK_INT || f->bits <= t->bits);
+}
+
 /* Whether the fixed array type F (or a reference to one) can be passed
    to a reference to the array type A, by borrowing its elements.  */
 
