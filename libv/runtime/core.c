@@ -169,14 +169,31 @@ unlock_exec (void)
    Thunks come in code areas of CLOSURE_AREA bytes of identical copies,
    which are written once and then made read-only and executable; each
    thunk finds its function and environment at its own offset in the data
-   area of CLOSURE_AREA bytes just below its code area.  So no memory is
-   writable and executable at once, as W^X systems such as OpenBSD
-   demand.  CLOSURE_AREA is a multiple of every page size.  */
+   area of CLOSURE_AREA bytes that belongs to its code area.  So no memory
+   is writable and executable at once, as W^X systems such as OpenBSD
+   demand.  CLOSURE_AREA is a multiple of every page size.
+
+   A region has some data areas and then as many code areas, so that the
+   distance between the two of a thunk is the same in all of it.  The
+   regions of hosted programs grow, up to what that distance may be, as
+   each is a root set of the collector, which takes a limited number of
+   them.  */
 
 #define CLOSURE_AREA 65536
 #define CLOSURE_SLOT 32
+#ifdef LIBV_CORE
+#define CLOSURE_MAX_AREAS 1
+#elif defined __aarch64__
+#define CLOSURE_MAX_AREAS 8
+#else
+#define CLOSURE_MAX_AREAS 1024
+#endif
 
 static uint8_t *thunk_next, *thunk_end;
+/* The code areas of the region that were not used yet, and the distance
+   from the data of a thunk to its code.  */
+static uint8_t *area_next;
+static size_t areas_left, thunk_distance;
 
 #ifdef __aarch64__
 /* LDR Xt, <PC + OFFSET>.  */
@@ -188,20 +205,21 @@ ldr_literal (unsigned rt, int32_t offset)
 #endif
 
 static void
-fill_thunks (uint8_t *code)
+fill_thunks (uint8_t *code, int32_t distance)
 {
   for (size_t off = 0; off < CLOSURE_AREA; off += CLOSURE_SLOT)
     {
       uint8_t *t = code + off;
 #ifdef __x86_64__
       /* endbr64; mov r10, [rip - AREA + 8 - 11]; jmp [rip - AREA - 17]
-	 (each relative to the end of its instruction).  */
+	 (each relative to the end of its instruction), where AREA is
+	 DISTANCE.  */
       static const uint8_t insns[17] = {
 	0xf3, 0x0f, 0x1e, 0xfa, 0x4c, 0x8b, 0x15, 0, 0, 0, 0, 0xff, 0x25,
 	0, 0, 0, 0
       };
-      int32_t env_disp = -CLOSURE_AREA + 8 - 11;
-      int32_t fn_disp = -CLOSURE_AREA - 17;
+      int32_t env_disp = -distance + 8 - 11;
+      int32_t fn_disp = -distance - 17;
       __builtin_memcpy (t, insns, sizeof insns);
       __builtin_memcpy (t + 7, &env_disp, 4);
       __builtin_memcpy (t + 13, &fn_disp, 4);
@@ -210,8 +228,8 @@ fill_thunks (uint8_t *code)
       /* bti c; ldr x18, env; ldr x16, fn; br x16; brk #0 ...  */
       uint32_t insns[CLOSURE_SLOT / 4];
       insns[0] = 0xd503245fu;
-      insns[1] = ldr_literal (18, -CLOSURE_AREA + 8 - 4);
-      insns[2] = ldr_literal (16, -CLOSURE_AREA - 8);
+      insns[1] = ldr_literal (18, -distance + 8 - 4);
+      insns[2] = ldr_literal (16, -distance - 8);
       insns[3] = 0xd61f0200u;
       for (size_t i = 4; i < CLOSURE_SLOT / 4; i++)
 	insns[i] = 0xd4200000u;
@@ -231,14 +249,34 @@ __v_closure_new (void *fn, void *env)
       if (!__v_glue_alloc_exec)
 	err = "closures need the __v_glue_alloc_exec glue function";
 #endif
-      uint8_t *data = err ? NULL
-			  : (uint8_t *) __v_glue_alloc_exec (2 * CLOSURE_AREA);
-      if (!data && !err)
-	err = "cannot allocate memory for closures";
+      if (!err && areas_left == 0)
+	{
+	  size_t n = thunk_distance / CLOSURE_AREA * 2;
+	  n = n < 1 ? 1 : n > CLOSURE_MAX_AREAS ? CLOSURE_MAX_AREAS : n;
+	  uint8_t *data = (uint8_t *) __v_glue_alloc_exec (2 * n
+							   * CLOSURE_AREA);
+	  if (!data && n > 1)
+	    {
+	      n = 1;
+	      data = (uint8_t *) __v_glue_alloc_exec (2 * CLOSURE_AREA);
+	    }
+	  if (data)
+	    {
+	      areas_left = n;
+	      thunk_distance = n * CLOSURE_AREA;
+	      area_next = data + thunk_distance;
+	      if (__v_gc_add_roots)
+		__v_gc_add_roots (data, area_next);
+	    }
+	  else
+	    err = "cannot allocate memory for closures";
+	}
       if (!err)
 	{
-	  uint8_t *code = data + CLOSURE_AREA;
-	  fill_thunks (code);
+	  uint8_t *code = area_next;
+	  area_next += CLOSURE_AREA;
+	  areas_left--;
+	  fill_thunks (code, (int32_t) thunk_distance);
 	  __builtin___clear_cache ((char *) code,
 				   (char *) code + CLOSURE_AREA);
 #ifdef LIBV_CORE
@@ -246,8 +284,6 @@ __v_closure_new (void *fn, void *env)
 #endif
 	    if (__v_glue_protect_exec (code, CLOSURE_AREA) != 0)
 	      err = "cannot make the code of closures executable";
-	  if (__v_gc_add_roots)
-	    __v_gc_add_roots (data, code);
 	  thunk_next = code;
 	  thunk_end = code + CLOSURE_AREA;
 	}
@@ -260,7 +296,7 @@ __v_closure_new (void *fn, void *env)
     }
   uint8_t *t = thunk_next;
   thunk_next += CLOSURE_SLOT;
-  void **slot = (void **) (t - CLOSURE_AREA);
+  void **slot = (void **) (t - thunk_distance);
   slot[0] = fn;
   slot[1] = env;
   unlock_exec ();
@@ -281,7 +317,14 @@ __v_closure_alloc (v_int size)
   lock_exec ();
   if (exec_left < sz)
     {
-      size_t chunk = 64 * 1024;
+      /* Larger ones each time, for the collector, as above.  */
+      static size_t chunk = 32 * 1024;
+#ifdef LIBV_CORE
+      chunk = 64 * 1024;
+#else
+      if (chunk < 64 * 1024 * 1024)
+	chunk *= 2;
+#endif
       if (chunk < sz)
 	chunk = sz;
 #ifdef LIBV_CORE

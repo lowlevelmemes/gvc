@@ -1,35 +1,41 @@
 // { dg-do run }
-// Many closures, more than one block of their code holds, whose
-// environments the garbage collector must keep alive.
+// { dg-output-file "closure-many-1.out" }
+// The memory of closures comes in regions that grow: each closure finds its
+// own function and variables in all of them, also after collections.
 
-fn make(i int) fn (int) string {
-	s := 'value ${i}'
-	return fn [s, i] (x int) string {
-		return '${s}+${x}=${i + x}'
-	}
+struct Item {
+	n int
+	s string
+}
+
+fn item(n int) Item {
+	return Item{n, n.str()}
 }
 
 fn main() {
-	mut fs := []fn (int) string{}
-	for i in 0 .. 5000 {
-		fs << make(i)
-	}
-	// Garbage, and collections, that would free unreachable environments.
-	for round in 0 .. 20 {
-		mut junk := []string{}
-		for j in 0 .. 2000 {
-			junk << 'junk ${round} ${j}'
+	mut fs := []fn (int) int{}
+	for i in 0 .. 60000 {
+		x := item(i)
+		if i % 2 == 0 {
+			fs << fn [x] (k int) int {
+				return if x.s == x.n.str() { x.n + k } else { -1 }
+			}
+		} else {
+			fs << fn [x, i] (k int) int {
+				return if x.s == i.str() { i * k } else { -1 }
+			}
 		}
-		gc_collect()
+		if i % 20000 == 0 {
+			gc_collect()
+		}
 	}
+	gc_collect()
 	mut bad := 0
 	for i, f in fs {
-		if f(1) != 'value ${i}+1=${i + 1}' {
+		want := if i % 2 == 0 { i + 3 } else { i * 3 }
+		if f(3) != want {
 			bad++
 		}
 	}
 	println('${fs.len} closures, ${bad} wrong')
-	println(fs[4999](7))
 }
-
-// { dg-output-file "closure-many-1.out" }
