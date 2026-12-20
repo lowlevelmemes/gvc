@@ -2281,6 +2281,15 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 {
   if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
     return;
+  /* V's documentation names free, strlen and strncmp, which the official
+     compiler accepts anywhere.  */
+  if (f->is_c && c_memory_function_p (f->name))
+    {
+      stricter_rule (loc, Upstream::none, "%<C.%s%> must be called from an "
+		     "%<unsafe%> block, as nothing checks the memory that it "
+		     "accesses", f->name.c_str ());
+      return;
+    }
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
   const Attr *ua = d ? find_attr (d->attrs, "unsafe") : nullptr;

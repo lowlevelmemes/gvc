@@ -23,5 +23,5 @@ fn main() {
 	m := Msg{}
 	take(m) // { dg-warning "automatic .Msg. referencing into .voidptr. is deprecated" }
 	x := 1
-	_ = C.memcmp(x, x, 8) // { dg-error "cannot use" }
+	_ = unsafe { C.memcmp(x, x, 8) } // { dg-error "cannot use" }
 }
