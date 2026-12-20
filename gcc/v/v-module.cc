@@ -4841,23 +4841,26 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 		|| (ft == bt.byteptr && unalias (fi.type)->kind == TK_VOIDPTR);
       if (u->kind == TK_STRUCT)
 	{
-	  resolve_struct (u);
-	  std::function<bool (VType *)> has = [&] (VType *s) -> bool {
-	    resolve_struct (s);
-	    for (auto &f : s->st->fields)
-	      {
-		if (f.name == fi.name && same_type (f.type, fi.type))
-		  {
-		    changes = f.is_mut || f.is_global;
-		    return true;
-		  }
-		if (f.is_embed && unalias (f.type)->kind == TK_STRUCT
-		    && has (unalias (f.type)))
-		  return true;
-	      }
-	    return false;
-	  };
-	  found = has (u);
+	  /* The field that the name stands for in the struct, whose place in
+	     it method tables have: its own, or else that of the first
+	     struct embedded in it that has one.  */
+	  std::function<const FieldInfo *(VType *)> named
+	    = [&] (VType *s) -> const FieldInfo * {
+		resolve_struct (s);
+		for (auto &f : s->st->fields)
+		  if (f.name == fi.name)
+		    return &f;
+		for (auto &f : s->st->fields)
+		  if (f.is_embed && unalias (f.type)->kind == TK_STRUCT)
+		    if (const FieldInfo *g = named (unalias (f.type)))
+		      return g;
+		return nullptr;
+	      };
+	  if (const FieldInfo *f = named (u))
+	    {
+	      found = same_type (f->type, fi.type);
+	      changes = f->is_mut || f->is_global;
+	    }
 	}
       if (!found)
 	{

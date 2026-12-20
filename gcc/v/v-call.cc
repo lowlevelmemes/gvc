@@ -3995,8 +3995,20 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
       Value recv;
       {
 	WholeValue whole (fc, mname == "str" ? a : nullptr);
+	/* A cast, `Iface(x).read()` (see iface_refers).  */
+	Expr *cast = strip_parens (a), *saved_read = iface_read_src;
+	VType *ct = nullptr;
+	if (cast->kind == E_CALL && cast->args.size () == 1 && cast->a
+	    && is_type_name_expr (fc, cast->a, &ct) && ct
+	    && unalias (ct)->kind == TK_IFACE)
+	  {
+	    FnInfo *m = find_method (ct, mname, nullptr);
+	    if (m && m->decl && !m->decl->receiver.is_mut)
+	      iface_read_src = strip_parens (cast->args[0]);
+	  }
 	recv = is_slice_expr (a) ? lower_slice_view (fc, a)
 				 : lower_lvalue (fc, a);
+	iface_read_src = saved_read;
       }
       fc.lvalue_for_read = saved_lfr;
       fc.receiver_changes = false;
@@ -5946,6 +5958,11 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 		return error_value ();
 	      fv = Value (fold_convert (gcc_type (cft), fv.t), cft);
 	    }
+	  /* The elements are those of a mutable array, or of a copy, so that a
+	     comparison may take them as `mut`, as with that compiler.  */
+	  else if (fv.ok () && unalias (fv.type)->kind == TK_FN
+		   && fn_types_compatible (fv.type, cft, &unused) && !unused)
+	    fv = Value (fold_convert (gcc_type (cft), fv.t), cft);
 	  else if (fv.ok ())
 	    fv = convert_to (fc, fv, cft, args[0]->loc);
 	  if (!fv.ok ())

@@ -1249,6 +1249,11 @@ static bool iface_arg_copy = false;
    compiler.  */
 bool iface_mut_arg = false;
 
+/* What is cast to an interface only to call a method of it that reads it, which
+   as V's documentation has it does not take a mutable value where the value is
+   one that an interface holds.  */
+Expr *iface_read_src;
+
 static bool
 iface_refers (const Value &v, VType *ui, location_t loc)
 {
@@ -1281,7 +1286,7 @@ iface_refers (const Value &v, VType *ui, location_t loc)
     root = root->a;
   if (!v.is_mut)
     {
-      if (iface_arg_copy)
+      if (iface_arg_copy || (v.mut_ref && s == iface_read_src))
 	return false;
       error_at (loc, "%qs is immutable, declare it with %<mut%> to make it "
 		"mutable", root && root->kind == E_IDENT

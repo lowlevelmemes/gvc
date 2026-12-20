@@ -798,6 +798,7 @@ bool block_exits (Block *b);
 bool only_asm_p (FnCtx &fc, Block *b, bool *some = nullptr);
 void check_noreturn_body (FnCtx &fc, FnDecl *d);
 extern bool iface_mut_arg;
+extern Expr *iface_read_src;
 void check_missing_return (FnCtx &fc, FnDecl *d, VType *ret, bool literal);
 
 /* See begin_closure_heap_locals.  */
