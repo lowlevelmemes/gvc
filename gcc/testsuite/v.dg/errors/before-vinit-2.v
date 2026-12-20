@@ -25,7 +25,7 @@ fn entry() {
 	done:
 }
 
-@[export: '__v_glue_write']
+@[export: '__v_glue_write'; unsafe]
 fn glue_write(fd i32, buf voidptr, len u64) { // { dg-error "'glue_write', which is exported as '__v_glue_write', must be" }
 }
 

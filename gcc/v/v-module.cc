@@ -2564,6 +2564,8 @@ register_fn (Module *m, FnDecl *fd)
   f->emit_body = m->is_current && fd->body != nullptr;
   const std::string pre = symbol_prefix (m);
   const Attr *exp = find_attr (fd->attrs, "export");
+  if (exp && f->emit_body && !find_attr (fd->attrs, "unsafe"))
+    check_export_name (exp->arg, fd->loc);
   if (fd->is_c)
     {
       f->symbol = fd->name;

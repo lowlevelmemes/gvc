@@ -819,6 +819,9 @@ bool zero_struct_null_field (VType *u, std::string *field, const char **kind,
 const char *null_in_zero (VType *t, std::string *field, bool raw,
 			  int depth = 0);
 
+/* Names of C functions (v-cnames.cc).  */
+bool c_memory_function_p (const std::string &name);
+
 /* Functions that @[unsafe] marks (v-call.cc).  */
 void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc);
 bool unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc);

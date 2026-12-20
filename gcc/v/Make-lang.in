@@ -55,6 +55,7 @@ V_OBJS = \
    v/v-ast.o \
    v/v-module.o \
    v/v-types.o \
+   v/v-cnames.o \
    v/v-lower.o \
    v/v-expr.o \
    v/v-ctrl.o \

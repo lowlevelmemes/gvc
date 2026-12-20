@@ -7426,7 +7426,11 @@ resolve_global (GlobalInfo *g)
   if (g->is_c_extern)
     sym = gd->name;
   else if (exp)
-    sym = exp->arg;
+    {
+      sym = exp->arg;
+      if (g->mod->is_current)
+	check_export_name (sym, gd->loc);
+    }
   else
     sym = (g->mod->cprefix.empty () ? std::string ("")
 	   : g->mod->cprefix + "__") + symbol_part (gd->name);
