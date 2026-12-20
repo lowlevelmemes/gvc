@@ -6508,6 +6508,12 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	    }
 	  if (is_error (lv->type))
 	    continue;
+	  /* As with the official compiler: the copy that the closure may change
+	     shares what it refers to with the variable.  */
+	  if (c.is_mut && !lambda_body && !lv->is_mut && !lv->is_shared
+	      && !translated_code (fc))
+	    error_at (c.loc, "the original %qs is immutable, declare it with "
+		      "%<mut%> to capture it as mutable", c.name.c_str ());
 	  CaptureInfo ci;
 	  ci.name = c.name;
 	  ci.type = lv->type;
