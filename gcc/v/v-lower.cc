@@ -2450,6 +2450,10 @@ spawn_lends (EscapeScan &sc, Expr *call,
     return !known;
   };
   auto lend = [&] (Expr *x) {
+    /* `&x.f` and `&x[i]` refer to the variable X too.  */
+    x = strip_parens (x);
+    if (x && x->kind == E_PREFIX && x->op == T_AMP && x->a)
+      x = x->a;
     if (Expr *r = root_of (x))
       {
 	any = true;

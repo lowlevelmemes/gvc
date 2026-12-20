@@ -7050,6 +7050,41 @@ lower_spawn (FnCtx &fc, Expr *e)
       ret = ft->ret;
       fnaddr = fval.t;
     }
+  /* What the thread gets by reference has to outlive the function that
+     starts it, which may return first.  A temporary of that function, such
+     as the header of a view of an array or a receiver that no variable
+     holds, is copied to the heap, which is the same for a value that
+     nothing else reads.  A variable of it is kept on the heap by the
+     analysis of what threads refer to; one that is not would be a mistake
+     of that analysis, which is refused rather than left to the thread.  */
+  for (unsigned i = 0; i < vec_safe_length (av); i++)
+    {
+      tree x = (*av)[i];
+      STRIP_NOPS (x);
+      if (TREE_CODE (x) != ADDR_EXPR)
+	continue;
+      tree obj = TREE_OPERAND (x, 0);
+      tree base = get_base_address (obj);
+      if (!base || !VAR_P (base) || is_global_var (base)
+	  || DECL_CONTEXT (base) != fc.fndecl)
+	continue;
+      if (!DECL_ARTIFICIAL (base))
+	{
+	  error_at (c->loc, "a thread would refer to %qs in the frame of the "
+		    "function that starts it, which may return first",
+		    DECL_NAME (base) ? IDENTIFIER_POINTER (DECL_NAME (base))
+				     : "a value");
+	  return error_value ();
+	}
+      tree ot = TREE_TYPE (obj);
+      tree pt = build_pointer_type (ot);
+      tree p = fc.tmp (pt);
+      fc.add (build2 (MODIFY_EXPR, pt, p,
+		      fold_convert (pt, build_alloc (TYPE_SIZE_UNIT (ot),
+						     false, ot))));
+      fc.add (build2 (MODIFY_EXPR, ot, build_simple_mem_ref (p), obj));
+      (*av)[i] = fold_convert (TREE_TYPE ((*av)[i]), p);
+    }
   /* The context block: { void *th; ret res; fn; args... }  */
   tree ctx_t = make_node (RECORD_TYPE);
   std::vector<tree> fields;
