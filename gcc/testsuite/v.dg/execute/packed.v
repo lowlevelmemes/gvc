@@ -19,7 +19,7 @@ fn main() {
 		address: 0x1234_5678_9abc
 	}
 	println(sizeof(DescPtr))
-	println(u64(voidptr(&p.address)) - u64(voidptr(&p)))
+	println(unsafe { u64(voidptr(&p.address)) - u64(voidptr(&p)) })
 	println(sizeof(Header))
 	p.address++
 	println(p.address)

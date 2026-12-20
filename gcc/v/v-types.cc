@@ -20,9 +20,11 @@ along with GCC; see the file COPYING3.  If not see
 #include "stor-layout.h"
 #include "fold-const.h"
 #include "toplev.h"
-#include "v-frontend.h"
+#include "v-lower.h"
 
 namespace vfe {
+
+static void check_packed_refs (VType *t, tree rec);
 
 BuiltinTypes bt;
 
@@ -1205,12 +1207,99 @@ complete_struct (VType *t)
       }
   (void) max_align;
   finish_record (rec, fields, t->cname);
+  if (packed && !is_union && !t->is_c)
+    check_packed_refs (t, rec);
   t->laying_out = false;
   rest_of_type_compilation (rec, 1);
   if (!incomplete_arrays.empty ())
     lay_out_incomplete_arrays ();
   if (--gcc_type_depth == 0)
     lay_out_pending_structs ();
+}
+
+/* Whether a value of type T holds references to what the collector manages;
+   a voidptr and a reference to a C type are the programmer's to keep.  */
+
+static bool
+holds_managed_refs (VType *t, int depth = 0)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || is_error (u) || depth > 16)
+    return false;
+  switch (u->kind)
+    {
+    case TK_STRING: case TK_ARRAY: case TK_MAP: case TK_CHAN: case TK_FN:
+    case TK_IFACE: case TK_SHARED: case TK_THREAD:
+      return true;
+    case TK_PTR:
+      return u->elem && !unalias (u->elem)->is_c;
+    case TK_FIXED: case TK_OPTION: case TK_RESULT:
+      return u->kind == TK_RESULT || holds_managed_refs (u->elem, depth + 1);
+    case TK_SUM:
+      for (VType *v : sum_variants (u))
+	if (holds_managed_refs (v, depth + 1))
+	  return true;
+      return false;
+    case TK_STRUCT:
+      if (u->is_c || !u->st)
+	return false;
+      for (auto &f : u->st->fields)
+	if (holds_managed_refs (f.type, depth + 1))
+	  return true;
+      return false;
+    default:
+      return false;
+    }
+}
+
+/* Refuse the packed struct T, of the layout REC, where the collector does not
+   see a reference in it: it looks for them where they are aligned, and would
+   free what is still in use.  Align a struct with references, of which the
+   packed layout aligns none, as they are, wherever it is: a module does not
+   know whether the program has a collector.  */
+
+static void
+check_packed_refs (VType *t, tree rec)
+{
+  bool any = false, aligned = true;
+  for (auto &f : t->st->fields)
+    if (f.field && holds_managed_refs (f.type))
+      {
+	any = true;
+	aligned &= int_byte_position (f.field) % POINTER_SIZE_UNITS == 0;
+      }
+  if (!any)
+    return;
+  if (aligned && int_size_in_bytes (rec) % POINTER_SIZE_UNITS == 0)
+    {
+      if (TYPE_ALIGN (rec) < POINTER_SIZE)
+	{
+	  SET_TYPE_ALIGN (rec, POINTER_SIZE);
+	  TYPE_USER_ALIGN (rec) = 1;
+	}
+      return;
+    }
+  if (flag_v_gc_mode != 0)
+    return;
+  for (auto &f : t->st->fields)
+    if (f.field && holds_managed_refs (f.type))
+      {
+	if (int_byte_position (f.field) % POINTER_SIZE_UNITS != 0)
+	  {
+	    stricter_rule (f.loc, Upstream::none, "field %qs of the "
+			   "%<@[packed]%> struct %qs holds references where "
+			   "they are not aligned, which the garbage collector "
+			   "does not see; put it first, or use "
+			   "%<-fv-gc=none%>", f.name.c_str (),
+			   t->name.c_str ());
+	    return;
+	  }
+      }
+  stricter_rule (t->decl ? t->decl->loc : UNKNOWN_LOCATION, Upstream::none,
+		 "the %<@[packed]%> struct %qs holds references, which are "
+		 "not aligned in an array of it, as its size is no multiple "
+		 "of %d, and which the garbage collector does not see then",
+		 t->name.c_str (), (int) POINTER_SIZE_UNITS);
 }
 
 tree
