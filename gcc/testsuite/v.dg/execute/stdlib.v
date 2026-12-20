@@ -167,7 +167,7 @@ fn main() {
 		}()
 	}
 	wg.wait()
-	println(counter[0])
+	println(unsafe { counter[0] })
 	mut once := sync.new_once()
 	for _ in 0 .. 3 {
 		once.do(fn () {

@@ -5771,6 +5771,18 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	      break;
 	    }
 	}
+      /* Nor is another reference to an array or a map indexed as that is
+	 outside unsafe code.  */
+      if ((pe->kind == TK_ARRAY || pe->kind == TK_MAP)
+	  && !(e->b && e->b->kind == E_RANGE)
+	  && fc.unsafe_depth == 0 && !translated_code (fc))
+	{
+	  Expr *bx = strip_parens (e->a);
+	  LocalVar *blv = bx->kind == E_IDENT ? fc.lookup_var (bx->name)
+			  : nullptr;
+	  if (!blv || !blv->is_param)
+	    break;
+	}
       /* As with the official compiler, `p[i]` of a `p &string` is the i-th
 	 of several strings, as with other pointers, and only `p[a..b]` a
 	 part of the string.  */
