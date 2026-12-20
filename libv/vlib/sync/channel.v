@@ -58,6 +58,7 @@ pub fn (mut ch Channel) closed() bool {
 
 // push pushes the value at `src`, waiting for room; it panics if the
 // channel is closed.
+@[unsafe: gvc]
 pub fn (mut ch Channel) push(src voidptr) {
 	if C.__v_chan_push(ch.h, src) == 2 {
 		panic('push on closed channel')
@@ -65,17 +66,20 @@ pub fn (mut ch Channel) push(src voidptr) {
 }
 
 // try_push pushes the value at `src` if that needs no waiting.
+@[unsafe: gvc]
 pub fn (mut ch Channel) try_push(src voidptr) ChanState {
 	return chan_state(C.__v_chan_try_push(ch.h, src))
 }
 
 // pop pops a value into `dest`, waiting for one.  It returns false when
 // the channel is closed and empty.
+@[unsafe: gvc]
 pub fn (mut ch Channel) pop(dest voidptr) bool {
 	return C.__v_chan_pop(ch.h, dest) == 0
 }
 
 // try_pop pops a value into `dest` if one is there.
+@[unsafe: gvc]
 pub fn (mut ch Channel) try_pop(dest voidptr) ChanState {
 	return chan_state(C.__v_chan_try_pop(ch.h, dest))
 }
@@ -95,6 +99,7 @@ fn chan_state(r i32) ChanState {
 // `timeout` max_i64 it waits without a time limit, and with 0 or less it
 // does not wait; a negative `timeout` also counts closed channels as
 // closed even when they hold values.
+@[unsafe: gvc]
 pub fn channel_select(mut channels []&Channel, dir []Direction, mut objrefs []voidptr, timeout i64) int {
 	n := channels.len
 	if dir.len != n || objrefs.len != n {

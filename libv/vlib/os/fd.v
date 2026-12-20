@@ -580,6 +580,7 @@ pub fn vfopen(path string, mode string) !&C.FILE {
 }
 
 // fileno returns the file descriptor of the C FILE `cfile`.
+@[unsafe: gvc]
 pub fn fileno(cfile voidptr) int {
 	return C.__v_os_fileno(cfile)
 }

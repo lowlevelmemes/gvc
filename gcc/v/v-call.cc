@@ -2252,14 +2252,29 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
    is called only in unsafe code, which the official V compiler only warns
    about.  */
 
-static void
+void
 check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 {
   if (fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
     return;
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
-  if (!d || !find_attr (d->attrs, "unsafe"))
+  const Attr *ua = d ? find_attr (d->attrs, "unsafe") : nullptr;
+  if (!ua)
+    return;
+  /* In the library, @[unsafe: gvc] marks a function that the official one
+     does not mark, and @[unsafe: null] one that is unsafe where the zero
+     value of what it returns is null.  */
+  if (ua->has_arg && ua->arg == "null")
+    {
+      std::string field;
+      if (const char *kind = null_in_zero (f->ret, &field, true))
+	stricter_rule (loc, Upstream::none, "%qs may return a null %s here, "
+		       "so that it must be called from an %<unsafe%> block",
+		       d->name.c_str (), kind);
+      return;
+    }
+  if (ua->has_arg && ua->arg == "gvc" && flag_v_issue_compatible)
     return;
   if (f->recv && !f->is_static_method)
     {
@@ -2276,6 +2291,27 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
     stricter_rule (loc, Upstream::warning,
 		   "function %qs must be called from an %<unsafe%> block",
 		   f->is_c ? ("C." + f->name).c_str () : f->name.c_str ());
+}
+
+/* Nor is one taken as a value outside unsafe code, which any code can call.
+   The official compiler says nothing of it.  Returns false after reporting
+   an error.  */
+
+bool
+unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc)
+{
+  if (fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+    return true;
+  FnDecl *d = f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  const Attr *ua = d ? find_attr (d->attrs, "unsafe") : nullptr;
+  std::string field;
+  if (!ua || (ua->has_arg && ua->arg == "null"
+	      && !null_in_zero (f->ret, &field, true)))
+    return true;
+  return !stricter_rule (loc, Upstream::none, "%qs is %<@[unsafe]%>: it can "
+			 "be used as a value only in an %<unsafe%> block",
+			 f->name.c_str ());
 }
 
 /* Whether E has a call of the builtin free on NAME, as free(x) or
@@ -5847,6 +5883,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  if (name == "push_many" && args.size () == 2)
 	    {
+	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+		stricter_rule (loc, Upstream::warning, "method "
+			       "%<array.push_many%> must be called from an "
+			       "%<unsafe%> block");
 	      tree a = need_mut ();
 	      Value p = lower_expr (fc, args[0]);
 	      Value n = convert_to (fc, lower_expr (fc, args[1], bt.int_),
@@ -6083,6 +6123,10 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	     module's array.grow_len.  */
 	  if (name == "grow_len" && args.size () == 1)
 	    {
+	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+		stricter_rule (loc, Upstream::warning, "method "
+			       "%<array.grow_len%> must be called from an "
+			       "%<unsafe%> block");
 	      tree a = need_mut ();
 	      Value n = convert_to (fc, lower_expr (fc, args[0], bt.int_),
 				    bt.int_, loc);
@@ -6499,6 +6543,9 @@ lower_spawn (FnCtx &fc, Expr *e)
 	  return error_value ();
 	}
     }
+  /* The instance of a generic one is checked below.  */
+  if (f && !(f->is_generic && !f->generic_of))
+    check_unsafe_call (fc, f, c->loc);
   if (f && f->is_generic && !f->generic_of)
     {
       /* The instance that the call infers or names, through a normal call

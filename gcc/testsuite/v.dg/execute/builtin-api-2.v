@@ -23,7 +23,7 @@ fn main() {
 	w := 'héllo wörld'.to_wide()
 	println(unsafe { string_from_wide(w) })
 	println(unsafe { string_from_wide2(w, 3) })
-	println(wide_to_ansi(w))
+	println(unsafe { wide_to_ansi(w) })
 	println(string_to_ansi_not_null_terminated('aé'))
 	b := 'bytes'.bytes()
 	println(unsafe { reuse_data_as_string(b) })
@@ -33,8 +33,8 @@ fn main() {
 	println(unsafe { p.vstring_literal_with_len(3) })
 	bp := &u8(c'bytes')
 	println(unsafe { bp.vstring_literal() })
-	println(vcalloc_heap(0) == unsafe { nil })
-	h := vcalloc_heap(16)
+	println(unsafe { vcalloc_heap(0) == nil })
+	h := unsafe { vcalloc_heap(16) }
 	println(unsafe { h[3] })
 	unsafe { vfree_heap(h) }
 	src := [u8(1), 2, 3, 4]

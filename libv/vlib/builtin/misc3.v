@@ -10,6 +10,7 @@ fn C.__v_gc_weak_get(cell voidptr) voidptr
 
 // vcalloc_heap allocates `n` zeroed bytes from the heap, which the
 // garbage collector scans for pointers; nil for 0 bytes.
+@[unsafe: gvc]
 pub fn vcalloc_heap(n int) &u8 {
 	if n < 0 {
 		panic('vcalloc_heap: negative size ${n}')
@@ -22,6 +23,7 @@ pub fn vcalloc_heap(n int) &u8 {
 
 // vcalloc_heap_nothrow is vcalloc_heap, which returns nil for a negative
 // size.
+@[unsafe: gvc]
 pub fn vcalloc_heap_nothrow(n int) &u8 {
 	if n <= 0 {
 		return unsafe { nil }
@@ -291,6 +293,7 @@ pub fn string_from_wide2(_wstr &u16, len int) string {
 
 // wide_to_ansi returns the zero terminated UTF-16 `_wstr` as zero
 // terminated bytes: in UTF-8 outside Windows.
+@[unsafe: gvc]
 pub fn wide_to_ansi(_wstr &u16) []u8 {
 	s := unsafe { string_from_wide(_wstr) }
 	mut res := s.bytes()
@@ -302,7 +305,7 @@ pub fn wide_to_ansi(_wstr &u16) []u8 {
 // ANSI code page of Windows, without a zero at their end: its UTF-8 bytes
 // outside Windows, the runes cut to 16 bits as to_wide does.
 pub fn string_to_ansi_not_null_terminated(_str string) []u8 {
-	mut res := wide_to_ansi(_str.to_wide())
+	mut res := unsafe { wide_to_ansi(_str.to_wide()) }
 	if res.len > 0 {
 		res.delete_last()
 	}

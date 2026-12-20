@@ -3423,6 +3423,8 @@ fn_value (FnCtx &fc, FnInfo *f, Expr *e, VType *expected = nullptr)
 	}
     }
   resolve_fn (f);
+  if (e && !unsafe_fn_value_ok (fc, f, e->loc))
+    return error_value ();
   std::vector<VType *> ps;
   std::vector<bool> muts;
   if (f->recv && !f->is_static_method)
@@ -4428,6 +4430,8 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 	    return error_value ();
 	}
       resolve_fn (m);
+      if (!unsafe_fn_value_ok (fc, m, e->loc))
+	return error_value ();
       bool by_ref = m->recv_ptr && !m->recv_mut;
       VType *ur = m->recv ? unalias (m->recv) : nullptr;
       /* A method whose receiver is a value is bound to a copy of what a

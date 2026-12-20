@@ -19,54 +19,54 @@ fn chan_part() {
 	a := 11
 	b := 22
 	c := 33
-	ch.push(&a)
-	println('try b: ${ch.try_push(&b)}')
-	println('try c: ${ch.try_push(&c)}')
+	unsafe { ch.push(&a) }
+	println('try b: ${unsafe { ch.try_push(&b) }}')
+	println('try c: ${unsafe { ch.try_push(&c) }}')
 	println('len=${ch.len()}')
 	mut out := 0
-	println('pop ${ch.pop(&out)} ${out}')
-	println('try_pop ${ch.try_pop(&out)} ${out}')
-	println('try_pop empty ${ch.try_pop(&out)}')
-	ch.push(&c)
+	println('pop ${unsafe { ch.pop(&out) }} ${out}')
+	println('try_pop ${unsafe { ch.try_pop(&out) }} ${out}')
+	println('try_pop empty ${unsafe { ch.try_pop(&out) }}')
+	unsafe { ch.push(&c) }
 	ch.close()
-	println('closed=${ch.closed()} try_push=${ch.try_push(&a)}')
-	println('pop ${ch.pop(&out)} ${out}')
-	println('pop closed ${ch.pop(&out)}')
-	println('try_pop closed ${ch.try_pop(&out)}')
+	println('closed=${ch.closed()} try_push=${unsafe { ch.try_push(&a) }}')
+	println('pop ${unsafe { ch.pop(&out) }} ${out}')
+	println('pop closed ${unsafe { ch.pop(&out) }}')
+	println('try_pop closed ${unsafe { ch.try_pop(&out) }}')
 
 	mut u := sync.new_channel[Pt](0)
 	p := Pt{1, 2}
-	println('unbuffered try_push: ${u.try_push(&p)}')
+	println('unbuffered try_push: ${unsafe { u.try_push(&p) }}')
 	mut got := Pt{}
-	println('unbuffered try_pop: ${u.try_pop(&got)}')
+	println('unbuffered try_pop: ${unsafe { u.try_pop(&got) }}')
 
 	// channel_select
 	mut c1 := sync.new_channel[int](1)
 	mut c2 := sync.new_channel[int](1)
 	v := 5
-	c2.push(&v)
+	unsafe { c2.push(&v) }
 	mut r1 := 0
 	mut r2 := 0
 	mut chans := [c1, c2]
 	mut objs := [voidptr(&r1), voidptr(&r2)]
-	i := sync.channel_select(mut chans, [.pop, .pop], mut objs, 0)
+	i := unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs, 0) }
 	println('select i=${i} r2=${r2}')
-	println('select none ready: ${sync.channel_select(mut chans, [.pop, .pop], mut objs,
-		0)}')
-	println('select timeout: ${sync.channel_select(mut chans, [.pop, .pop], mut objs,
-		20 * time.millisecond)}')
+	println('select none ready: ${unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs,
+		0) }}')
+	println('select timeout: ${unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs,
+		20 * time.millisecond) }}')
 	w := 9
 	mut objs2 := [voidptr(&w), voidptr(&r2)]
-	println('select push: ${sync.channel_select(mut chans, [.push, .pop], mut objs2,
-		0)} len=${c1.len()}')
+	println('select push: ${unsafe { sync.channel_select(mut chans, [.push, .pop], mut objs2,
+		0) }} len=${c1.len()}')
 	c1.close()
 	c2.close()
-	println('select closed: ${sync.channel_select(mut chans, [.pop, .pop], mut objs,
-		0)}')
-	println('select closed wait: ${sync.channel_select(mut chans, [.pop, .pop], mut objs,
-		1000 * time.millisecond)} r1=${r1}')
-	println('select closed skip: ${sync.channel_select(mut chans, [.pop, .pop], mut objs,
-		-1)}')
+	println('select closed: ${unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs,
+		0) }}')
+	println('select closed wait: ${unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs,
+		1000 * time.millisecond) }} r1=${r1}')
+	println('select closed skip: ${unsafe { sync.channel_select(mut chans, [.pop, .pop], mut objs,
+		-1) }}')
 	mut d := sync.Direction.push
 	println('dir ${d} ${sync.Direction.pop}')
 	d = .pop
@@ -269,7 +269,7 @@ fn map_part() {
 	m.clear()
 	println('after clear len=${m.len()}')
 	mut pm := sync.new_map[int, &Pt]()
-	pv, pok := pm.load(3)
+	pv, pok := unsafe { pm.load(3) }
 	println('ptr load nil=${pv == unsafe { nil }} ${pok}')
 
 	cm := sync.new_concurrent_map[string, int]()

@@ -151,6 +151,7 @@ pub fn (f &File) read_from(pos u64, mut buf []u8) !int {
 }
 
 // read_into_ptr reads up to `max_size` bytes into `ptr`.
+@[unsafe: gvc]
 pub fn (f &File) read_into_ptr(ptr &u8, max_size int) !int {
 	if !f.is_opened {
 		return error_file_not_opened()

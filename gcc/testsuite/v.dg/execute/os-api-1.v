@@ -498,7 +498,7 @@ fn errors_part(base string) {
 	os.vfopen('/nonexistent/x', 'r') or { println('vfopen: ${err}') }
 	os.vfopen('', 'r') or { println('vfopen: ${err}') }
 	f := os.vfopen(os.join_path(base, 'a.txt'), 'r') or { panic(err) }
-	println(os.fileno(f) > 2)
+	println(unsafe { os.fileno(f) } > 2)
 	println(os.FileNotOpenedError{}.msg())
 	println(os.SizeOfTypeIs0Error{}.msg())
 	println(os.ExecutableNotFoundError{}.msg())

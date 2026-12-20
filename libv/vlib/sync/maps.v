@@ -19,6 +19,7 @@ pub fn new_map[K, V]() Map[K, V] {
 
 // load returns the value of `key` and true, or the zero value and false
 // if the map has no such key.
+@[unsafe: null]
 pub fn (m &Map[K, V]) load(key K) (V, bool) {
 	lock_ref(m.mu)
 	defer {

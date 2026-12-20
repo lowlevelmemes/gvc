@@ -810,6 +810,10 @@ bool zero_struct_null_field (VType *u, std::string *field, const char **kind,
 const char *null_in_zero (VType *t, std::string *field, bool raw,
 			  int depth = 0);
 
+/* Functions that @[unsafe] marks (v-call.cc).  */
+void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc);
+bool unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc);
+
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);
 

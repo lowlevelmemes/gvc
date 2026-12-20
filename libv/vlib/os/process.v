@@ -633,6 +633,7 @@ pub fn wait() int {
 }
 
 // wait4 waits for the child `pid` like the C function wait4.
+@[unsafe: gvc]
 pub fn wait4(pid int, status &int, options int, rusage voidptr) int {
 	return C.__v_os_wait4(pid, status, options, rusage)
 }
