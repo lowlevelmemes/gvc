@@ -6439,6 +6439,10 @@ lower_stmt (FnCtx &fc, Stmt *s)
 		    bad = true;
 		    continue;
 		  }
+		/* A later value may replace what this one is in, such as
+		   the payload of a sum.  */
+		if (later_changes (s->rhs, i))
+		  x.t = read_now (fc, x.t);
 		CONSTRUCTOR_APPEND_ELT (ce, f, x.t);
 	      }
 	    if (bad)

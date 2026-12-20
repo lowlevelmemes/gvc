@@ -521,6 +521,8 @@ Value default_literal (Value v);
 Value rvalue (FnCtx &fc, Value v);
 tree stabilize (FnCtx &fc, tree t);
 tree save_to_tmp (FnCtx &fc, tree t);
+tree read_now (FnCtx &fc, tree t);
+bool later_changes (const std::vector<Expr *> &list, size_t i);
 tree addr_of (FnCtx &fc, Value v);
 Value deref (Value v);
 Value build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc);

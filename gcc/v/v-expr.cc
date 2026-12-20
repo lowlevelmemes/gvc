@@ -262,6 +262,31 @@ save_to_tmp (FnCtx &fc, tree t)
   return v;
 }
 
+/* The value of T as it is now, also if T is a variable: what is evaluated
+   after it may change what T reads.  */
+
+tree
+read_now (FnCtx &fc, tree t)
+{
+  if (t == error_mark_node || TREE_CONSTANT (t) || fc.discard)
+    return t;
+  tree v = fc.tmp (TREE_TYPE (t));
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (v), v, t));
+  return v;
+}
+
+/* Whether evaluating one of the expressions of LIST after number I may
+   change what number I reads.  */
+
+bool
+later_changes (const std::vector<Expr *> &list, size_t i)
+{
+  for (size_t j = i + 1; j < list.size (); j++)
+    if (may_change_state (list[j]))
+      return true;
+  return false;
+}
+
 tree
 stabilize (FnCtx &fc, tree t)
 {
@@ -10000,6 +10025,11 @@ lower_tuple (FnCtx &fc, Expr *e, VType *expected)
       v = default_literal (v);
       if (!v.ok ())
 	return error_value ();
+      if (later_changes (e->args, i))
+	{
+	  v.t = read_now (fc, v.t);
+	  v.lvalue = false;
+	}
       vals.push_back (v);
       types.push_back (v.type);
     }

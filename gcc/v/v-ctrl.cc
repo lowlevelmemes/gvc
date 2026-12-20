@@ -5920,8 +5920,9 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
     if (a->kind == E_SPREAD)
       has_spread = true;
   std::vector<Value> vals;
-  for (auto *a : e->args)
+  for (size_t i = 0; i < e->args.size (); i++)
     {
+      Expr *a = e->args[i];
       Value v;
       if (a->kind == E_SPREAD)
 	v = lower_expr (fc, a->a, et ? array_of (et) : nullptr);
@@ -5956,6 +5957,16 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	 order.  */
       if (v.t && TREE_SIDE_EFFECTS (v.t) && !v.lvalue && !fc.discard)
 	v.t = save_to_tmp (fc, v.t);
+      /* A later element may change what this one is read from.  What an
+	 interface refers to is no copy.  */
+      else if (v.t && v.lvalue && et && unalias (et)->kind != TK_IFACE
+	       && (unalias (et)->kind != TK_PTR
+		   || unalias (v.type)->kind == TK_PTR)
+	       && later_changes (e->args, i))
+	{
+	  v.t = read_now (fc, v.t);
+	  v.lvalue = false;
+	}
       vals.push_back (v);
     }
   if (!et)
