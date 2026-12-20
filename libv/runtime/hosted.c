@@ -634,7 +634,9 @@ __v_strftime (v_string fmt, int64_t unix_seconds)
   time_t t = (time_t) unix_seconds;
   struct tm tm;
   char buf[1024];
-  gmtime_r (&t, &tm);
+  /* Not for a year that an int does not hold.  */
+  if ((int64_t) t != unix_seconds || !gmtime_r (&t, &tm))
+    return V_LIT ("");
   size_t n = strftime (buf, sizeof buf, cstr (fmt), &tm);
   return __v_string_from_bytes (buf, (v_int) n);
 }

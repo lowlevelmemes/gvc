@@ -7,10 +7,11 @@ fn C.__v_tls_create(key &u64) int
 fn C.__v_tls_delete(key u64) int
 fn C.__v_tls_set(key u64, value voidptr) int
 fn C.__v_tls_get(key u64) voidptr
+fn C.__v_issue_compatible() bool
 
 // ThreadLocalStorage holds a value of type T for each thread: a number, a
 // rune or a pointer.  Threads other than the one that created it start
-// with a zero value.
+// with a zero value, and without a reference.
 @[noinit]
 struct ThreadLocalStorage[T] {
 mut:
@@ -104,12 +105,19 @@ pub fn (mut t ThreadLocalStorage[T]) set(value T) ! {
 	}
 }
 
-// get returns the value of the calling thread.
+// get returns the value of the calling thread.  It returns an error where
+// that is a reference that the thread did not set.
 pub fn (mut t ThreadLocalStorage[T]) get() !T {
 	if !t.in_use {
 		return error('get: TLS storage is already destroyed')
 	}
-	return tls_value[T](C.__v_tls_get(t.key))
+	p := C.__v_tls_get(t.key)
+	$if T is $pointer && T !is voidptr {
+		if isnil(p) && !C.__v_issue_compatible() {
+			return error('get: the thread has no TLS value')
+		}
+	}
+	return tls_value[T](p)
 }
 
 // destroy releases the storage.

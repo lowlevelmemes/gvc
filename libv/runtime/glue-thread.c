@@ -102,32 +102,103 @@ __v_glue_thread_self (void)
   return (uint64_t) (uintptr_t) pthread_self ();
 }
 
+/* Thread-local storage.  The value of a thread is in a cell that the
+   collector scans, unlike what the system keeps for a key.  The system gives
+   the key of deleted storage to new storage, so a key of V has an identifier
+   of its own too, in its upper half, which the live storage of the system's
+   key and the cells have: what is left of deleted storage reads and writes no
+   other.  */
+
+typedef struct
+{
+  uint64_t id;
+  void *value;
+} tls_cell;
+
+#define TLS_KEYS 1024
+
+static uint64_t tls_live[TLS_KEYS];	/* The identifiers, or 0.  */
+static uint64_t tls_last_id;
+
+static void
+tls_free (void *cell)
+{
+  __v_glue_free (cell);
+}
+
+/* The system's key of KEY in *K, if its storage is live.  */
+
+static int
+tls_key (uint64_t key, pthread_key_t *k)
+{
+  uint64_t n = key & 0xffffffff;
+  if (n >= TLS_KEYS || !(key >> 32)
+      || __atomic_load_n (&tls_live[n], __ATOMIC_ACQUIRE) != key >> 32)
+    return 0;
+  *k = (pthread_key_t) n;
+  return 1;
+}
+
 int
 __v_glue_tls_create (uint64_t *key)
 {
   pthread_key_t k;
-  if (pthread_key_create (&k, NULL) != 0)
+  if (pthread_key_create (&k, tls_free) != 0)
     return -1;
-  *key = (uint64_t) k;
+  uint64_t n = (uint64_t) k;
+  uint64_t id = __atomic_add_fetch (&tls_last_id, 1, __ATOMIC_RELAXED);
+  if (n >= TLS_KEYS || id >> 32)
+    {
+      pthread_key_delete (k);
+      return -1;
+    }
+  __atomic_store_n (&tls_live[n], id, __ATOMIC_RELEASE);
+  *key = id << 32 | n;
   return 0;
 }
 
 int
 __v_glue_tls_delete (uint64_t key)
 {
-  return pthread_key_delete ((pthread_key_t) key) == 0 ? 0 : -1;
+  pthread_key_t k;
+  if (!tls_key (key, &k))
+    return -1;
+  uint64_t id = key >> 32;
+  if (!__atomic_compare_exchange_n (&tls_live[key & 0xffffffff], &id, 0,
+				    false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+    return -1;
+  return pthread_key_delete (k) == 0 ? 0 : -1;
 }
 
 int
 __v_glue_tls_set (uint64_t key, void *value)
 {
-  return pthread_setspecific ((pthread_key_t) key, value) == 0 ? 0 : -1;
+  pthread_key_t k;
+  if (!tls_key (key, &k))
+    return -1;
+  tls_cell *c = (tls_cell *) pthread_getspecific (k);
+  if (!c)
+    {
+      c = (tls_cell *) __v_alloc_uncollectable (sizeof *c);
+      if (pthread_setspecific (k, c) != 0)
+	{
+	  __v_glue_free (c);
+	  return -1;
+	}
+    }
+  c->id = key >> 32;
+  c->value = value;
+  return 0;
 }
 
 void *
 __v_glue_tls_get (uint64_t key)
 {
-  return pthread_getspecific ((pthread_key_t) key);
+  pthread_key_t k;
+  if (!tls_key (key, &k))
+    return 0;
+  tls_cell *c = (tls_cell *) pthread_getspecific (k);
+  return c && c->id == key >> 32 ? c->value : 0;
 }
 
 void *
