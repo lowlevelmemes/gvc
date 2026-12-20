@@ -3046,6 +3046,13 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 		  if (f->variadic && i + 1 == ps.size ()
 		      && args[i]->kind != E_SPREAD)
 		    pt = unalias (pt)->elem;
+		  if (pt->kind == TK_GENERIC
+		      && unalias (v.type)->kind == TK_NONE)
+		    {
+		      error_at (a->loc, "cannot use %<none%> as generic "
+				"argument");
+		      return error_value ();
+		    }
 		  VType *at = issue_arith_type (a, v.type);
 		  /* nil is a voidptr, as with the official compiler.  */
 		  if (pt->kind == TK_GENERIC && unalias (at)->kind == TK_NIL)

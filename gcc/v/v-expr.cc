@@ -1092,6 +1092,82 @@ make_sum (VType *sum, int idx, tree payload)
   return Value (build_constructor (gt, ce), sum);
 }
 
+/* Whether E is nil itself, or that in unsafe code.  */
+
+static bool
+nil_literal_p (Expr *e)
+{
+  e = e ? strip_parens (e) : nullptr;
+  while (e && e->kind == E_UNSAFE && e->block && e->block->stmts.size () == 1
+	 && e->block->stmts[0]->kind == S_EXPR && e->block->stmts[0]->expr)
+    e = strip_parens (e->block->stmts[0]->expr);
+  return e && e->kind == E_NIL;
+}
+
+/* Whether the nil V may become a T, or an option or a result of one, at LOC:
+   a null reference, function or interface only in unsafe code, as V's
+   documentation has it, where the official compiler only looks at the nil
+   given where a reference is expected.  CTX is as for convert_to.  Returns
+   false after reporting an error.  */
+
+static bool
+nil_converts (FnCtx &fc, const Value &v, VType *t, location_t loc,
+	      const char *ctx)
+{
+  if (fc.discard || translated_code (fc))
+    return true;
+  VType *p = unalias (t);
+  bool option = false;
+  while ((p->kind == TK_OPTION || p->kind == TK_RESULT) && p->elem)
+    {
+      p = unalias (p->elem);
+      option = true;
+    }
+  bool cast = ctx && strcmp (ctx, "conversion") == 0;
+  bool is_unsafe = fc.unsafe_depth > 0 || v.unsafe_value;
+  if (option && ctx && fc.subst.empty ()
+      && (strcmp (ctx, "field default") == 0
+	  ? p->kind == TK_PTR
+	  : (strcmp (ctx, "assignment") == 0 || strcmp (ctx, "map value") == 0)
+	    && (p->kind != TK_PTR || fc.unsafe_depth == 0)))
+    {
+      error_at (loc, "cannot assign %<nil%> to option value");
+      return false;
+    }
+  /* The official compiler looks at no nil for a variant of a sum.  */
+  bool literal = nil_literal_p (v.src)
+		 && !(ctx && strcmp (ctx, "variant") == 0);
+  switch (p->kind)
+    {
+    case TK_IFACE:
+      /* An interface that holds nothing is written with a cast, or is the
+	 value of a field.  */
+      if (cast || (is_unsafe && ctx && strcmp (ctx, "field value") == 0))
+	break;
+      /* Fall through.  */
+    case TK_CHAN:
+    case TK_THREAD:
+    case TK_MAP:
+      if (p->kind == TK_MAP && cast)
+	return true;
+      error_at (loc, "cannot use %<voidptr%> as %qs%s%s", t->name.c_str (),
+		ctx && !cast ? " in " : "", ctx && !cast ? ctx : "");
+      return false;
+    case TK_PTR:
+    case TK_FN:
+      break;
+    default:
+      return true;
+    }
+  if (is_unsafe || c_interop_code (fc)
+      || (ctx && strcmp (ctx, "C argument") == 0))
+    return true;
+  return !unsafe_rule (fc, loc, p->kind == TK_PTR && !option && literal
+				? unless_generic (fc, Upstream::error)
+				: Upstream::none,
+		       "%<nil%> is only allowed in %<unsafe%> code");
+}
+
 Value
 to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
 {
@@ -1124,6 +1200,8 @@ to_sum (FnCtx &fc, Value v, VType *sum, location_t loc)
 	    ptr = (int) i;
 	    n++;
 	  }
+      if (n == 1 && !nil_converts (fc, v, vs[ptr], loc, "variant"))
+	return error_value ();
       if (n == 1)
 	return make_sum (sum, ptr, fold_convert (gcc_type (vs[ptr]),
 						 null_pointer_node));
@@ -1362,6 +1440,22 @@ refers_to_immutable_p (FnCtx &fc, Expr *e)
     return !lv->is_mut && !lv->is_mut_param && !lv->is_shared && !lv->elem_ref
 	   && !lv->captured && lv->type && unalias (lv->type)->kind != TK_PTR;
   return fc.mod && find_const (fc.mod, e->name);
+}
+
+tree
+iface_holds_iface (tree o, VType *from, VType *iface)
+{
+  v_mark_addressable (o);
+  /* What has all members of IFACE holds nothing else, also where the module of
+     the type that it holds keeps them private.  */
+  if (!flag_v_issue_compatible
+      && type_implements (unalias (from), unalias (iface)))
+    return build2 (NE_EXPR, boolean_type_node,
+		   fold_convert (ptr_type_node, component (o, "_itab")),
+		   null_pointer_node);
+  return build_call_n (rt ("__v_iface_is"), 2, build_fold_addr_expr (o),
+		       build_fold_addr_expr (typeinfo_decl
+					     (unalias (iface))));
 }
 
 /* The value V of an interface type, FROM if known, as one of IFACE.  What
@@ -1642,7 +1736,11 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
       return error_value ();
     }
   if (vt->kind == TK_NIL)
-    return Value (build_constructor (gcc_iface_type (), NULL), iface);
+    {
+      if (!nil_converts (fc, v, iface, loc, "conversion"))
+	return error_value ();
+      return Value (build_constructor (gcc_iface_type (), NULL), iface);
+    }
   /* As with the official compiler, none is an IError: one of builtin's
      None__, whose message is empty.  */
   if (vt->kind == TK_NONE && ui == unalias (bt.ierror) && comp.builtin
@@ -2218,6 +2316,27 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       && strcmp (ctx, "`as` cast") != 0
       && refuse_int_as_float (fc, v, to, loc, ctx))
     return error_value ();
+  /* As with the official compiler, no value is an argument for a parameter
+     that is a private interface of another module, or an option of one where
+     it is a reference; a reference to such an interface, or a `mut` one, is a
+     parameter all the same.  */
+  if (ctx && strcmp (ctx, "argument") == 0)
+    {
+      VType *pi = unalias (to), *av = unalias (v.type);
+      if (pi->kind == TK_OPTION && pi->elem && av->kind == TK_PTR)
+	pi = unalias (pi->elem);
+      if (pi->kind == TK_IFACE && av->kind != TK_IFACE && !iface_mut_arg
+	  && pi->decl && !pi->decl->is_pub && pi->mod && fc.mod
+	  && pi->mod != fc.mod
+	  && !fc.mod->is_vlib && !fc.discard && !fc.implicit_call
+	  && fc.subst.empty () && loc != UNKNOWN_LOCATION)
+	{
+	  error_at (loc, "%qs cannot implement private interface %<%s.%s%> of "
+		    "other module", v.type->name.c_str (),
+		    pi->mod->path.c_str (), pi->decl->name.c_str ());
+	  return error_value ();
+	}
+    }
   VType *f = unalias (v.type);
   VType *t = unalias (to);
   tree gt = gcc_type (to);
@@ -2240,6 +2359,18 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       Value c;
       if (c_conversion (fc, v, to, c))
 	return c;
+    }
+  if (f->kind == TK_NIL)
+    {
+      if (!nil_converts (fc, v, to, loc, ctx))
+	return error_value ();
+      /* What an option holds is converted next, and was checked here.  */
+      VType *p = t;
+      while ((p->kind == TK_OPTION || p->kind == TK_RESULT) && p->elem)
+	p = unalias (p->elem);
+      if (p != t && (p->kind == TK_PTR || p->kind == TK_FN
+		     || p->kind == TK_IFACE))
+	v.unsafe_value = true;
     }
   /* The official compiler passes the variable of a loop over a range for an
      integer of any type.  */
@@ -6973,6 +7104,21 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   if (ta->kind == TK_NIL || tb->kind == TK_NIL)
     {
       Value x = ta->kind == TK_NIL ? b : a;
+      /* As with the official compiler, only what can be nil.  */
+      if (!x.mut_ref && fc.subst.empty () && !fc.discard && fc.file
+	  && !translated_code (fc))
+	switch (unalias (x.type)->kind)
+	  {
+	  case TK_IFACE: case TK_CHAN: case TK_MAP: case TK_THREAD:
+	  case TK_INT: case TK_INT_LIT: case TK_FLOAT: case TK_FLOAT_LIT:
+	  case TK_BOOL: case TK_STRING: case TK_ENUM: case TK_ARRAY:
+	  case TK_FIXED: case TK_STRUCT: case TK_SUM:
+	    error_at (loc, "cannot compare with %<nil%> because %qs is not a "
+		      "pointer", x.type->name.c_str ());
+	    return error_value ();
+	  default:
+	    break;
+	  }
       /* An optional reference is nil when it is none, as with the
 	 official compiler, or holds a null reference.  */
       VType *xu = unalias (x.type);
@@ -8319,6 +8465,11 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 			     fn.c_str (), tn.c_str ());
       return true;
     case TK_FN:
+      if (uf->kind == TK_NIL && !v.unsafe_value)
+	return !unsafe_rule (fc, loc, op && op->kind == E_NIL
+				      ? unless_generic (fc, Upstream::error)
+				      : Upstream::none,
+			     "%<nil%> is only allowed in %<unsafe%> code");
       if (from_int)
 	return !stricter_rule (loc, Upstream::warning,
 			       "casting a number to the function type %qs is "
@@ -8389,6 +8540,9 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
   VType *ub = unalias (t), *uv = unalias (v.type);
   if (op->kind == E_NIL)
     return !unsafe_rule (fc, op->loc, unless_generic (fc, Upstream::error),
+			 "%<nil%> is only allowed in %<unsafe%> code");
+  if (uv->kind == TK_NIL && !v.unsafe_value)
+    return !unsafe_rule (fc, op->loc, Upstream::none,
 			 "%<nil%> is only allowed in %<unsafe%> code");
   bool is_struct = ub->kind == TK_STRUCT;
   if (is_integer (uv) || is_float (uv) || uv->kind == TK_INT_LIT
@@ -8656,7 +8810,8 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
       fc.pop_stmts ();
       auto narrow = [] (const Value &x) {
 	VType *u = x.ok () ? unalias (x.type) : nullptr;
-	return u && ((u->kind == TK_INT && u->bits < 32 && !u->is_rune)
+	return u && ((u->kind == TK_INT && u->bits < 32 && !u->is_rune
+		      && !u->is_char)
 		     || u->kind == TK_INT_LIT);
       };
       if (pa.ok () && pb.ok () && narrow (pa) && narrow (pb)
@@ -9447,7 +9602,16 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	    if (arg->kind == E_NIL && is_type_expr (fc, x->a, &t) && t
 		&& (unalias (t)->kind == TK_SUM
 		    || unalias (t)->kind == TK_IFACE))
-	      return Value (null_pointer_node, ptr_to (t));
+	      {
+		if (strip_parens (x->args[0])->kind == E_NIL
+		    && !null_allowed (fc, arg) && !fc.discard
+		    && !translated_code (fc)
+		    && unsafe_rule (fc, arg->loc, Upstream::none,
+				    "%<nil%> is only allowed in %<unsafe%> "
+				    "code"))
+		  return error_value ();
+		return Value (null_pointer_node, ptr_to (t));
+	      }
 	    if (flag_v_issue_compatible && is_type_expr (fc, x->a, &t) && t
 		&& unalias (t)->kind == TK_IFACE)
 	      {
@@ -10060,11 +10224,7 @@ lower_is (FnCtx &fc, Expr *e)
       tree o = v.lvalue ? v.t : save_to_tmp (fc, v.t);
       tree r;
       if (unalias (t)->kind == TK_IFACE)
-	{
-	  v_mark_addressable (o);
-	  r = build_call_n (rt ("__v_iface_is"), 2, build_fold_addr_expr (o),
-			    build_fold_addr_expr (typeinfo_decl (unalias (t))));
-	}
+	r = iface_holds_iface (o, vt, t);
       else
 	{
 	  VType *ct = unalias (t)->kind == TK_PTR ? t->elem : t;
@@ -10806,7 +10966,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	  r = error_value ();
 	  break;
 	}
-      if (expected && is_ptr_like (expected))
+      if (expected && (unalias (expected)->kind == TK_PTR
+		       || unalias (expected)->kind == TK_VOIDPTR))
 	r = Value (fold_convert (gcc_type (expected), null_pointer_node),
 		   expected);
       else
@@ -10908,6 +11069,14 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    or_block = val->block;
 		    val = val->a;
 		  }
+	      }
+	    /* As with the official compiler, a nil is sent only cast.  */
+	    if (nil_literal_p (val) && fc.subst.empty ()
+		&& !translated_code (fc))
+	      {
+		error_at (val->loc, "cannot use %<<-%> with %<nil%>");
+		r = error_value ();
+		break;
 	      }
 	    Value v = lower_expr (fc, val, ct->elem);
 	    v = stored_value (fc, v, ct->elem, val->loc);
@@ -11374,6 +11543,15 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  {
 		    v = value_to_tmp (fc, v);
 		    fc.add (arr_stmts);
+		  }
+		/* As with the official compiler, a nil is appended only
+		   cast.  */
+		if (nil_literal_p (rhs) && fc.subst.empty ()
+		    && !translated_code (fc))
+		  {
+		    error_at (rhs->loc, "cannot use %<<<%> with %<nil%>");
+		    r = error_value ();
+		    break;
 		  }
 		/* As with the official compiler, `a << ...x` of a value X
 		   that is no array appends it.  */

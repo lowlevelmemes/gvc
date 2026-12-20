@@ -639,7 +639,8 @@ DeclChecker::receiver (FnDecl *fd)
   VType *b = named (r);
   bool kept = r->kind == TR_NAME && (r->mod == "C" || !b);
   if (!kept && !local_p (r)
-      && (r->kind == TR_NAME ? !b->decl : r->kind != TR_ANON_STRUCT))
+      && (r->kind == TR_NAME ? !b->decl || (b->mod && b->mod != m)
+	  : r->kind != TR_ANON_STRUCT))
     {
       std::string n = typeref_to_string (r);
       error_at (loc, "cannot define new methods on non-local type %qs; "

@@ -2585,10 +2585,7 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 		    continue;
 		  }
 		if (unalias (ct)->kind == TK_IFACE)
-		  c = build_call_n (rt ("__v_iface_is"), 2,
-				    build_fold_addr_expr (s),
-				    build_fold_addr_expr (typeinfo_decl
-							  (unalias (ct))));
+		  c = iface_holds_iface (s, st, ct);
 		else
 		  {
 		    tree itab = fold_convert (build_pointer_type
@@ -4961,6 +4958,12 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     return error_value ();
   if (!visible_literal_ok (fc, e, t))
     return error_value ();
+  if (u->kind == TK_ENUM && e->type && e->type->kind == TR_NAME
+      && !fc.subst.count (e->type->name) && !translated_code (fc))
+    {
+      error_at (e->loc, "cannot initialize enums");
+      return error_value ();
+    }
   /* As with the official compiler, the zero value of a function type, which
      is no function, is no literal.  */
   if (u->kind == TK_FN && e->type && e->type->kind == TR_NAME

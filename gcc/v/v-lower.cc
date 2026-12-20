@@ -4590,6 +4590,7 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope,
       fc.unsafe_depth++;
       Value v = lower_block_value (fc, last->body, expected, true, unused);
       fc.unsafe_depth--;
+      v.unsafe_value = true;
       if (push_scope)
 	fc.pop_scope ();
       return v;
@@ -7656,9 +7657,12 @@ resolve_const (ConstInfo *c)
     return;
   if (c->resolving)
     {
+      c->type = bt.err;
+      /* One whose type is only looked for goes on being resolved.  */
+      if (global_dc->get_diagnostic_buffer ())
+	return;
       error_at (c->decl->loc, "constant %qs depends on itself",
 		c->decl->name.c_str ());
-      c->type = bt.err;
       c->resolved = true;
       return;
     }

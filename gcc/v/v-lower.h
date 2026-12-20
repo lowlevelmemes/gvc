@@ -591,6 +591,9 @@ Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
 /* The interface value V, of any interface, as one of IFACE, whose method
    table is looked up at run time from the type that V holds.  */
 tree recast_iface (FnCtx &fc, tree v, VType *iface, VType *from = nullptr);
+/* Whether what the lvalue O, an interface of type FROM, holds implements the
+   interface IFACE.  */
+tree iface_holds_iface (tree o, VType *from, VType *iface);
 
 /* Whether the elements of the array or fixed array type A become values
    of the interface IFACE: values, references to values or other
