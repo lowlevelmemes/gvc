@@ -3167,7 +3167,9 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 		variadic = true;
 		pt = array_of (pt);
 	      }
-	    ps.push_back (pt);
+	    if (p.is_shared && refuse_shared_reference (pt, p.loc))
+	      pt = bt.err;
+	    ps.push_back (p.is_shared && !is_error (pt) ? shared_of (pt) : pt);
 	    muts.push_back (p.is_mut);
 	  }
 	VType *ret = t->sig->ret ? resolve_type (t->sig->ret, ctx) : bt.void_;
@@ -4506,6 +4508,26 @@ takes_shared_p (const FnDecl *fd)
     if (p.is_shared)
       return true;
   return false;
+}
+
+/* Add to PS the types of the parameters of F in the type that it has as a
+   value, and to MUTS whether they are `mut`.  A shared one, which refers to
+   the value and its lock, is of a type of its own, as that of a function
+   literal is, and no `mut` one or reference to the value.  */
+
+void
+value_params (const FnInfo *f, std::vector<VType *> &ps,
+	      std::vector<bool> &muts)
+{
+  const FnDecl *fd = f->decl ? f->decl
+		     : f->generic_of ? f->generic_of->decl : nullptr;
+  for (size_t i = 0; i < f->params.size (); i++)
+    {
+      bool shared = fd && i < fd->sig.params.size ()
+		    && fd->sig.params[i].is_shared;
+      ps.push_back (shared ? shared_of (f->params[i]) : f->params[i]);
+      muts.push_back (!shared && f->param_mut[i]);
+    }
 }
 
 /* Whether T is a generic interface without its type arguments, which, as

@@ -1673,8 +1673,10 @@ fn_type_param_names (VType *t)
 	    || f->decl->sig.params.size () != t->params.size ())
 	  continue;
 	resolve_fn (f);
-	if (fn_type (f->params, f->param_mut, f->ret, f->variadic,
-		     f->c_variadic) == t)
+	std::vector<VType *> ps;
+	std::vector<bool> muts;
+	value_params (f, ps, muts);
+	if (fn_type (ps, muts, f->ret, f->variadic, f->c_variadic) == t)
 	  return f->param_names;
       }
   return t->param_names;
@@ -2029,8 +2031,10 @@ lower_comptime_for (FnCtx &fc, Stmt *s)
 	  resolve_fn (kv.second);
 	  /* As with the official V compiler, the type of a method is that of
 	     a function of its parameters, but for its receiver.  */
-	  b.type = fn_type (kv.second->params, kv.second->param_mut,
-			    kv.second->ret, kv.second->variadic,
+	  std::vector<VType *> ps;
+	  std::vector<bool> muts;
+	  value_params (kv.second, ps, muts);
+	  b.type = fn_type (ps, muts, kv.second->ret, kv.second->variadic,
 			    kv.second->c_variadic);
 	  run (b);
 	}

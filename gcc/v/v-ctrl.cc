@@ -6768,7 +6768,8 @@ bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected, location_t loc,
       std::vector<bool> pm;
       for (auto &p : fd->sig.params)
 	{
-	  ps.push_back (fc.resolve (p.type));
+	  VType *t = fc.resolve (p.type);
+	  ps.push_back (p.is_shared && !is_error (t) ? shared_of (t) : t);
 	  pm.push_back (p.is_mut);
 	}
       VType *r = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;

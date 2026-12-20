@@ -742,7 +742,7 @@ fn_arg_type (FnCtx &fc, Expr *a, VType *want)
 	  VType *t = fc.resolve (p.type);
 	  if (p.is_variadic)
 	    t = array_of (t);
-	  ps.push_back (t);
+	  ps.push_back (p.is_shared && !is_error (t) ? shared_of (t) : t);
 	  pm.push_back (p.is_mut);
 	}
       VType *r = fd->sig.ret ? fc.resolve (fd->sig.ret) : bt.void_;

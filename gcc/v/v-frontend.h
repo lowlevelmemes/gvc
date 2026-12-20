@@ -503,6 +503,8 @@ bool type_implements (VType *t, VType *iface, std::string *why = nullptr,
 		      bool mut_arg = false);
 bool iface_embeds_p (VType *t, VType *iface, int depth = 0);
 bool takes_shared_p (const FnDecl *fd);
+void value_params (const FnInfo *f, std::vector<VType *> &ps,
+		   std::vector<bool> &muts);
 
 /* v-lower.cc: code generation.  */
 tree get_fn_decl (FnInfo *f);

@@ -3692,10 +3692,10 @@ fn_value (FnCtx &fc, FnInfo *f, Expr *e, VType *expected = nullptr)
       /* An unbound method: the receiver, with its `mut` or `&`, is the
 	 first parameter.  A mutable receiver is passed by reference, like
 	 any `mut` parameter.  */
-      if (f->recv_mut)
+      if (f->recv_mut || f->recv_shared)
 	{
-	  ps.push_back (f->recv);
-	  muts.push_back (true);
+	  ps.push_back (f->recv_shared ? shared_of (f->recv) : f->recv);
+	  muts.push_back (!f->recv_shared);
 	}
       else
 	{
@@ -3703,11 +3703,7 @@ fn_value (FnCtx &fc, FnInfo *f, Expr *e, VType *expected = nullptr)
 	  muts.push_back (false);
 	}
     }
-  for (size_t i = 0; i < f->params.size (); i++)
-    {
-      ps.push_back (f->params[i]);
-      muts.push_back (f->param_mut[i]);
-    }
+  value_params (f, ps, muts);
   VType *ft = fn_type (ps, muts, f->ret, f->variadic, f->c_variadic);
   tree d = get_fn_decl (f);
   return Value (fold_convert (gcc_type (ft), build_fold_addr_expr (d)), ft);
