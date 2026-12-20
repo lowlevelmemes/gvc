@@ -742,6 +742,12 @@ static void
 finish_record (tree rec, std::vector<tree> &fields, const std::string &name,
 	       bool c_abi = false)
 {
+  /* Types that hold each other were reported and broken up before, and what
+     a reference is to does not get here.  */
+  for (tree f : fields)
+    if (!COMPLETE_TYPE_P (TREE_TYPE (f)) && !seen_error ())
+      fatal_error (input_location, "internal V compiler error: the layout of "
+		   "%qs needs one that is not known yet", name.c_str ());
   if (!TYPE_PACKED (rec))
     for (tree f : fields)
       align_decl (f);
@@ -751,7 +757,8 @@ finish_record (tree rec, std::vector<tree> &fields, const std::string &name,
       DECL_CHAIN (*it) = chain;
       chain = *it;
     }
-  TYPE_FIELDS (rec) = chain;
+  for (tree v = TYPE_MAIN_VARIANT (rec); v; v = TYPE_NEXT_VARIANT (v))
+    TYPE_FIELDS (v) = chain;
   if (!name.empty () && TYPE_NAME (rec) == NULL_TREE)
     {
       tree td = build_decl (BUILTINS_LOCATION, TYPE_DECL,
@@ -880,27 +887,39 @@ gcc_int_type (VType *t)
     }
 }
 
+static tree gcc_type_referred_to (VType *t);
+
+/* Within gcc_type, or with gcc_type_depth raised.  */
+
 static tree
 build_fn_gtype (VType *t)
 {
   tree args = NULL_TREE;
   for (size_t i = t->params.size (); i-- > 0;)
     {
-      tree pt = gcc_type (t->params[i]);
+      tree pt = gcc_type_referred_to (t->params[i]);
       if (t->param_mut[i])
 	pt = build_pointer_type (pt);
       args = tree_cons (NULL_TREE, pt, args);
     }
-  tree ret = gcc_type (t->ret);
+  tree ret = gcc_type_referred_to (t->ret);
   if (t->c_variadic)
     return build_function_type (ret, args);
   return build_function_type (ret, chainon (args, void_list_node));
 }
 
+static int gcc_type_depth;
+static void lay_out_pending_types ();
+static tree gcc_type_1 (VType *t);
+
 tree
 gcc_fn_type (VType *t)
 {
-  return build_fn_gtype (t);
+  gcc_type_depth++;
+  tree r = build_fn_gtype (t);
+  if (--gcc_type_depth == 0)
+    lay_out_pending_types ();
+  return r;
 }
 
 tree
@@ -1124,14 +1143,11 @@ check_layout_cycles (VType *t)
     }
 }
 
-/* The structs that pointers were made to before they were laid out, as
-   a sum type made first that has a reference to a struct that holds the
-   sum type has them: they are laid out once the outermost type that is
-   being made, or the outermost struct that is being laid out, is done, as
-   they may hold it.  */
+/* The types that others only refer to, through pointers and function types:
+   they are laid out once the outermost type that is being made, or the
+   outermost struct that is being laid out, is done, as they may hold it.  */
 
-static std::vector<VType *> pending_structs;
-static int gcc_type_depth;
+static std::vector<VType *> pending_types;
 
 /* The array types made of a struct that was not laid out yet, as the
    parameter of a function type that a field of the struct has: they are
@@ -1170,13 +1186,18 @@ lay_out_incomplete_arrays ()
 }
 
 static void
-lay_out_pending_structs ()
+lay_out_pending_types ()
 {
-  while (!pending_structs.empty ())
+  while (!pending_types.empty ())
     {
-      VType *s = pending_structs.back ();
-      pending_structs.pop_back ();
-      complete_struct (s);
+      VType *s = pending_types.back ();
+      pending_types.pop_back ();
+      if (s->kind == TK_STRUCT)
+	complete_struct (s);
+      else if (s->kind == TK_SHARED)
+	gcc_type_1 (s);
+      else
+	gcc_type (s);
     }
 }
 
@@ -1194,18 +1215,95 @@ name_struct_record (tree rec, VType *t)
   DECL_CONTEXT (td) = translation_unit_decl ();
 }
 
-static tree gcc_type_1 (VType *t);
+static tree fixed_array_gtype (tree et, long long len);
 
 tree
 gcc_type (VType *t)
 {
-  if (t && t->gtype && !t->shell)
+  /* A shared value is a reference itself, to what lay_out_pending_types lays
+     out.  */
+  if (t && t->gtype && (!t->shell || t->kind == TK_SHARED)
+      && (t->kind != TK_FIXED || COMPLETE_TYPE_P (t->gtype)))
     return t->gtype;
   gcc_type_depth++;
-  tree r = gcc_type_1 (t);
+  tree r;
+  if (t && t->kind == TK_FIXED && t->gtype)
+    {
+      /* An array that was only referred to so far.  */
+      gcc_type (t->elem);
+      r = t->gtype;
+    }
+  else
+    r = gcc_type_1 (t);
+  if (!incomplete_arrays.empty ())
+    lay_out_incomplete_arrays ();
   if (--gcc_type_depth == 0)
-    lay_out_pending_structs ();
+    lay_out_pending_types ();
   return r;
+}
+
+/* The type that gcc_type gives for T, of which only a reference, or the type
+   of a function, is made: a type that holds others needs no layout for that,
+   and gets it later, as that which is being laid out may be among them.  */
+
+static tree
+gcc_type_referred_to (VType *t)
+{
+  if (!t || t->kind == TK_VOID)
+    return gcc_type (t);
+  VType *u = unalias (t);
+  if (u->gtype)
+    return u->gtype;
+  switch (u->kind)
+    {
+    case TK_STRUCT:
+      resolve_struct (u);
+      u->gtype = make_node (u->st && u->st->is_union ? UNION_TYPE
+			    : RECORD_TYPE);
+      name_struct_record (u->gtype, u);
+      break;
+    case TK_SUM: case TK_OPTION: case TK_RESULT: case TK_TUPLE:
+      u->gtype = make_node (RECORD_TYPE);
+      break;
+    case TK_FIXED:
+      {
+	tree et = gcc_type_referred_to (u->elem);
+	if (COMPLETE_TYPE_P (et))
+	  return gcc_type (u);
+	u->gtype = fixed_array_gtype (et, u->len);
+	incomplete_arrays.push_back (u->gtype);
+	return u->gtype;
+      }
+    default:
+      return gcc_type (u);
+    }
+  u->shell = true;
+  pending_types.push_back (u);
+  return u->gtype;
+}
+
+/* The record that T, a type that holds others, is laid out as: that which
+   gcc_type_referred_to made, if any.  */
+
+static tree
+record_to_lay_out (VType *t)
+{
+  if (!t->shell)
+    t->gtype = make_node (RECORD_TYPE);
+  t->shell = false;
+  return t->gtype;
+}
+
+/* The array type of LEN elements of type ET.  */
+
+static tree
+fixed_array_gtype (tree et, long long len)
+{
+  if (len > 0)
+    return build_array_type_nelts (et, len);
+  /* Zero-length arrays.  */
+  return build_array_type (et, build_range_type (sizetype, size_zero_node,
+						 size_int (-1)));
 }
 
 static tree
@@ -1255,23 +1353,10 @@ gcc_type_1 (VType *t)
       {
 	VType *e = t->elem;
 	VType *ue = e->kind == TK_VOID ? e : unalias (e);
-	if (e->kind == TK_VOID)
+	if (ue->kind == TK_VOID)
 	  r = ptr_type_node;
-	else if (ue->kind == TK_STRUCT && !ue->gtype)
-	  {
-	    /* A pointer needs no layout of what it points to: lay the
-	       struct out later, once what refers to it is made.  */
-	    resolve_struct (ue);
-	    tree rec = make_node (ue->st && ue->st->is_union ? UNION_TYPE
-				  : RECORD_TYPE);
-	    name_struct_record (rec, ue);
-	    ue->gtype = rec;
-	    ue->shell = true;
-	    pending_structs.push_back (ue);
-	    r = build_pointer_type (rec);
-	  }
 	else
-	  r = build_pointer_type (gcc_type (e));
+	  r = build_pointer_type (gcc_type_referred_to (e));
 	break;
       }
     case TK_ARRAY:
@@ -1279,18 +1364,7 @@ gcc_type_1 (VType *t)
       break;
     case TK_FIXED:
       {
-	tree et = gcc_type (t->elem);
-	if (t->len > 0)
-	  r = build_array_type_nelts (et, t->len);
-	else
-	  r = build_array_type (et, build_index_type (size_int (0)));
-	if (t->len == 0)
-	  {
-	    /* Zero-length arrays.  */
-	    r = build_array_type (et, build_range_type (sizetype,
-							size_zero_node,
-							size_int (-1)));
-	  }
+	r = fixed_array_gtype (gcc_type (t->elem), t->len);
 	if (!COMPLETE_TYPE_P (r))
 	  incomplete_arrays.push_back (r);
 	break;
@@ -1311,8 +1385,7 @@ gcc_type_1 (VType *t)
 	check_layout_cycles (t);
 	if (t->gtype && !t->shell)
 	  return t->gtype;
-	tree rec = make_node (RECORD_TYPE);
-	t->gtype = rec;
+	tree rec = record_to_lay_out (t);
 	tree u = make_node (UNION_TYPE);
 	std::vector<tree> uf;
 	const std::vector<VType *> &vs = sum_variants (t);
@@ -1339,8 +1412,7 @@ gcc_type_1 (VType *t)
     case TK_OPTION:
     case TK_RESULT:
       {
-	tree rec = make_node (RECORD_TYPE);
-	t->gtype = rec;
+	tree rec = record_to_lay_out (t);
 	std::vector<tree> f;
 	f.push_back (make_field ("state", unsigned_char_type_node, rec));
 	if (t->kind == TK_RESULT)
@@ -1355,8 +1427,7 @@ gcc_type_1 (VType *t)
       break;
     case TK_TUPLE:
       {
-	tree rec = make_node (RECORD_TYPE);
-	t->gtype = rec;
+	tree rec = record_to_lay_out (t);
 	std::vector<tree> f;
 	for (size_t i = 0; i < t->elems.size (); i++)
 	  {
@@ -1369,13 +1440,22 @@ gcc_type_1 (VType *t)
       }
     case TK_SHARED:
       {
-	tree rec = make_node (RECORD_TYPE);
+	/* A reference to the value with its lock, which is laid out later as
+	   what other references are to is.  */
+	if (!t->shell)
+	  {
+	    t->gtype = build_pointer_type (make_node (RECORD_TYPE));
+	    t->shell = true;
+	    pending_types.push_back (t);
+	    return t->gtype;
+	  }
+	t->shell = false;
+	tree rec = TREE_TYPE (t->gtype);
 	std::vector<tree> f;
 	f.push_back (make_field ("mtx", ptr_type_node, rec));
 	f.push_back (make_field ("val", gcc_type (t->elem), rec));
 	finish_record (rec, f, t->cname);
-	r = build_pointer_type (rec);
-	break;
+	return t->gtype;
       }
     case TK_GENERIC:
       error ("internal V compiler error: unsubstituted generic type %qs",
@@ -1502,7 +1582,7 @@ complete_struct (VType *t)
   if (!incomplete_arrays.empty ())
     lay_out_incomplete_arrays ();
   if (--gcc_type_depth == 0)
-    lay_out_pending_structs ();
+    lay_out_pending_types ();
 }
 
 /* Whether a value of type T holds references to what the collector manages;
