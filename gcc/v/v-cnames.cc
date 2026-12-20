@@ -161,6 +161,195 @@ check_exports ()
     }
 }
 
+/* Report NAME, that of a WHAT at LOC in the file FU, if it is none for a
+   value, or with TYPE, for a type, as with the official compiler.  Those of a
+   @[generated] file only have to leave the symbols made of them alone.  */
+
+void
+check_declared_name (FileUnit *fu, const std::string &name, const char *what,
+		     location_t loc, bool type)
+{
+  static std::set<std::pair<location_t, std::string> > reported;
+  if (!fu || fu->is_translated || name.empty () || name == "_"
+      || loc == UNKNOWN_LOCATION
+      || (fu->mod && fu->mod->is_vlib)
+      || !reported.insert (std::make_pair (loc, name)).second)
+    return;
+  const char *n = name.c_str ();
+  if (find_attr (fu->module_attrs, "generated"))
+    {
+      bool twice = name.find ("__") != std::string::npos;
+      if (twice && (type || !ISUPPER (name[0])))
+	error_at (loc, "%s %qs cannot contain %<__%>, which symbols are made "
+		  "with", what, n);
+      else if (type && name.back () == '_')
+	error_at (loc, "%s %qs cannot end with %<_%>, as symbols are made "
+		  "with %<__%>", what, n);
+      if (type)
+	return;
+      size_t i = 1;
+      while (i < name.size () && ISLOWER (name[i]))
+	i++;
+      size_t digits = i;
+      while (i < name.size () && ISDIGIT (name[i]))
+	i++;
+      if (ISUPPER (name[0]))
+	error_at (loc, "%s %qs cannot start with an uppercase letter, only "
+		  "type names can", what, n);
+      else if (!twice && name.size () > 1 && name[0] == '_'
+	       && ISUPPER (name[1]))
+	error_at (loc, "%s %qs cannot start with %<_%> and an uppercase "
+		  "letter, as names that C reserves do", what, n);
+      else if (name[0] == '_' && i == name.size () && i > digits)
+	error_at (loc, "%s %qs is reserved for temporaries", what, n);
+      return;
+    }
+  if (type)
+    {
+      if (!ISUPPER (name[0]))
+	error_at (loc, "%s %qs must begin with capital letter", what, n);
+      return;
+    }
+  if (name.size () > 1 && name[0] == '_')
+    error_at (loc, "%s %qs cannot start with %<_%>", what, n);
+  for (char c : name)
+    if (ISUPPER (c))
+      {
+	error_at (loc, "%s %qs cannot contain uppercase letters, use "
+		  "snake_case instead", what, n);
+	break;
+      }
+}
+
+/* The parameter P in the file FU: in ordinary files, only its first letter
+   matters.  */
+
+void
+check_parameter_name (FileUnit *fu, const std::string &name, location_t loc)
+{
+  if (!fu || name.empty ())
+    return;
+  if (!fu->is_translated && find_attr (fu->module_attrs, "generated"))
+    check_declared_name (fu, name, "parameter name", loc, false);
+  else if (ISUPPER (name[0]) && !(fu->mod && fu->mod->is_vlib))
+    error_at (loc, "parameter name must not begin with upper case letter "
+	      "(%qs)", name.c_str ());
+}
+
+/* Check the names that the module M declares.  */
+
+void
+check_declared_names (Module *m)
+{
+  if (m->is_vlib)
+    return;
+  for (FileUnit *fu : m->files)
+    {
+      bool generated = find_attr (fu->module_attrs, "generated") != nullptr;
+      /* That of a module is that of its directory, also in generated ones.  */
+      if (fu->module_loc != UNKNOWN_LOCATION && !fu->is_translated)
+	{
+	  std::string n
+	    = fu->module_name.substr (fu->module_name.rfind ('.') + 1);
+	  bool upper = false;
+	  for (char c : n)
+	    upper |= ISUPPER (c);
+	  if (n.size () > 1 && n[0] == '_')
+	    error_at (fu->module_loc, "module name %qs cannot start with "
+		      "%<_%>", n.c_str ());
+	  if (upper)
+	    error_at (fu->module_loc, "module name %qs cannot contain "
+		      "uppercase letters, use snake_case instead", n.c_str ());
+	}
+      for (auto &imp : fu->imports)
+	if (imp.alias.size () > 1 && imp.alias[0] == '_')
+	  error_at (imp.loc, "module alias %qs cannot start with %<_%>",
+		    imp.alias.c_str ());
+      for (Decl *d : fu->decls)
+	switch (d->kind)
+	  {
+	  case D_FN:
+	    {
+	      FnDecl *fd = static_cast<FnDecl *> (d);
+	      if (fd->is_c || fd->is_operator || !fd->body)
+		break;
+	      check_declared_name (fu, d->name,
+				   fd->is_method || !fd->static_type.empty ()
+				   ? "method name" : "function name", d->loc,
+				   false);
+	      for (const Param &p : fd->sig.params)
+		check_parameter_name (fu, p.name, p.loc);
+	      break;
+	    }
+	  case D_STRUCT:
+	    {
+	      StructDecl *sd = static_cast<StructDecl *> (d);
+	      if (sd->is_c)
+		break;
+	      check_declared_name (fu, d->name, "struct name", d->loc, true);
+	      for (const FieldDecl &f : sd->fields)
+		if (!f.is_embed)
+		  check_declared_name (fu, f.name, "field name", f.loc, false);
+	      break;
+	    }
+	  case D_INTERFACE:
+	    {
+	      InterfaceDecl *id = static_cast<InterfaceDecl *> (d);
+	      check_declared_name (fu, d->name, "interface name", d->loc,
+				   true);
+	      for (const FieldDecl &f : id->fields)
+		if (!f.is_embed)
+		  check_declared_name (fu, f.name, "field name", f.loc, false);
+	      for (const FnDecl *x : id->methods)
+		check_declared_name (fu, x->name, "method name", x->loc,
+				     false);
+	      break;
+	    }
+	  case D_ENUM:
+	    check_declared_name (fu, d->name, "enum name", d->loc, true);
+	    for (const EnumField &f : static_cast<EnumDecl *> (d)->fields)
+	      if (generated || (!f.name.empty () && f.name[0] != '_'))
+		check_declared_name (fu, f.name, "field name", f.loc, false);
+	    break;
+	  case D_TYPE:
+	    {
+	      TypeDecl *td = static_cast<TypeDecl *> (d);
+	      if (!td->is_c)
+		check_declared_name (fu, d->name, td->is_sum ? "sum type"
+				     : td->variants.size () == 1
+				       && td->variants[0]
+				       && td->variants[0]->kind == TR_FN
+				     ? "fn type" : "type alias", d->loc, true);
+	      break;
+	    }
+	  case D_CONST:
+	    if (d->name == "_")
+	      error_at (d->loc, "cannot use %<_%> as a const name");
+	    else if (generated)
+	      check_declared_name (fu, d->name, "const name", d->loc, false);
+	    else if (!fu->is_translated)
+	      for (char c : d->name)
+		if (ISUPPER (c))
+		  {
+		    error_at (d->loc, "const names cannot contain uppercase "
+			      "letters, use snake_case instead");
+		    break;
+		  }
+	    break;
+	  case D_GLOBAL:
+	    if (find_attr (d->attrs, "c_extern"))
+	      break;
+	    if (d->name == "_")
+	      error_at (d->loc, "cannot use %<_%> as a global name");
+	    else
+	      check_declared_name (fu, d->name, "global name", d->loc, false);
+	    break;
+	  default:
+	    break;
+	  }
+    }
+}
+
 /* Sections that mean something to the linker, the loader or the run time of
    C, which run what some of them hold; and those of data and of code, where
    only these belong.  Names are compared up to the second dot.  */

@@ -451,6 +451,11 @@ FileScope &file_scope (FileUnit *fu);
    run time (v-cnames.cc).  */
 void check_export_name (const std::string &name, location_t loc);
 void check_exports ();
+void check_declared_name (FileUnit *fu, const std::string &name,
+			  const char *what, location_t loc, bool type);
+void check_parameter_name (FileUnit *fu, const std::string &name,
+			   location_t loc);
+void check_declared_names (Module *m);
 bool eval_static_condition (Expr *e);
 bool comptime_ident_true (const std::string &name, bool is_custom,
 			  bool *known = nullptr);

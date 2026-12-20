@@ -7022,6 +7022,8 @@ lower_fn_lit_1 (FnCtx &fc, Expr *e, VType *expected)
       pmut.push_back (p.is_mut);
       pnames.push_back (p.name);
       check_shadowing (fc, p.name, p.loc, ShadowKind::lambda, t);
+      if (!fc.discard)
+	check_parameter_name (fc.file, p.name, p.loc);
     }
   /* `typeof(x)` in the result type names the type of the parameter X,
      as with the official compiler, rather than that of an X outside.  */

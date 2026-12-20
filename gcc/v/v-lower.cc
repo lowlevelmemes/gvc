@@ -5276,6 +5276,10 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	}
       check_import_name (fc, fc.file, l->name, l->loc);
       check_shadowing (fc, l->name, l->loc, ShadowKind::decl, v.type);
+      /* As with the official compiler, not those that take the values of one
+	 call.  */
+      if (!fc.discard)
+	check_declared_name (fc.file, l->name, "variable name", l->loc, false);
       if (l->is_shared || (s->lhs_mut[i] && false))
 	{
 	  /* shared x := value: allocate the shared block.  As with the
@@ -7032,6 +7036,8 @@ loop_var (FnCtx &fc, Stmt *s, bool key, VType *t)
   const std::string &n = key ? s->key_var : s->val_var;
   location_t l = key ? s->key_loc : s->val_loc;
   check_shadowing (fc, n, l, ShadowKind::loop, t);
+  if (!fc.discard)
+    check_declared_name (fc.file, n, "variable name", l, false);
   return l != UNKNOWN_LOCATION ? l : s->loc;
 }
 
@@ -8762,6 +8768,7 @@ compile_files (unsigned n, const char **names)
 	}
 
   check_exports ();
+  check_declared_names (m);
 
   /* Lower every function with a body in this module.  */
   for (auto *f : m->all_fns)
