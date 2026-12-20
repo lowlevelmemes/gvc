@@ -2680,6 +2680,18 @@ register_fn (Module *m, FnDecl *fd)
 	  && recv->kind != TK_ALIAS && recv->kind != TK_SUM
 	  && recv->kind != TK_IFACE)
 	mpre = pre;
+      /* As with the official compiler, an operator changes none of its
+	 operands, but for an index.  */
+      if (fd->is_operator && fd->name[0] != '[')
+	{
+	  if (fd->receiver.is_mut)
+	    error_at (fd->receiver.loc, "receiver cannot be %<mut%> for "
+		      "operator overloading");
+	  for (auto &p : fd->sig.params)
+	    if (p.is_mut)
+	      error_at (p.loc, "argument cannot be %<mut%> for operator "
+			"overloading");
+	}
       /* As with the official compiler, the methods of enums take one
 	 underscore, and operator overloads an internal prefix.  */
       f->sym_base = (fd->is_operator ? "__internal_symbol_op_" : "") + mpre
