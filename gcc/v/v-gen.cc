@@ -590,9 +590,12 @@ typeinfo_decl (VType *t)
       std::vector<std::pair<FnInfo *, std::vector<std::string> > > ms;
       std::set<std::string> seen;
       collect_methods (t, ms, seen, std::vector<std::string> ());
-      /* Those that take a shared value are no methods of an interface.  */
+      /* Those that take a shared value are no methods of an interface, nor
+	 are those of what a union holds.  */
       for (size_t i = ms.size (); i-- > 0;)
-	if (takes_shared_p (ms[i].first->decl))
+	if (takes_shared_p (ms[i].first->decl)
+	    || (!flag_v_issue_compatible
+		&& embedded_in_union_p (t, ms[i].second)))
 	  ms.erase (ms.begin () + i);
       if (!ms.empty ())
 	{
@@ -633,13 +636,16 @@ typeinfo_decl (VType *t)
 	  complete_struct (u);
 	  /* Its fields and, for the interfaces that casts look up at run
 	     time, those of the structs embedded in it, which its own
-	     fields hide.  */
+	     fields hide; without those of unions, which only unsafe code
+	     reads.  */
 	  std::vector<tree> fl;
 	  std::set<std::string> seen;
-	  std::function<void (VType *, tree, int)> add
-	    = [&] (VType *st, tree base, int depth) {
+	  std::function<void (VType *, tree, int, bool)> add
+	    = [&] (VType *st, tree base, int depth, bool overlaid) {
+		overlaid |= st->st->is_union && !st->is_c
+			    && !flag_v_issue_compatible;
 		for (auto &fi : st->st->fields)
-		  if (seen.insert (fi.name).second)
+		  if (seen.insert (fi.name).second && !overlaid)
 		    fl.push_back (field_entry
 				    (fi.name,
 				     fold_convert (v_int_type (),
@@ -662,11 +668,11 @@ typeinfo_decl (VType *t)
 			complete_struct (et);
 			add (et, size_binop (PLUS_EXPR, base,
 					     byte_position (fi.field)),
-			     depth + 1);
+			     depth + 1, overlaid);
 		      }
 		  }
 	      };
-	  add (u, size_zero_node, 0);
+	  add (u, size_zero_node, 0, false);
 	  if (!fl.empty ())
 	    {
 	      tree at = build_array_type_nelts (field_entry_type (),

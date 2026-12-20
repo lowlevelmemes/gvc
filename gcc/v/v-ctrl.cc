@@ -3500,6 +3500,9 @@ shared_block (FnCtx &fc, Expr *x, tree *blk, std::string *name,
       if (unalias (obj.type)->kind == TK_STRUCT)
 	{
 	  Value f = field_access (fc, obj, x->name, x->loc, true);
+	  if (f.ok () && unalias (f.type)->kind == TK_SHARED
+	      && !union_read_ok (fc, f, x->loc))
+	    return false;
 	  if (f.ok () && unalias (f.type)->kind == TK_SHARED)
 	    {
 	      *blk = f.t;
@@ -5536,7 +5539,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	      {
 		Value bv (build3 (COMPONENT_REF, TREE_TYPE (bf.field), base,
 				  bf.field, NULL_TREE), bf.type);
-		v = convert_to (fc, bv, f.type, e->c->loc, "struct update");
+		bv.through_union = base_st->st->is_union && !base_st->is_c;
+		if (union_read_ok (fc, bv, e->c->loc))
+		  v = convert_to (fc, bv, f.type, e->c->loc, "struct update");
+		else
+		  v = error_value ();
 		break;
 	      }
 	}

@@ -2453,6 +2453,16 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (fs && ts && fs != ts && fs->kind == TK_STRUCT
 	  && ts->kind == TK_STRUCT && find (fs, 0))
 	{
+	  Value member;
+	  VType *on = fs;
+	  for (const FieldInfo *fi : path)
+	    {
+	      if (on->st->is_union && !on->is_c)
+		member.through_union = 1;
+	      on = unalias (fi->type);
+	    }
+	  if (!union_read_ok (fc, member, loc))
+	    return error_value ();
 	  tree obj = f->kind == TK_PTR
 		     ? build_simple_mem_ref (save_to_tmp (fc, v.t))
 		     : v.lvalue ? v.t : save_to_tmp (fc, v.t);
@@ -4556,9 +4566,11 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		while (ct->kind == TK_PTR)
 		  {
 		    bool m = cur.is_mut || !cur.lvalue || cur.mut_ref;
+		    unsigned char through = cur.through_union ? 2 : 0;
 		    cur = Value (build_simple_mem_ref (cur.t), ct->elem);
 		    cur.lvalue = true;
 		    cur.is_mut = m;
+		    cur.through_union = through;
 		    ct = unalias (cur.type);
 		  }
 		complete_struct (ct);
@@ -4582,6 +4594,8 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		    n.imm_owner = ct;
 		  }
 		n.union_member = ct->st && ct->st->is_union && !ct->is_c;
+		n.through_union = cur.through_union ? cur.through_union
+				  : n.union_member;
 		n.sum_payload = cur.sum_payload;
 		n.held_in = cur.held_in;
 		cur = n;
@@ -4747,6 +4761,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	    tree pt = build_pointer_type (gcc_type (ft));
 	    tree addr = NULL_TREE;
 	    bool lv = true, mut = true;
+	    unsigned char through = 0;
 	    for (size_t n = idx.size (); n-- > 0 && lv;)
 	      {
 		size_t i = (size_t) idx[n];
@@ -4762,6 +4777,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		/* The official compiler does not check whether the variants
 		   declare the field mutable.  */
 		mut &= fv.is_mut || (flag_v_issue_compatible && obj.is_mut);
+		through = std::max (through, fv.through_union);
 		tree a = fold_convert (pt, addr_of (fc, fv));
 		if (!addr)
 		  addr = only ? build3 (COND_EXPR, pt,
@@ -4787,6 +4803,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		Value r (build_simple_mem_ref (addr), ft);
 		r.lvalue = true;
 		r.is_mut = obj.is_mut && mut;
+		r.through_union = through;
 		return r;
 	      }
 	  }
@@ -4795,12 +4812,14 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	   since replaced with, has no such field.  */
 	tree sw = only ? build_panic ("the value has no field " + name
 				      + " any more", loc) : NULL_TREE;
+	unsigned char through = 0;
 	for (size_t n = idx.size (); n-- > 0;)
 	  {
 	    size_t i = (size_t) idx[n];
 	    Value pv (sum_payload (s, t, (int) i), vs[i]);
 	    pv.lvalue = true;
 	    Value fv = field_access (fc, pv, name, loc, true);
+	    through = std::max (through, fv.through_union);
 	    tree set = build2 (MODIFY_EXPR, TREE_TYPE (res), res, fv.t);
 	    if (!sw)
 	      sw = set;
@@ -4811,7 +4830,9 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 			   set, sw);
 	  }
 	fc.add (sw);
-	return Value (res, ft);
+	Value r (res, ft);
+	r.through_union = through;
+	return r;
       }
     default:
       break;
@@ -4961,20 +4982,35 @@ typeof_meta_type (FnCtx &fc, Expr *e)
   return comptime_type_expr (fc, e);
 }
 
-/* As V's documentation has it, refuse outside unsafe to read the member M
-   of a union, or to take its address.  Returns false after reporting an
-   error.  */
+/* As V's documentation has it, refuse outside unsafe to read M where it is in
+   a member of a union, or was reached through one, or to take its address.
+   Returns false after reporting an error.  UPSTREAM is what the official V
+   compiler does: it only warns, and only where a selector names the member.  */
 
-static bool
-union_read_ok (FnCtx &fc, const Value &m, location_t loc)
+bool
+union_read_ok (FnCtx &fc, Value &m, location_t loc, Upstream upstream)
 {
-  if (!m.union_member || fc.unsafe_depth > 0 || fc.discard
-      || translated_code (fc))
+  if (!m.through_union)
     return true;
-  /* As V's documentation has it; the official V compiler only warns.  */
-  return !unsafe_rule (fc, loc, unless_generic (fc, Upstream::warning),
+  m.through_union = 0;
+  if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
+    return true;
+  return !unsafe_rule (fc, loc, unless_generic (fc, upstream),
 		       "reading a union field (or its address) requires "
 		       "%<unsafe%>");
+}
+
+/* Whether T is a union, or a reference to one, whose members the official V
+   compiler has an opinion on.  */
+
+static Upstream
+union_upstream (VType *t)
+{
+  VType *u = unalias (t);
+  while (u->kind == TK_PTR && u->elem)
+    u = unalias (u->elem);
+  return u->kind == TK_STRUCT && u->st && u->st->is_union
+	 ? Upstream::warning : Upstream::none;
 }
 
 /* The method NAME of OBJ as a value, obj.method, or null if OBJ has
@@ -5486,7 +5522,7 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
       if (!check_visible_field (fc, obj.type, e->name, e->loc))
 	return error_value ();
       report_field_deprecation (fc, obj.type, e->name, e->loc);
-      if (!union_read_ok (fc, f, e->loc))
+      if (!union_read_ok (fc, f, e->loc, union_upstream (obj.type)))
 	return error_value ();
       f = shared_field_value (fc, e, f, false);
       if (!f.ok ())
@@ -6527,6 +6563,8 @@ lower_lvalue (FnCtx &fc, Expr *e)
 static Value
 lower_lvalue_1 (FnCtx &fc, Expr *e)
 {
+  bool union_store = fc.union_store;
+  fc.union_store = false;
   /* What a single read of a shared map gives is the receiver of a method,
      or what holds it, too: a copy, which a `mut` method does not take.  */
   if (fc.lvalue_for_read && !fc.discard)
@@ -6615,7 +6653,11 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	return lower_expr (fc, e);
       }
     case E_PAREN:
+      fc.union_store = union_store;
       return lower_lvalue (fc, e->a);
+    case E_COMPTIME_SELECTOR:
+      fc.union_store = union_store;
+      return lower_expr (fc, e);
     case E_IF:
       {
 	/* An `if` that gives arrays or maps, which share what they hold,
@@ -6733,6 +6775,11 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	  return error_value ();
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
+	if (union_store && f.through_union == 1
+	    && unalias (f.type)->kind != TK_SHARED)
+	  f.through_union = 0;
+	else if (!union_read_ok (fc, f, e->loc, union_upstream (obj.type)))
+	  return error_value ();
 	f = shared_field_value (fc, e, f, !fc.lvalue_for_read);
 	if (!f.ok ())
 	  return f;
@@ -6896,7 +6943,10 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
   std::string saved_uncast = fc.uncast_path;
   if (expr_path (lhs, cpath) && fc.find_cast (cpath))
     fc.uncast_path = cpath;
-  Value lv = auto_deref_target (fc, lhs, lower_lvalue (fc, lhs), rhs.type);
+  fc.union_store = true;
+  Value place = lower_lvalue (fc, lhs);
+  fc.union_store = false;
+  Value lv = auto_deref_target (fc, lhs, place, rhs.type);
   fc.uncast_path = saved_uncast;
   if (!lv.ok ())
     return error_value ();
@@ -9858,8 +9908,6 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (string_byte)
 	  v.is_mut = false;
 	if (!element_address_ok (fc, x))
-	  return error_value ();
-	if (!union_read_ok (fc, v, x->loc))
 	  return error_value ();
 	/* What a reference to the payload of a sum type points to would
 	   change type with a variant assigned to the sum, which the official

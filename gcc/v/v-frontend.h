@@ -541,6 +541,7 @@ std::string modules_known_to (Module *of);
 /* Report the type T, of another module than M, at LOC if it is private.
    Returns false then.  */
 bool check_type_visible (Module *m, VType *t, location_t loc);
+bool embedded_in_union_p (VType *t, const std::vector<std::string> &path);
 bool type_implements (VType *t, VType *iface, std::string *why = nullptr,
 		      bool mut_arg = false);
 bool iface_embeds_p (VType *t, VType *iface, int depth = 0);

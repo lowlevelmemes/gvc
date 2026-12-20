@@ -4821,6 +4821,31 @@ iface_implements (VType *t, VType *iface, std::string *why)
   return wrong.empty ();
 }
 
+/* Whether the structs that PATH names, embedded one in the other from T on, are
+   reached through a member of a union, which only unsafe code reads.  */
+
+bool
+embedded_in_union_p (VType *t, const std::vector<std::string> &path)
+{
+  for (auto &p : path)
+    {
+      VType *u = unalias (t), *next = nullptr;
+      while (u->kind == TK_PTR && u->elem)
+	u = unalias (u->elem);
+      if (u->kind != TK_STRUCT || !u->st)
+	return false;
+      if (u->st->is_union && !u->is_c)
+	return true;
+      for (auto &fi : u->st->fields)
+	if (fi.name == p)
+	  next = fi.type;
+      if (!next)
+	return false;
+      t = next;
+    }
+  return false;
+}
+
 bool
 type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 {
@@ -4831,7 +4856,15 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
     return iface_implements (t, iface, why);
   for (auto &m : iface->iface->methods)
     {
-      FnInfo *f = find_method (t, m.name, nullptr);
+      std::vector<std::string> embeds;
+      FnInfo *f = find_method (t, m.name, nullptr, &embeds);
+      if (f && !flag_v_issue_compatible && embedded_in_union_p (t, embeds))
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` is that of a member of a union, "
+		   "which only `unsafe` code reads";
+	  return false;
+	}
       /* `lock` is no `@lock` here, as with the official compiler.  */
       if (f && f->decl && plain_name (f->decl->name) == plain_name (m.name)
 	  && f->decl->name != m.name)
@@ -4929,7 +4962,7 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
     u = unalias (u->elem);
   for (auto &fi : iface->iface->fields)
     {
-      bool found = false, changes = true, hidden = false;
+      bool found = false, changes = true, hidden = false, overlaid = false;
       std::string private_to;
       /* Not the fields of the `mut:' section, through which an array could
 	 be made longer than its elements.  */
@@ -4945,16 +4978,21 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 	  std::function<const FieldInfo *(VType *)> named
 	    = [&] (VType *s) -> const FieldInfo * {
 		resolve_struct (s);
+		bool overlays = s->st->is_union && !s->is_c;
 		for (auto &f : s->st->fields)
 		  if (f.name == fi.name)
 		    {
 		      owner = s;
+		      overlaid |= overlays;
 		      return &f;
 		    }
 		for (auto &f : s->st->fields)
 		  if (f.is_embed && unalias (f.type)->kind == TK_STRUCT)
 		    if (const FieldInfo *g = named (unalias (f.type)))
-		      return g;
+		      {
+			overlaid |= overlays;
+			return g;
+		      }
 		return nullptr;
 	      };
 	  if (const FieldInfo *f = named (u))
@@ -4967,6 +5005,13 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 	      if (hidden)
 		private_to = owner->mod->path;
 	    }
+	}
+      if (found && overlaid && !flag_v_issue_compatible)
+	{
+	  if (why)
+	    *why = "field `" + fi.name + "` is in a union, which only "
+		   "`unsafe` code reads";
+	  return false;
 	}
       if (found && hidden)
 	{

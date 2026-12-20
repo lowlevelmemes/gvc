@@ -54,6 +54,10 @@ struct Value
   bool array_field = false;
   /* A member of a union.  */
   bool union_member = false;
+  /* What field_access found through a member of a union, which only unsafe
+     code reads: 1 in the union itself, 2 behind a reference in it.  See
+     union_read_ok, which clears it.  */
+  unsigned char through_union = 0;
   /* The payload of a sum type that may be modified, or a part of it,
      which a variant assigned to the sum would replace.  */
   bool sum_payload = false;
@@ -259,6 +263,9 @@ public:
      its way are looked up rather than given the keys, as with the
      official compiler.  */
   bool field_write = false;
+  /* The place that is lowered next is only stored to as a whole, which may be
+     a member of a union also in safe code.  */
+  bool union_store = false;
   /* The statement whose expression gives the value of the block being
      lowered, which has defers, the value it gives and the type it is
      expected to have.  */
@@ -637,6 +644,8 @@ Value to_sum (FnCtx &fc, Value v, VType *sum, location_t loc);
 Value make_sum (VType *sum, int idx, tree payload);
 int sum_variant_index (VType *sum, VType *t);
 const std::vector<VType *> &sum_variants (VType *t);
+bool union_read_ok (FnCtx &fc, Value &m, location_t loc,
+		    Upstream upstream = Upstream::none);
 Value field_access (FnCtx &fc, Value obj, const std::string &name,
 		    location_t loc, bool quiet = false,
 		    const std::vector<int> *only = nullptr);

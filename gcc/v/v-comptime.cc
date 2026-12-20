@@ -2477,13 +2477,18 @@ comptime_property (FnCtx &fc, FnCtx::ComptimeBinding &b, const std::string &n,
 /* The field NAME of OBJ that obj.$(field.name) names.  The official V
    compiler lets code write any field that it names so, as generic
    decoders do through a mutable value; and through an immutable one too,
-   which gvc refuses but with -fv-issue-compatible.  */
+   which gvc refuses but with -fv-issue-compatible.  STORE: the place is only
+   stored to as a whole.  */
 
 static Value
 comptime_field (FnCtx &fc, Value obj, const std::string &name,
-		location_t loc)
+		location_t loc, bool store)
 {
   Value r = field_access (fc, obj, name, loc);
+  if (r.ok () && store && r.through_union == 1)
+    r.through_union = 0;
+  else if (r.ok () && !union_read_ok (fc, r, loc))
+    return error_value ();
   if (r.ok () && r.lvalue && (obj.is_mut || flag_v_issue_compatible))
     {
       VType *u = unalias (obj.type);
@@ -2506,6 +2511,8 @@ Value
 lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
 {
   (void) expected;
+  bool store = fc.union_store;
+  fc.union_store = false;
   if (e->kind == E_COMPTIME_SELECTOR)
     {
       /* obj.$(field.name) / obj.$method  */
@@ -2566,12 +2573,12 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
 	      error_at (e->loc, "%<$(...)%> needs a compile-time name");
 	      return error_value ();
 	    }
-	  return comptime_field (fc, obj, name, e->loc);
+	  return comptime_field (fc, obj, name, e->loc, store);
 	}
       if (fc.ct.count (e->name))
 	{
 	  name = fc.ct[e->name].str;
-	  return comptime_field (fc, obj, name, e->loc);
+	  return comptime_field (fc, obj, name, e->loc, store);
 	}
       error_at (e->loc, "unknown compile-time selector");
       return error_value ();

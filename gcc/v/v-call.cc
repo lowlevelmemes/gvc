@@ -1947,6 +1947,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		    return error_value ();
 		  };
 		  Value ev = embedded (v);
+		  if (ev.ok () && !union_read_ok (fc, ev, a->loc))
+		    {
+		      ok = false;
+		      continue;
+		    }
 		  if (ev.ok ())
 		    {
 		      vec_safe_push (av, addr_of (fc, ev));
@@ -2280,7 +2285,11 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 {
   Value r = recv;
   for (auto &p : embed_path)
-    r = field_access (fc, r, p, loc);
+    {
+      r = field_access (fc, r, p, loc);
+      if (!r.ok () || !union_read_ok (fc, r, loc))
+	return error_mark_node;
+    }
   if (!r.ok ())
     return error_mark_node;
   VType *rt_ = f->recv;
@@ -4519,6 +4528,8 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	 reference to one, or an option of one that a condition narrows to
 	 the function.  */
       Value fv = field_access (fc, recv, mname, loc, true);
+      if (fv.ok () && !union_read_ok (fc, fv, loc, Upstream::warning))
+	return error_value ();
       while (fv.ok () && unalias (fv.type)->kind == TK_PTR
 	     && unalias (fv.type)->elem
 	     && (unalias (unalias (fv.type)->elem)->kind == TK_FN
@@ -6890,6 +6901,8 @@ lower_spawn (FnCtx &fc, Expr *e)
 	      else
 		{
 		  Value fv = field_access (fc, r, callee->name, c->loc, true);
+		  if (fv.ok () && !union_read_ok (fc, fv, c->loc))
+		    return error_value ();
 		  if (fv.ok () && unalias (fv.type)->kind == TK_FN)
 		    fval = fv;
 		  else
