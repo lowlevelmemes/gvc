@@ -4910,7 +4910,7 @@ check_alias_elements (FnCtx &fc, Expr *recv)
    a reference to a constant, RHS, also in unsafe code, which a field or
    an element may hold.  */
 
-static void
+void
 check_ref_of_const (FnCtx &fc, Expr *rhs)
 {
   rhs = strip_parens (rhs);
@@ -4991,8 +4991,10 @@ check_mut_field_refs (FnCtx &fc, Expr *rhs)
       if (x->kind != E_IDENT)
 	continue;
       LocalVar *lv = fc.lookup_var (x->name);
-      if (lv && !lv->is_mut && !lv->is_shared
-	  && unalias (lv->type)->kind != TK_PTR)
+      if (lv ? !lv->is_mut && !lv->is_shared
+	       && unalias (lv->type)->kind != TK_PTR
+	  : fc.mod && !find_global (fc.mod, x->name)
+	    && find_const (fc.mod, x->name))
 	error_at (a->loc, "%qs is immutable, cannot have a mutable reference "
 		  "to an immutable object", x->name.c_str ());
     }
@@ -8092,6 +8094,13 @@ init_global (FnCtx &fc, GlobalInfo *g)
 		   "%qs, which %<@[_linker_section]%> puts in %qs, is "
 		   "not constant", gd->name.c_str (),
 		   sec->arg.c_str ());
+  /* One that is constant is in memory that nothing writes.  */
+  else if (gd->is_const)
+    {
+      error_at (gd->loc, "const global %qs must be initialized with a "
+		"constant expression", gd->name.c_str ());
+      return;
+    }
   /* @[before_vinit] code was told that the global is static.  */
   if (g->run_time_init == 0)
     internal_error ("global %qs was taken to be initialized "

@@ -542,6 +542,7 @@ Value lower_block_value (FnCtx &fc, Block *b, VType *expected,
 void check_or_value (FnCtx &fc, Expr *e, const Value &bv, VType *t,
 		     bool unused, int errors);
 void check_labels (FnCtx &fc);
+void check_ref_of_const (FnCtx &fc, Expr *rhs);
 void report_silent_failure ();
 tree build_return (FnCtx &fc, tree val);
 tree build_panic (const std::string &msg, location_t loc);

@@ -4359,7 +4359,15 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 					   (build_pointer_type (gcc_type (ft)),
 					    addr)), ft);
 	    r.lvalue = true;
-	    r.is_mut = true;
+	    /* As with the official compiler, only those of the `mut:`
+	       section may be modified, also in unsafe code.  */
+	    bool changes = obj.is_mut || !obj.lvalue || obj.mut_ref;
+	    r.is_mut = changes && t->iface->fields[idx].is_mut;
+	    if (changes && !r.is_mut)
+	      {
+		r.imm_field = &t->iface->fields[idx];
+		r.imm_owner = t;
+	      }
 	    return r;
 	  }
 	break;
@@ -6504,6 +6512,9 @@ writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 			   ? Upstream::error : Upstream::none,
 			   "%qs cannot be modified outside %<unsafe%>: the "
 			   "fields of an array are read-only", n.c_str ());
+  else if (lv.imm_field && lv.imm_owner->kind == TK_IFACE)
+    error_at (loc, "field %qs of interface %qs is immutable",
+	      lv.imm_field->name.c_str (), lv.imm_owner->name.c_str ());
   else if (lv.imm_field)
     error_at (loc, "field %qs of struct %qs is immutable",
 	      lv.imm_field->name.c_str (),
@@ -10804,6 +10815,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		       || (unalias (lt)->kind == TK_PTR
 			   && unalias (unalias (lt)->elem)->kind == TK_ARRAY)))
 	      {
+		/* Nor is one appended to an array.  */
+		check_ref_of_const (fc, e->b);
 		/* An array in a map or in an array is resolved after the
 		   value, which can change where it is, as with the official
 		   compiler, but for its indexes.  */
