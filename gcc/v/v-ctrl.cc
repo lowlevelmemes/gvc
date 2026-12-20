@@ -3791,6 +3791,10 @@ to_string (FnCtx &fc, Value v, location_t loc, bool quote, int indent)
 	    continue;
 	  Value pv (v_sum_payload (s, u, i), vs[i]);
 	  pv.lvalue = true;
+	  pv.sum_payload = v.is_mut && v.lvalue;
+	  if (v.lvalue)
+	    pv.held_in = tree_cons (build_int_cst (unsigned_type_node, i),
+				    v_sum_tag (s), v.held_in);
 	  fc.push_stmts ();
 	  Value c = to_string (fc, pv, loc, quote, indent);
 	  if (!c.ok ())

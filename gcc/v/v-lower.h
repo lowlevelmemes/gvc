@@ -63,7 +63,8 @@ struct Value
   bool sum_payload = false;
   /* What says that a sum or an option still holds the value that this place
      is in: a list of the places of their tags, and what these are then, the
-     innermost first.  */
+     innermost first.  For a field that all variants of a sum have, it is
+     the address of that of the variant held, and what that was.  */
   tree held_in = NULL_TREE;
   /* The expression that lower_expr lowered to this value.  */
   Expr *src = nullptr;
@@ -266,6 +267,9 @@ public:
   /* The place that is lowered next is only stored to as a whole, which may be
      a member of a union also in safe code.  */
   bool union_store = false;
+  /* Within field_access for a variant of a sum that has the field in common
+     with the others, which may not be the one that the sum holds.  */
+  bool common_field = false;
   /* The statement whose expression gives the value of the block being
      lowered, which has defers, the value it gives and the type it is
      expected to have.  */

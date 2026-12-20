@@ -4250,6 +4250,11 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 		  Value pv (v_sum_payload (s, st, i), vs[i]);
 		  pv.lvalue = true;
 		  pv.is_mut = sv.is_mut;
+		  pv.sum_payload = sv.is_mut && sv.lvalue;
+		  if (sv.lvalue)
+		    pv.held_in = tree_cons (build_int_cst (unsigned_type_node,
+							   i),
+					    v_sum_tag (s), sv.held_in);
 		  fc.push_stmts ();
 		  Value c = call_fn (fc, ms[n], &pv, e->args, loc, expected, e);
 		  if (c.ok () && c.t)

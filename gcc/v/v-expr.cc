@@ -21,6 +21,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "fold-const.h"
 #include "tree-iterator.h"
 #include "gimple-expr.h"
+#include "gimplify.h"
 #include "function.h"
 #include "realmpfr.h"
 #include "builtins.h"
@@ -549,11 +550,17 @@ lend_place (FnCtx &fc, Value v, bool kept, bool write_back, location_t loc)
   for (tree h = v.held_in; h && write_back; h = TREE_CHAIN (h))
     {
       tree tag = TREE_VALUE (h);
-      v_mark_addressable (tag);
-      tree p = save_to_tmp (fc, build_fold_addr_expr (tag));
-      tree same = build2 (EQ_EXPR, boolean_type_node,
-			  build_simple_mem_ref (p),
-			  fold_convert (TREE_TYPE (tag), TREE_PURPOSE (h)));
+      tree same;
+      if (POINTER_TYPE_P (TREE_TYPE (tag)))
+	same = build2 (EQ_EXPR, boolean_type_node, unshare_expr (tag),
+		       fold_convert (TREE_TYPE (tag), TREE_PURPOSE (h)));
+      else
+	{
+	  v_mark_addressable (tag);
+	  tree p = save_to_tmp (fc, build_fold_addr_expr (tag));
+	  same = build2 (EQ_EXPR, boolean_type_node, build_simple_mem_ref (p),
+			 fold_convert (TREE_TYPE (tag), TREE_PURPOSE (h)));
+	}
       cond = cond ? build2 (TRUTH_ANDIF_EXPR, boolean_type_node, same, cond)
 	     : same;
     }
@@ -4763,6 +4770,11 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		Value pv (sum_payload (s, t, uk), vs[uk]);
 		pv.lvalue = true;
 		pv.is_mut = obj.is_mut;
+		pv.sum_payload = obj.is_mut && obj.lvalue;
+		if (obj.lvalue)
+		  pv.held_in = tree_cons (build_int_cst (unsigned_type_node,
+							 uk), sum_tag (s),
+					  obj.held_in);
 		return field_access (fc, pv, name, loc, quiet);
 	      }
 	  }
@@ -4773,6 +4785,12 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	   may be assigned to, as V's documentation has it.  */
 	if (obj.lvalue)
 	  {
+	    /* The sum may be replaced by one of another variant, whose field is
+	       somewhere else, while the place is in use.  */
+	    bool guarded = !flag_v_issue_compatible && fc.unsafe_depth == 0
+			   && !fc.discard && !fc.common_field;
+	    if (guarded && !DECL_P (s))
+	      s = build_simple_mem_ref (save_to_tmp (fc, addr_of (fc, obj)));
 	    tree pt = build_pointer_type (gcc_type (ft));
 	    tree addr = NULL_TREE;
 	    bool lv = true, mut = true;
@@ -4783,7 +4801,10 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		Value pv (sum_payload (s, t, (int) i), vs[i]);
 		pv.lvalue = true;
 		pv.is_mut = obj.is_mut;
+		bool saved_common = fc.common_field;
+		fc.common_field = true;
 		Value fv = field_access (fc, pv, name, loc, true);
+		fc.common_field = saved_common;
 		if (!fv.ok () || !fv.lvalue)
 		  {
 		    lv = false;
@@ -4819,6 +4840,10 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		r.lvalue = true;
 		r.is_mut = obj.is_mut && mut;
 		r.through_union = through;
+		r.sum_payload = obj.is_mut;
+		if (guarded)
+		  r.held_in = tree_cons (save_to_tmp (fc, unshare_expr (addr)),
+					 addr, obj.held_in);
 		return r;
 	      }
 	  }
@@ -4833,7 +4858,10 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	    size_t i = (size_t) idx[n];
 	    Value pv (sum_payload (s, t, (int) i), vs[i]);
 	    pv.lvalue = true;
+	    bool saved_common = fc.common_field;
+	    fc.common_field = true;
 	    Value fv = field_access (fc, pv, name, loc, true);
+	    fc.common_field = saved_common;
 	    through = std::max (through, fv.through_union);
 	    tree set = build2 (MODIFY_EXPR, TREE_TYPE (res), res, fv.t);
 	    if (!sw)
@@ -8696,6 +8724,10 @@ compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b)
 	continue;
       Value pv (sum_payload (s, st, i), vs[i]);
       pv.lvalue = true;
+      pv.sum_payload = sv.is_mut && sv.lvalue;
+      if (sv.lvalue)
+	pv.held_in = tree_cons (build_int_cst (unsigned_type_node, i),
+				sum_tag (s), sv.held_in);
       fc.push_stmts ();
       Value o = literal ? lower_expr (fc, ox, vs[i]) : ov;
       Value c = sum_left ? build_binop (fc, e->op, pv, o, e->loc)
@@ -8968,6 +9000,10 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
 	    continue;
 	  Value pv (sum_payload (s, st, i), vs[i]);
 	  pv.lvalue = true;
+	  pv.sum_payload = v.is_mut && v.lvalue;
+	  if (v.lvalue)
+	    pv.held_in = tree_cons (build_int_cst (unsigned_type_node, i),
+				    sum_tag (s), v.held_in);
 	  fc.push_stmts ();
 	  Value c = cast_value (fc, to, pv, arg, loc);
 	  tree body = fc.pop_stmts ();

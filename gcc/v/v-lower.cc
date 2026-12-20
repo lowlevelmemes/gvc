@@ -5892,6 +5892,13 @@ in_narrowed_p (FnCtx &fc, Expr *l)
 	return true;
       if (x->kind != E_SELECTOR && x->kind != E_INDEX)
 	break;
+      /* Also a field that all variants of a sum have.  */
+      VType *of = x->kind == E_SELECTOR ? expr_type_quiet (fc, x->a) : nullptr;
+      of = of && !is_error (of) ? unalias (of) : nullptr;
+      while (of && of->kind == TK_PTR)
+	of = unalias (of->elem);
+      if (of && of->kind == TK_SUM)
+	return true;
     }
   return false;
 }
