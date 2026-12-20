@@ -421,6 +421,11 @@ v_langhook_post_options (const char **pfilename ATTRIBUTE_UNUSED)
      -fexceptions, panics do not run the pending defers.  */
   if (vfe::opts.freestanding && !global_options_set.x_flag_exceptions)
     flag_exceptions = 0;
+  /* A frame larger than the guard page of the stack must not step over
+     it: a stack overflow ends the program.  */
+  if (!vfe::opts.freestanding && !flag_v_issue_compatible
+      && !global_options_set.x_flag_stack_clash_protection)
+    flag_stack_clash_protection = 1;
   /* Globals are visible in every module with the official V compiler.  */
   if (flag_v_issue_compatible
       && !global_options_set.x_flag_v_unscoped_globals)
