@@ -662,7 +662,8 @@ cannot be used in a request, except in type queries like
 references, functions and interfaces, cannot be embedded.
 
 Instead of a limit on the number of evaluation steps, the helper program
-gets a limit on processor time (@option{-fv-ctfe-time-limit}).  Because
+gets a limit on processor time (@option{-fv-ctfe-time-limit}) and one of
+4 GiB on memory.  Because
 the helper runs on the machine that compiles, compile-time evaluation
 needs a native compiler: a cross compiler reports an error for each
 request.

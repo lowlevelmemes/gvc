@@ -7108,6 +7108,8 @@ lower_stmt (FnCtx &fc, Stmt *s)
       lower_comptime_for (fc, s);
       break;
     case S_ASM:
+      if (tree t = ctfe_forbid (fc, s->loc, "run assembly"))
+	fc.add (t);
       lower_asm (fc, s);
       break;
     case S_HASH:

@@ -49,23 +49,46 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
 static FILE *ctfe_out;
 
+/* How much memory an evaluation may use.  */
+#define CTFE_MEMORY ((rlim_t) 4 << 30)
+
+/* Evaluation that does not finish must not hang the compiler, nor use up the
+   machine's memory: the front end gives each helper program V_CTFE_CPU
+   seconds of CPU time.  The constants are initialized before the first
+   request, so this comes before main.  */
+
+static void __attribute__ ((constructor))
+limit_evaluation (void)
+{
+  const char *cpu = getenv ("V_CTFE_CPU");
+  if (!cpu)
+    return;
+  struct rlimit rl;
+  long secs = atol (cpu);
+  if (secs > 0)
+    {
+      rl.rlim_cur = (rlim_t) secs;
+      rl.rlim_max = (rlim_t) secs + 1;
+      setrlimit (RLIMIT_CPU, &rl);
+    }
+#ifdef RLIMIT_AS
+  int memory = RLIMIT_AS;
+#else
+  int memory = RLIMIT_DATA;
+#endif
+  if (sizeof (void *) > 4 && getrlimit (memory, &rl) == 0
+      && (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > CTFE_MEMORY))
+    {
+      rl.rlim_cur = CTFE_MEMORY;
+      setrlimit (memory, &rl);
+    }
+}
+
 static FILE *
 out (void)
 {
   if (!ctfe_out)
     {
-      /* Evaluation that does not finish must not hang the compiler: the
-	 front end gives each helper program V_CTFE_CPU seconds of CPU
-	 time.  */
-      const char *cpu = getenv ("V_CTFE_CPU");
-      long secs = cpu ? atol (cpu) : 0;
-      if (secs > 0)
-	{
-	  struct rlimit rl;
-	  rl.rlim_cur = (rlim_t) secs;
-	  rl.rlim_max = (rlim_t) secs + 1;
-	  setrlimit (RLIMIT_CPU, &rl);
-	}
       const char *path = getenv ("V_CTFE_OUT");
       ctfe_out = path ? fopen (path, "wb") : NULL;
       if (!ctfe_out)

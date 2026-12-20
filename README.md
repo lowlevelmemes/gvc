@@ -41,8 +41,8 @@ compiler there too.
 - The Boehm collector manages memory, or nothing does with `-fv-gc=none`.
   Panics unwind the stack with GCC's exception handling.
 - `$comptime` compiles and runs a native helper program, which is limited
-  in CPU time (`-fv-ctfe-time-limit`) rather than in steps, and cannot run
-  under a cross compiler.
+  in CPU time (`-fv-ctfe-time-limit`) and memory rather than in steps,
+  and cannot run under a cross compiler.
 - Symbols are named as the official compiler names them, so that C and
   assembly refer to them alike, but those of the module `main` keep their
   `main__` prefix, as other modules keep theirs, and those of a module

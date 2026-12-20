@@ -6829,6 +6829,8 @@ lower_spawn (FnCtx &fc, Expr *e)
       error_at (e->loc, "%<spawn%> needs a function call");
       return error_value ();
     }
+  if (tree t = ctfe_forbid (fc, e->loc, "start threads"))
+    fc.add (t);
   /* Evaluate the callee: a function, a method with its receiver, or a
      function value.  */
   FnInfo *f = nullptr;
