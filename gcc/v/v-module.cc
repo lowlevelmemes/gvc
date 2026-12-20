@@ -4550,9 +4550,18 @@ same_params (const std::vector<VType *> &ps, const std::vector<bool> &muts,
     {
       bool a = i < muts.size () && muts[i];
       bool b = i < m.param_mut.size () && m.param_mut[i];
-      /* A `mut` one refers to the argument, which another one is.  */
+      /* A `mut` one refers to the argument, as a reference does, through
+	 which a method may read what it could change.  The official compiler
+	 also lets it change what it could read.  */
       if (a != b)
-	return false;
+	{
+	  VType *r = unalias (a ? m.params[i] : ps[i]);
+	  if (r->kind != TK_PTR || !r->elem
+	      || !same_type (r->elem, a ? ps[i] : m.params[i])
+	      || (a && !flag_v_issue_compatible))
+	    return false;
+	  continue;
+	}
       if (!same_type (ps[i], m.params[i])
 	  && m.params[i]->kind != TK_GENERIC
 	  /* As with the official compiler, a parameter may be of an

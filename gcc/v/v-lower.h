@@ -713,7 +713,11 @@ bool first_last_call (Expr *e);
 
 /* The function that a call of NAME alone calls, or null.  */
 FnInfo *find_fn_named (FnCtx &fc, const std::string &name);
-bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe);
+/* How the parameters of the functions compared differ: a reference that is
+   not `mut` stands for one that is, or the other way round.  */
+enum { FN_REF_READS = 1, FN_REF_CHANGES = 2 };
+bool fn_types_compatible (VType *a, VType *b, bool *needs_unsafe,
+			  int *refs = nullptr);
 Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
 VType *expr_type_quiet (FnCtx &fc, Expr *e);
 int type_indirections (VType *t);

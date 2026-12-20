@@ -144,6 +144,9 @@ typedef struct itab_cache
 static itab_cache *itabs;
 static volatile int itabs_lock;
 
+/* Whether the signature A is WANT, in which `*' stands for a reference or for
+   `mut'.  */
+
 static bool
 same_sig (const char *a, const char *want)
 {
@@ -151,9 +154,13 @@ same_sig (const char *a, const char *want)
     return true;
   if (!a)
     return false;
-  while (*a && *a == *want)
-    a++, want++;
-  return *a == *want;
+  for (; *want; a++, want++)
+    if (*want == '*' && *a == 'm' && a[1] == 'u' && a[2] == 't'
+	&& a[3] == ' ')
+      a += 3;
+    else if (*a != (*want == '*' ? '&' : *want))
+      return false;
+  return !*a;
 }
 
 /* The method of T that implements the method M of an interface.  */

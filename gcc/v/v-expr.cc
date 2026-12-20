@@ -1663,10 +1663,10 @@ referred_type (VType *r, bool mut)
    that is a reference, `mut` ones included, may stand for a voidptr and
    the other way round, and a result that is a reference for a voidptr.
    Sets *NEEDS_UNSAFE where A takes a reference to a type where B gives a
-   voidptr, which A then reads as such a reference.  */
+   voidptr, which A then reads as such a reference, and FN_REF_* in *REFS.  */
 
 bool
-fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
+fn_types_compatible (VType *a, VType *b, bool *needs_unsafe, int *refs)
 {
   a = unalias (a);
   b = unalias (b);
@@ -1685,6 +1685,8 @@ fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
     VType *rt = referred_type (to, to_mut);
     if (rf == bt.err || rt == bt.err)
       return false;
+    if (refs && rf && rt && from_mut != to_mut)
+      *refs |= from_mut ? FN_REF_CHANGES : FN_REF_READS;
     if (rf == rt)
       return true;
     if (rf && rt)
@@ -1728,6 +1730,22 @@ fn_types_compatible (VType *a, VType *b, bool *needs_unsafe)
     }
   /* B's caller takes what A returns.  */
   return result_ok (a->ret, b->ret);
+}
+
+/* Whether the function V may be one of type TO, whose parameters differ from
+   its own in REFS.  One that takes `mut` what it is given as a reference only
+   to read, which may be a constant, is for unsafe code; the official compiler
+   takes it.  */
+
+static bool
+fn_refs_ok (FnCtx &fc, const Value &v, VType *to, int refs, location_t loc)
+{
+  return !((refs & FN_REF_CHANGES) && fc.unsafe_depth == 0 && !v.unsafe_value
+	   && !translated_code (fc)
+	   && unsafe_rule (fc, loc, Upstream::none, "%qs may change what %qs "
+			   "is given only to read, which is only allowed in "
+			   "%<unsafe%> code", v.type->name.c_str (),
+			   to->name.c_str ()));
 }
 
 /* The rank of the integer type X in the official V compiler's table of
@@ -2489,7 +2507,13 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       if (f->kind == TK_FN)
 	{
 	  bool needs_unsafe = false;
-	  if (fn_types_compatible (f, t, &needs_unsafe))
+	  int refs = 0;
+	  if (fn_types_compatible (f, t, &needs_unsafe, &refs)
+	      /* As with the official compiler, a field holds no function with
+		 a reference for a `mut` parameter, or the other way round,
+		 where an argument may be one.  */
+	      && !(refs && ctx && strcmp (ctx, "field value") == 0
+		   && fc.subst.empty ()))
 	    {
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
 		  && !translated_code (fc)
@@ -2498,6 +2522,8 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 				  "reference to a type, which is only "
 				  "allowed in %<unsafe%> code",
 				  v.type->name.c_str (), to->name.c_str ()))
+		return error_value ();
+	      if (!fn_refs_ok (fc, v, to, refs, loc))
 		return error_value ();
 	      return Value (fold_convert (gt, v.t), to);
 	    }
@@ -2586,9 +2612,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  && unalias (t->elem)->kind == TK_FN)
 	{
 	  bool needs_unsafe = false;
+	  int refs = 0;
 	  if (fn_types_compatible (unalias (f->elem), unalias (t->elem),
-				   &needs_unsafe))
+				   &needs_unsafe, &refs))
 	    {
+	      if (!fn_refs_ok (fc, v, to, refs, loc))
+		return error_value ();
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
 		  && !translated_code (fc)
 		  && unsafe_rule (fc, loc, Upstream::none,
@@ -7865,9 +7894,22 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 		      && unalias (uf->ret) == unalias (ut->ret)
 		      && uf->variadic == ut->variadic;
 	  for (size_t i = 0; same && i < uf->params.size (); i++)
-	    same = unalias (uf->params[i]) == unalias (ut->params[i])
-		   && (i < uf->param_mut.size () && uf->param_mut[i])
-		      == (i < ut->param_mut.size () && ut->param_mut[i]);
+	    {
+	      bool fm = i < uf->param_mut.size () && uf->param_mut[i];
+	      bool tm = i < ut->param_mut.size () && ut->param_mut[i];
+	      /* But, as with that compiler, a reference and a `mut` parameter
+		 are alike; only unsafe code makes a function that changes
+		 what it is given one that is given it to read.  */
+	      if (fm != tm)
+		{
+		  VType *a = referred_type (uf->params[i], fm);
+		  same = a && a != bt.err
+			 && a == referred_type (ut->params[i], tm)
+			 && (tm || flag_v_issue_compatible);
+		}
+	      else
+		same = unalias (uf->params[i]) == unalias (ut->params[i]);
+	    }
 	  if (!same)
 	    {
 	      error_at (loc, "casting a function value from one function "

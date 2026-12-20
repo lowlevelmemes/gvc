@@ -431,11 +431,12 @@ sig_text (VType *t)
 /* That of a method with parameters PS, passed by reference where MUTS says
    so, and the result RET, as a pointer to its text; null if it depends on
    type parameters.  Arguments of interfaces are converted to the interface
-   that the method takes.  */
+   that the method takes.  In one of an interface, for IFACE, `*' stands for
+   what same_params lets be `mut` or a reference.  */
 
 static tree
 method_sig (const std::vector<VType *> &ps, const std::vector<bool> &muts,
-	    VType *ret)
+	    VType *ret, bool iface)
 {
   std::string s = "(";
   for (size_t i = 0; i < ps.size (); i++)
@@ -443,9 +444,13 @@ method_sig (const std::vector<VType *> &ps, const std::vector<bool> &muts,
       if (type_has_generic (ps[i]))
 	return null_pointer_node;
       bool m = i < muts.size () && muts[i];
-      s += (m ? "mut " : "")
-	   + (!m && unalias (ps[i])->kind == TK_IFACE ? std::string ("interface")
-	      : sig_text (ps[i])) + ",";
+      std::string p = !m && unalias (ps[i])->kind == TK_IFACE
+		      ? std::string ("interface") : sig_text (ps[i]);
+      if (m)
+	p = (iface ? "*" : "mut ") + p;
+      else if (iface && flag_v_issue_compatible && p[0] == '&')
+	p[0] = '*';
+      s += p + ",";
     }
   if (ret && type_has_generic (ret))
     return null_pointer_node;
@@ -538,7 +543,7 @@ typeinfo_decl (VType *t)
 				      method_entry (im.name, null_pointer_node,
 						    method_sig (im.params,
 								im.param_mut,
-								im.ret),
+								im.ret, true),
 						    flags));
 	    }
 	  tree arr = comdat_var (name + "_methods", at);
@@ -597,7 +602,7 @@ typeinfo_decl (VType *t)
 							 (th)),
 						    method_sig (f->params,
 								f->param_mut,
-								f->ret),
+								f->ret, false),
 						    flags));
 	    }
 	  tree arr = comdat_var (name + "_methods", at);
