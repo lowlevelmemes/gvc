@@ -748,7 +748,7 @@ lower_asm (FnCtx &fc, Stmt *s)
 {
   /* Inline assembly does what it will with memory.  The official V
      compiler allows it in safe code.  */
-  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+  if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
     stricter_rule (s->loc, Upstream::none,
 		   "%<asm%> blocks are only allowed in %<unsafe%> code");
   bool is_volatile = false, is_goto = false, is_raw = false, is_intel = false;

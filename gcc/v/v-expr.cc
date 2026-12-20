@@ -2226,7 +2226,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	     argument of a C function, or in code that keeps the rules of C.
 	     The official compiler converts it anywhere.  */
 	  if (!flag_v_issue_compatible && !v.unsafe_value
-	      && fc.unsafe_depth == 0 && !c_interop_code (fc)
+	      && fc.unsafe_depth == 0 && !translated_code (fc)
 	      && !(ctx && strcmp (ctx, "C argument") == 0))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
@@ -2436,7 +2436,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       break;
     case TK_FN:
       if (f->kind == TK_VOIDPTR && fc.unsafe_depth == 0 && !fc.discard
-	  && !v.unsafe_value && !c_interop_code (fc)
+	  && !v.unsafe_value && !translated_code (fc)
 	  && stricter_rule (loc, Upstream::none, "%qs may be no function: "
 			    "using it as %qs is only allowed in %<unsafe%> "
 			    "code", v.type->name.c_str (), to->name.c_str ()))
@@ -2449,7 +2449,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	  if (fn_types_compatible (f, t, &needs_unsafe))
 	    {
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
-		  && !c_interop_code (fc)
+		  && !translated_code (fc)
 		  && stricter_rule (loc, Upstream::none,
 				    "using %qs as %qs reads a voidptr as a "
 				    "reference to a type, which is only "
@@ -2547,7 +2547,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 				   &needs_unsafe))
 	    {
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
-		  && !c_interop_code (fc)
+		  && !translated_code (fc)
 		  && stricter_rule (loc, Upstream::none,
 				    "using %qs as %qs reads a voidptr as a "
 				    "reference to a type, which is only "
@@ -4476,7 +4476,7 @@ static bool
 union_read_ok (FnCtx &fc, const Value &m, location_t loc)
 {
   if (!m.union_member || fc.unsafe_depth > 0 || fc.discard
-      || c_interop_code (fc))
+      || translated_code (fc))
     return true;
   /* As V's documentation has it; the official V compiler only warns.  */
   return !stricter_rule (loc, Upstream::warning, "reading a union field (or "
@@ -5554,7 +5554,7 @@ static bool
 pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
 {
   if (unalias (mt)->kind != TK_MAP || fc.unsafe_depth > 0 || fc.discard
-      || c_interop_code (fc))
+      || translated_code (fc))
     return true;
   VType *vt = unalias (mt->elem2);
   if (vt->kind != TK_PTR && vt->kind != TK_IFACE)
@@ -5684,7 +5684,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  Expr *bx = strip_parens (e->a);
 	  LocalVar *blv = bx->kind == E_IDENT ? fc.lookup_var (bx->name)
 			  : nullptr;
-	  if (fc.unsafe_depth == 0 && !c_interop_code (fc)
+	  if (fc.unsafe_depth == 0 && !translated_code (fc)
 	      && !(blv && (blv->is_param || blv->captured)))
 	    break;
 	  VType *ae = unalias (base.type)->elem;
@@ -7639,9 +7639,11 @@ static bool
 conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 	       location_t loc, bool amp = false)
 {
-  if (fc.unsafe_depth > 0 || c_interop_code (fc) || v.unsafe_value)
+  if (fc.unsafe_depth > 0 || translated_code (fc) || v.unsafe_value)
     return true;
   Expr *op = strip_parens (arg);
+  if (c_interop_code (fc) && op && (op->kind == E_NIL || integer_zerop (v.t)))
+    return true;
   if (op && op->kind == E_UNSAFE)
     return true;
   VType *ut = unalias (to), *uf = unalias (v.type);
@@ -7727,9 +7729,11 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 bool
 pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
 {
-  if (fc.unsafe_depth > 0 || c_interop_code (fc))
+  if (fc.unsafe_depth > 0 || translated_code (fc))
     return true;
   Expr *op = strip_parens (arg);
+  if (c_interop_code (fc) && (op->kind == E_NIL || integer_zerop (v.t)))
+    return true;
   if (op->kind == E_UNSAFE)
     return true;
   std::string tn = type_name (ptr_to (t));
@@ -8236,13 +8240,14 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 	 the struct that p points to, and T{...x} makes one of the fields of
 	 another.  The code that keeps the rules of C may still do it.  */
       if ((uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
-	  && !c_interop_code (fc))
+	  && !translated_code (fc))
 	{
 	  error_at (loc, "cannot cast %qs to struct",
 		    type_name (v.type).c_str ());
 	  return error_value ();
 	}
-      if (uf->kind == TK_STRUCT && uf != ut && !c_interop_code (fc))
+      if (uf->kind == TK_STRUCT && uf != ut && !translated_code (fc)
+	  && !(c_interop_code (fc) && (uf->is_c || ut->is_c)))
 	{
 	  error_at (loc, "cannot convert struct %qs to struct %qs",
 		    type_name (v.type).c_str (), type_name (to).c_str ());
@@ -8293,7 +8298,7 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 	      return error_value ();
 	    }
 	  if (reads_refs && fc.unsafe_depth == 0 && !v.unsafe_value
-	      && !c_interop_code (fc)
+	      && !translated_code (fc)
 	      && stricter_rule (loc, Upstream::none,
 				"casting %qs to %qs reads its elements as "
 				"references to another type, which is only "
@@ -8738,7 +8743,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		    if (!v.ok ())
 		      return v;
 		    if (fc.unsafe_depth == 0 && !v.unsafe_value
-			&& !c_interop_code (fc))
+			&& !translated_code (fc))
 		      {
 			error_at (e->loc, "cannot cast %<voidptr%> to %qs outside "
 				  "%<unsafe%>", ptr_to (t)->name.c_str ());
@@ -8780,7 +8785,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (unalias (v.type)->kind == TK_IFACE)
 		  {
 		    if (fc.unsafe_depth == 0 && !v.unsafe_value
-			&& !c_interop_code (fc) && !fc.discard
+			&& !translated_code (fc) && !fc.discard
 			&& stricter_rule (e->loc, Upstream::none,
 					  "reading the interface value as a "
 					  "%qs, which it may not hold, is only "
@@ -8962,7 +8967,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	   change type with a variant assigned to the sum, which the official
 	   V compiler leaves to the programmer.  */
 	if (v.sum_payload && fc.unsafe_depth == 0 && !fc.discard
-	    && !c_interop_code (fc)
+	    && !translated_code (fc)
 	    && stricter_rule (e->loc, Upstream::none,
 			      "cannot take the address of the payload of a "
 			      "mutable sum type outside %<unsafe%>, as a "
@@ -9169,7 +9174,7 @@ lower_postfix (FnCtx &fc, Expr *e)
     {
       /* Pointer arithmetic, which the official compiler warns about
 	 outside unsafe code.  */
-      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc)
+      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc)
 	  && stricter_rule (e->loc, Upstream::warning, "pointer arithmetic is "
 			    "only allowed in %<unsafe%> blocks"))
 	return error_value ();

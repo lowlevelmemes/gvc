@@ -4718,7 +4718,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   if (u->kind == TK_STRING && !e->positional)
     {
       /* string{str: p, len: n} in low level code.  */
-      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc)
+      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc)
 	  && stricter_rule (e->loc, Upstream::none, "a string made from its "
 			    "fields is only allowed in %<unsafe%> code, as "
 			    "nothing checks its length"))
@@ -5189,7 +5189,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (u->generic_of)
 	    fc.generic_defaults = true;
 	  if (!f.def && !u->is_c && !u->in_c_struct && !fc.discard
-	      && !fc.implicit_zero && !c_interop_code (fc))
+	      && !fc.implicit_zero && !translated_code (fc))
 	    {
 	      if (ft->kind == TK_PTR)
 		stricter_rule (e->loc, fc.generic_defaults || fc.type_zero

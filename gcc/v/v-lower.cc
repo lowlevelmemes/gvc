@@ -4740,7 +4740,7 @@ check_ref_of_const (FnCtx &fc, Expr *rhs)
 {
   rhs = strip_parens (rhs);
   if (!rhs || rhs->kind != E_PREFIX || rhs->op != T_AMP || !rhs->a
-      || fc.discard || c_interop_code (fc))
+      || fc.discard || translated_code (fc))
     return;
   Expr *x = strip_parens (rhs->a);
   if (x->kind == E_IDENT && !fc.lookup_var (x->name) && fc.mod
@@ -4759,7 +4759,7 @@ check_mut_field_refs (FnCtx &fc, Expr *rhs)
   rhs = strip_parens (rhs);
   /* Not in generic functions, as with the official compiler.  */
   if (!rhs || rhs->kind != E_STRUCT_INIT || fc.unsafe_depth > 0
-      || fc.discard || c_interop_code (fc) || !fc.subst.empty ())
+      || fc.discard || translated_code (fc) || !fc.subst.empty ())
     return;
   VType *t = expr_type_quiet (fc, rhs);
   VType *u = t ? unalias (t) : nullptr;
@@ -4811,7 +4811,7 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
       up = Upstream::none;
     }
   if (!rhs || rhs->kind != E_PREFIX || rhs->op != T_AMP || !rhs->a
-      || fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+      || fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
     return;
   Expr *root = rhs->a;
   if (Expr *ha = array_header_cast_arg (rhs))
@@ -5627,7 +5627,7 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	x = x->a;
       /* As the official V compiler has it.  */
       if (x->kind == E_PREFIX && x->op == T_STAR && fc.unsafe_depth == 0
-	  && !fc.discard && !c_interop_code (fc))
+	  && !fc.discard && !translated_code (fc))
 	error_at (s->loc, "modifying variables via dereferencing can only "
 		  "be done in %<unsafe%> blocks");
     }
@@ -5954,7 +5954,7 @@ lower_for_c (FnCtx &fc, Stmt *s)
 	 not null in the condition of a C for loop, as V's documentation
 	 has it only in translated files.  */
       if (c.ok () && is_ptr_like (unalias (c.type))
-	  && unalias (c.type)->kind != TK_NIL && !c_interop_code (fc))
+	  && unalias (c.type)->kind != TK_NIL && !translated_code (fc))
 	{
 	  if (stricter_rule (s->expr->loc, Upstream::none,
 			     "non-%<bool%> type %qs used as for condition",
@@ -7962,7 +7962,7 @@ emit_module_init (Module *m)
 	    continue;
 	  GlobalDecl *gd = g->decl;
 	  fc.file = gd->file;
-	  if (!gd->value && !c_interop_code (fc))
+	  if (!gd->value && !translated_code (fc))
 	    {
 	      /* As reference fields must be set in struct literals, a global
 		 that would start out as a null reference, function or

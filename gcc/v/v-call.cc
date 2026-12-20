@@ -1747,7 +1747,7 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		 conversions of one do.  */
 	      if (vu->kind == TK_VOIDPTR && pu->kind != TK_PTR && !f->is_c)
 		{
-		  if (fc.unsafe_depth == 0 && !c_interop_code (fc)
+		  if (fc.unsafe_depth == 0 && !translated_code (fc)
 		      && stricter_rule (a->loc, Upstream::none, "cannot use "
 					"%qs as %<mut %s%> argument outside "
 					"%<unsafe%>", v.type->name.c_str (),
@@ -2279,7 +2279,7 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
 void
 check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 {
-  if (fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+  if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
     return;
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
@@ -2324,7 +2324,7 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 bool
 unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc)
 {
-  if (fc.unsafe_depth > 0 || fc.discard || c_interop_code (fc))
+  if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
     return true;
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
@@ -4067,7 +4067,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 		 called only in unsafe code, also through an interface, which
 		 the official compiler warns about.  */
 	      if (im.is_unsafe && fc.unsafe_depth == 0 && !fc.discard
-		  && !c_interop_code (fc))
+		  && !translated_code (fc))
 		stricter_rule (loc, Upstream::warning,
 			       "method %qs must be called from an %<unsafe%> "
 			       "block", (u->name + "." + mname).c_str ());
@@ -5031,7 +5031,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	 storage of the map, which becomes empty.  */
       if (name == "free" && args.empty () && r.lvalue)
 	{
-	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	  if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 	    stricter_rule (loc, Upstream::warning, "method %<map.free%> must "
 			   "be called from an %<unsafe%> block");
 	  return Value (build_call_n (rt ("__v_map_free"), 1,
@@ -5750,7 +5750,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	 nested elements, 'a' for arrays and 's' for strings, say what the
 	 depth clones.  */
       auto unsafe_method = [&] () {
-	if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 	  stricter_rule (loc, Upstream::warning, "method %<array.%s%> must "
 			 "be called from an %<unsafe%> block", name.c_str ());
       };
@@ -5805,7 +5805,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	{
 	  /* As the official builtin module's array.free, which is
 	     @[unsafe].  */
-	  if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	  if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 	    stricter_rule (loc, Upstream::warning, "method %<array.free%> "
 			   "must be called from an %<unsafe%> block");
 	  /* As V's documentation has it, references to the fixed arrays that
@@ -5896,7 +5896,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	     elements.  */
 	  if (name == "reset" && args.empty ())
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 		stricter_rule (loc, Upstream::warning, "method %<array.reset%> "
 			       "must be called from an %<unsafe%> block");
 	      tree a = need_mut ();
@@ -5907,7 +5907,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  if (name == "push_many" && args.size () == 2)
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 		stricter_rule (loc, Upstream::warning, "method "
 			       "%<array.push_many%> must be called from an "
 			       "%<unsafe%> block");
@@ -6147,7 +6147,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	     module's array.grow_len.  */
 	  if (name == "grow_len" && args.size () == 1)
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc))
+	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
 		stricter_rule (loc, Upstream::warning, "method "
 			       "%<array.grow_len%> must be called from an "
 			       "%<unsafe%> block");
