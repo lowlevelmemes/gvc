@@ -738,9 +738,30 @@ align_decl (tree decl)
    code, which goes by the alignment of its own structs (see
    wanted_align).  */
 
+/* Whether SIZE, in bits, is that of an object that can be: the size of a larger
+   one, and the offsets into it, would wrap around.  */
+
+static bool
+size_ok (const widest_int &size)
+{
+  return size <= (wi::to_widest (TYPE_MAX_VALUE (ptrdiff_type_node))
+		  * BITS_PER_UNIT);
+}
+
+static bool
+size_ok (tree type)
+{
+  return !TYPE_P (type) || !TYPE_SIZE (type)
+	 || TREE_CODE (TYPE_SIZE (type)) != INTEGER_CST
+	 || size_ok (wi::to_widest (TYPE_SIZE (type)));
+}
+
+/* Lays REC out with FIELDS.  OF is the V type that it is for, which messages
+   call by its name, or null.  */
+
 static void
 finish_record (tree rec, std::vector<tree> &fields, const std::string &name,
-	       bool c_abi = false)
+	       bool c_abi = false, const VType *of = nullptr)
 {
   /* Types that hold each other were reported and broken up before, and what
      a reference is to does not get here.  */
@@ -769,6 +790,21 @@ finish_record (tree rec, std::vector<tree> &fields, const std::string &name,
       DECL_CONTEXT (td) = translation_unit_decl ();
     }
   layout_type (rec);
+  widest_int sum = 0;
+  bool each_ok = true;
+  /* Not of what earlier errors left without a type.  */
+  for (tree f : fields)
+    if (tree s = TYPE_P (TREE_TYPE (f)) ? TYPE_SIZE (TREE_TYPE (f)) : NULL_TREE)
+      if (TREE_CODE (s) == INTEGER_CST && TREE_CODE (rec) == RECORD_TYPE)
+	{
+	  sum += wi::to_widest (s);
+	  each_ok &= size_ok (TREE_TYPE (f));
+	}
+  /* Not again for what holds a type that is too large itself.  */
+  if (each_ok && (!size_ok (sum) || !size_ok (rec)))
+    error_at (of && of->decl ? of->decl->loc : input_location,
+	      "type %qs is too large",
+	      (of ? of->name : name).c_str ());
   if (!c_abi && TYPE_ALIGN (rec) > max_assumed_align)
     {
       tree v = TYPE_MAIN_VARIANT (rec);
@@ -1153,7 +1189,19 @@ static std::vector<VType *> pending_types;
    parameter of a function type that a field of the struct has: they are
    laid out with the struct.  */
 
-static std::vector<tree> incomplete_arrays;
+static std::vector<std::pair<tree, VType *> > incomplete_arrays;
+
+/* Report the fixed array T if it is too large.  */
+
+static void
+check_array_size (VType *t)
+{
+  tree et = gcc_type (t->elem);
+  tree s = TYPE_P (et) ? TYPE_SIZE (et) : NULL_TREE;
+  if (s && TREE_CODE (s) == INTEGER_CST && size_ok (et)
+      && !size_ok (wi::to_widest (s) * t->len))
+    error_at (input_location, "type %qs is too large", t->name.c_str ());
+}
 
 static void
 lay_out_incomplete_arrays ()
@@ -1164,7 +1212,8 @@ lay_out_incomplete_arrays ()
       changed = false;
       for (size_t i = 0; i < incomplete_arrays.size ();)
 	{
-	  tree a = incomplete_arrays[i];
+	  tree a = incomplete_arrays[i].first;
+	  VType *t = incomplete_arrays[i].second;
 	  if (!COMPLETE_TYPE_P (TREE_TYPE (a)))
 	    {
 	      i++;
@@ -1180,6 +1229,7 @@ lay_out_incomplete_arrays ()
 		SET_TYPE_ALIGN (v, TYPE_ALIGN (a));
 	      }
 	  incomplete_arrays.erase (incomplete_arrays.begin () + i);
+	  check_array_size (t);
 	  changed = true;
 	}
     }
@@ -1271,7 +1321,7 @@ gcc_type_referred_to (VType *t)
 	if (COMPLETE_TYPE_P (et))
 	  return gcc_type (u);
 	u->gtype = fixed_array_gtype (et, u->len);
-	incomplete_arrays.push_back (u->gtype);
+	incomplete_arrays.push_back (std::make_pair (u->gtype, u));
 	return u->gtype;
       }
     default:
@@ -1366,7 +1416,9 @@ gcc_type_1 (VType *t)
       {
 	r = fixed_array_gtype (gcc_type (t->elem), t->len);
 	if (!COMPLETE_TYPE_P (r))
-	  incomplete_arrays.push_back (r);
+	  incomplete_arrays.push_back (std::make_pair (r, t));
+	else
+	  check_array_size (t);
 	break;
       }
     case TK_ALIAS:
@@ -1399,11 +1451,11 @@ gcc_type_1 (VType *t)
 	  }
 	if (uf.empty ())
 	  uf.push_back (make_field ("_dummy", unsigned_char_type_node, u));
-	finish_record (u, uf, t->cname + "_payload");
+	finish_record (u, uf, t->cname + "_payload", false, t);
 	std::vector<tree> f;
 	f.push_back (make_field ("_typ", unsigned_type_node, rec));
 	f.push_back (make_field ("_u", u, rec));
-	finish_record (rec, f, t->cname);
+	finish_record (rec, f, t->cname, false, t);
 	return rec;
       }
     case TK_IFACE:
@@ -1419,7 +1471,7 @@ gcc_type_1 (VType *t)
 	  f.push_back (make_field ("err", gcc_iface_type (), rec));
 	if (!is_void (t->elem))
 	  f.push_back (make_field ("data", gcc_type (t->elem), rec));
-	finish_record (rec, f, t->cname);
+	finish_record (rec, f, t->cname, false, t);
 	return rec;
       }
     case TK_FN:
@@ -1435,7 +1487,7 @@ gcc_type_1 (VType *t)
 	    snprintf (nm, sizeof nm, "arg%u", (unsigned) i);
 	    f.push_back (make_field (nm, gcc_type (t->elems[i]), rec));
 	  }
-	finish_record (rec, f, t->cname);
+	finish_record (rec, f, t->cname, false, t);
 	return rec;
       }
     case TK_SHARED:
@@ -1454,7 +1506,7 @@ gcc_type_1 (VType *t)
 	std::vector<tree> f;
 	f.push_back (make_field ("mtx", ptr_type_node, rec));
 	f.push_back (make_field ("val", gcc_type (t->elem), rec));
-	finish_record (rec, f, t->cname);
+	finish_record (rec, f, t->cname, false, t);
 	return t->gtype;
       }
     case TK_GENERIC:
@@ -1574,7 +1626,7 @@ complete_struct (VType *t)
 	  }
       }
   (void) max_align;
-  finish_record (rec, fields, t->cname, t->is_c);
+  finish_record (rec, fields, t->cname, t->is_c, t);
   if (packed && !is_union && !t->is_c)
     check_packed_refs (t, rec);
   t->laying_out = false;
