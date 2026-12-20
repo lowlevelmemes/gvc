@@ -595,7 +595,10 @@ pub fn (mut c CommandArgs) read_line() string {
 			c.pending = c.pending[i + 1..]
 			return line
 		}
-		chunk, _ := fd_read(c.process.stdio_fd[1], 4096)
+		mut chunk := ''
+		if !isnil(c.process) {
+			chunk, _ = fd_read(c.process.stdio_fd[1], 4096)
+		}
 		if chunk.len == 0 {
 			c.eof = true
 			line := c.pending
@@ -609,6 +612,9 @@ pub fn (mut c CommandArgs) read_line() string {
 
 // close waits for the program to end, and sets exit_code.
 pub fn (mut c CommandArgs) close() ! {
+	if isnil(c.process) {
+		return error('os.CommandArgs.close: the command was not started')
+	}
 	c.process.close()
 	c.process.wait()
 	c.exit_code = c.process.code

@@ -1454,17 +1454,31 @@ __v_os_debugger_present (void)
 #endif
 }
 
+/* A pipe from a command, which the copies of the V value that stands for it
+   share: F is null once it is closed.  */
+typedef struct os_pipe
+{
+  FILE *f;
+} os_pipe;
+
 void *
 __v_os_popen (v_string cmd)
 {
-  return popen (cstr (cmd), "r");
+  os_pipe *p = (os_pipe *) __v_alloc_noscan (sizeof *p);
+  p->f = popen (cstr (cmd), "r");
+  return p->f ? p : 0;
 }
 
-/* Closes F, and returns the exit code of its command, or its signal.  */
+/* Closes the pipe P, and returns the exit code of its command, or its signal,
+   or -1 if it was closed before.  */
 v_int
-__v_os_pclose (void *f)
+__v_os_pclose (void *p)
 {
-  int r = pclose ((FILE *) f);
+  FILE *f = p ? __atomic_exchange_n (&((os_pipe *) p)->f, 0, __ATOMIC_ACQ_REL)
+	      : 0;
+  if (!f)
+    return -1;
+  int r = pclose (f);
   if (r == -1)
     return -1;
   if (WIFEXITED (r))
@@ -1472,16 +1486,22 @@ __v_os_pclose (void *f)
   return WIFSIGNALED (r) ? WTERMSIG (r) : 0;
 }
 
-/* Reads a line from F, without its newline; at the end of F, sets
+/* Reads a line from the pipe P, without its newline; at the end of P, sets
    *EOF.  */
 v_string
-__v_os_read_line (void *f, v_int *eof)
+__v_os_read_line (void *p, v_int *eof)
 {
+  FILE *f = p ? __atomic_load_n (&((os_pipe *) p)->f, __ATOMIC_ACQUIRE) : 0;
+  if (!f)
+    {
+      *eof = 1;
+      return V_LIT ("");
+    }
   size_t cap = 256, len = 0;
   char *buf = (char *) __v_alloc_noscan (cap);
   for (;;)
     {
-      int c = getc ((FILE *) f);
+      int c = getc (f);
       if (c == EOF)
 	{
 	  *eof = 1;

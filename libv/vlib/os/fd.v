@@ -324,14 +324,29 @@ pub enum MmapMode {
 	read_write
 }
 
+// MmapMemory is the memory of a mapping, which the copies of an Mmap share:
+// empty once it is unmapped.
+struct MmapMemory {
+mut:
+	bytes []u8
+}
+
 // Mmap is a file mapped into memory.
 @[heap]
 pub struct Mmap {
 mut:
-	data        []u8
+	memory      &MmapMemory = unsafe { nil }
 	mode        MmapMode
 	mapping     voidptr
 	file_handle voidptr
+}
+
+// data returns the memory of the mapping.
+fn (m &Mmap) data() []u8 {
+	if isnil(m.memory) {
+		return []u8{}
+	}
+	return m.memory.bytes
 }
 
 fn mmap_check_length(len u64) ! {
@@ -365,8 +380,10 @@ fn mmap_map(path string, len u64, mode MmapMode, create bool) !&Mmap {
 		}
 	}
 	return &Mmap{
-		data: unsafe { addr.vbytes(int(size)) }
-		mode: mode
+		memory: &MmapMemory{
+			bytes: unsafe { addr.vbytes(int(size)) }
+		}
+		mode:   mode
 	}
 }
 
@@ -385,34 +402,36 @@ pub fn mmap_create(path string, len u64) !&Mmap {
 // bytes returns the memory of the mapping, which close unmaps.
 @[unsafe]
 pub fn (m &Mmap) bytes() []u8 {
-	return m.data
+	return m.data()
 }
 
 // len returns the size of the mapping.
 pub fn (m &Mmap) len() u64 {
-	return u64(m.data.len)
+	return u64(m.data().len)
 }
 
 // sync writes the changes to the mapping to the file.
 pub fn (mut m Mmap) sync() ! {
-	if m.data.len == 0 {
+	data := m.data()
+	if data.len == 0 {
 		return error('os.Mmap.sync: mapping is closed')
 	}
 	if m.mode != .read_write {
 		return error('os.Mmap.sync: mapping is read-only')
 	}
-	if C.__v_os_msync(m.data.data, u64(m.data.len)) != 0 {
+	if C.__v_os_msync(data.data, u64(data.len)) != 0 {
 		return error('os: msync failed')
 	}
 }
 
 // close unmaps the file.
 pub fn (mut m Mmap) close() {
-	if m.data.len == 0 {
+	data := m.data()
+	if data.len == 0 {
 		return
 	}
-	C.__v_os_munmap(m.data.data, u64(m.data.len))
-	m.data = []u8{}
+	m.memory.bytes = []u8{}
+	C.__v_os_munmap(data.data, u64(data.len))
 }
 
 // release unmaps the file and releases the Mmap.
