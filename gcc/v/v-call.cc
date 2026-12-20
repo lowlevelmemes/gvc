@@ -1944,6 +1944,22 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  vec_safe_push (av, addr_of (fc, v));
 	  continue;
 	}
+      /* As with the official compiler, which does not look into generic
+	 functions, an argument is `mut` only where the parameter is.  */
+      if (a->is_mut && !translated_code (fc)
+	  && stricter_rule (a->loc, fc.subst.empty () ? Upstream::error
+						     : Upstream::none,
+			    "parameter %<%s%> of %qs is not %<mut%>, so "
+			    "%<mut%> is not needed",
+			    i < f->param_names.size ()
+			    && !f->param_names[i].empty ()
+			    ? f->param_names[i].c_str ()
+			    : std::to_string (i + 1).c_str (),
+			    f->name.c_str ()))
+	{
+	  ok = false;
+	  continue;
+	}
       /* A shared value that nothing has locked, which the official V
 	 compiler lets be used otherwise with -fv-issue-compatible, is not
 	 passed to a V function, but as the shared block that a shared
