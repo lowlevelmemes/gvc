@@ -2496,16 +2496,28 @@ lower_comptime_selector (FnCtx &fc, Expr *e, VType *expected)
   if (e->kind == E_COMPTIME_SELECTOR)
     {
       /* obj.$(field.name) / obj.$method  */
-      VType *tt = nullptr;
-      if (!e->b && fc.ct.count (e->name) && fc.ct[e->name].kind == "method"
-	  && is_type_expr (fc, e->a, &tt) && tt)
+      const FnCtx::ComptimeBinding *method = nullptr;
+      if (!e->b)
+	{
+	  auto it = fc.ct.find (e->name);
+	  if (it != fc.ct.end () && it->second.kind == "method")
+	    method = &it->second;
+	  /* As in a call, $method is the method of the loop whatever its
+	     variable is named.  */
+	  else if (it == fc.ct.end () && e->name == "method")
+	    for (auto &kv : fc.ct)
+	      if (kv.second.kind == "method")
+		method = &kv.second;
+	}
+      if (method)
 	{
 	  /* T.$method: the method as a value of the receiver and the
-	     parameters, as T.name is.  */
+	     parameters, as T.name is; obj.$method: bound to OBJ, as obj.name
+	     is, as V's documentation has it.  */
 	  Expr *s = new Expr ();
 	  s->kind = E_SELECTOR;
 	  s->a = e->a;
-	  s->name = fc.ct[e->name].str;
+	  s->name = method->str;
 	  s->loc = e->loc;
 	  return lower_expr (fc, s, expected);
 	}
