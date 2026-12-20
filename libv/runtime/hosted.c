@@ -1351,13 +1351,24 @@ share_signal (int sig)
   return false;
 }
 
+/* Stands for SIG_IGN, which is no function, where a V program gets the handler
+   that a signal had.  */
+
+static void
+ignored_signal (v_int sig)
+{
+  (void) sig;
+}
+
 /* Makes the V function H, or the system's SIG_DFL or SIG_IGN, the handler of
    SIG.  Returns the previous V handler, or the previous C handler if there
-   was none (such as SIG_DFL), and sets *ERR on errors.  */
+   was none, or null for SIG_DFL, and sets *ERR on errors.  */
 void *
 __v_os_signal (int sig, void *h, v_int *err)
 {
   *err = 0;
+  if (h == (void *) ignored_signal)
+    h = (void *) SIG_IGN;
   if (sig <= 0 || sig >= 65)
     {
       *err = EINVAL;
@@ -1368,7 +1379,7 @@ __v_os_signal (int sig, void *h, v_int *err)
   if (!plain || __v_gc_uses_signal (sig))
     signal_handlers[sig] = h;
   if (share_signal (sig))
-    return prev_v;
+    return prev_v == (void *) SIG_IGN ? (void *) ignored_signal : prev_v;
   void (*prev) (int)
     = signal (sig, plain ? (void (*) (int)) h : signal_trampoline);
   if (prev == SIG_ERR)
@@ -1377,7 +1388,8 @@ __v_os_signal (int sig, void *h, v_int *err)
       *err = EINVAL;
       return 0;
     }
-  return prev == signal_trampoline ? prev_v : (void *) prev;
+  return prev == signal_trampoline ? prev_v
+	 : prev == SIG_IGN ? (void *) ignored_signal : (void *) prev;
 }
 
 /* Blocks the N signals SIGS in the calling thread, but for those that the
