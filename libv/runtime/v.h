@@ -120,6 +120,7 @@ typedef struct v_typeinfo
 /* Memory.  */
 void *__v_alloc (v_int size);
 void *__v_alloc_noscan (v_int size);
+v_int __v_size (v_int n, v_int size);
 void *__v_realloc (void *p, v_int old_size, v_int size);
 void __v_free (void *p);
 void *__v_memdup (const void *p, v_int size);

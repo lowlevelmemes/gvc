@@ -1,0 +1,8 @@
+len: out of memory
+cap: out of memory
+negative: negative .len:-2305843009213693952
+repeat: out of memory
+string repeat: out of memory
+chan: out of memory
+reserve: out of memory
+delete_many: array.delete: index out of range (i,a.len):1, 3

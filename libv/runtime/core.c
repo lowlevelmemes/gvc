@@ -63,10 +63,25 @@ __v_strlen (const char *s)
 /* ------------------------------------------------------------------
    Memory.  */
 
+/* The size of N elements of SIZE bytes.  What memory cannot hold panics
+   here: a product that wrapped around would make a block that is too small
+   for what is then written to it.  */
+
+v_int
+__v_size (v_int n, v_int size)
+{
+  v_int bytes;
+  if (V_UNLIKELY (n < 0 || __builtin_mul_overflow (n, size, &bytes)))
+    __v_panic_cstr ("out of memory");
+  return bytes;
+}
+
 void *
 __v_alloc (v_int size)
 {
-  if (size <= 0)
+  if (V_UNLIKELY (size < 0))
+    __v_panic_cstr ("out of memory");
+  if (size == 0)
     size = 1;
   void *p = __v_glue_alloc ((size_t) size, 0);
   if (V_UNLIKELY (!p))
@@ -77,7 +92,9 @@ __v_alloc (v_int size)
 void *
 __v_alloc_noscan (v_int size)
 {
-  if (size <= 0)
+  if (V_UNLIKELY (size < 0))
+    __v_panic_cstr ("out of memory");
+  if (size == 0)
     size = 1;
   void *p = __v_glue_alloc ((size_t) size, 1);
   if (V_UNLIKELY (!p))
@@ -90,6 +107,8 @@ __v_realloc (void *p, v_int old_size, v_int size)
 {
   if (!p)
     return __v_alloc (size);
+  if (V_UNLIKELY (size < 0))
+    __v_panic_cstr ("out of memory");
   void *q = __v_glue_realloc (p, (size_t) old_size, (size_t) size);
   if (V_UNLIKELY (!q))
     __v_panic_cstr ("out of memory");

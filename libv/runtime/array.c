@@ -43,9 +43,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 static void *
 alloc_elems (v_int n, v_int esize, int noscan)
 {
-  v_int bytes = n * esize;
-  if (bytes <= 0)
-    bytes = 1;
+  v_int bytes = __v_size (n, esize);
   return noscan ? __v_alloc_noscan (bytes) : __v_alloc (bytes);
 }
 
@@ -56,6 +54,11 @@ __v_array_new (v_int len, v_int cap, v_int esize, int noscan)
   if (len < 0)
     {
       v_string parts[2] = { V_LIT ("negative .len:"), __v_i64_str (len) };
+      __v_panic (__v_string_concat (parts[0], parts[1]));
+    }
+  if (cap < 0)
+    {
+      v_string parts[2] = { V_LIT ("negative .cap:"), __v_i64_str (cap) };
       __v_panic (__v_string_concat (parts[0], parts[1]));
     }
   if (cap < len)
@@ -101,7 +104,8 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
 				  __v_i64_str (cap)));
   v_int ncap = a->cap > 0 ? a->cap : 2;
   while (ncap < cap)
-    ncap *= 2;
+    if (__builtin_mul_overflow (ncap, 2, &ncap))
+      ncap = cap;
   void *nd;
   if (__v_gc_mode == 1 && __v_free_on_growth && a->data && a->cap > 0
       && !(a->flags & F_SLICE) && a->offset == 0)
@@ -109,7 +113,7 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
       /* As with the official V compiler's -gc none, the elements move,
 	 and copies of the array, which share the old storage, are left
 	 dangling.  */
-      nd = __v_realloc (a->data, a->cap * esize, ncap * esize);
+      nd = __v_realloc (a->data, a->cap * esize, __v_size (ncap, esize));
       __builtin_memset ((uint8_t *) nd + a->cap * esize, 0,
 			(size_t) ((ncap - a->cap) * esize));
     }
@@ -272,7 +276,7 @@ __v_array_insert_many (v_array *a, v_int idx, const void *src, v_int n,
   if (n <= 0)
     return;
   /* Copy the source first: it may alias the array.  */
-  void *tmp = __v_alloc (n * esize);
+  void *tmp = __v_alloc (__v_size (n, esize));
   __builtin_memcpy (tmp, src, (size_t) (n * esize));
   make_room (a, a->len + n, esize);
   uint8_t *d = (uint8_t *) a->data;
@@ -285,19 +289,22 @@ __v_array_insert_many (v_array *a, v_int idx, const void *src, v_int n,
 void
 __v_array_delete (v_array *a, v_int idx, v_int count, v_int esize)
 {
-  if (idx < 0 || count < 0 || idx + count > a->len)
+  if (idx < 0 || count < 0 || idx > a->len || count > a->len - idx)
     __v_panic_index (idx, a->len, 4);
   if (count == 0)
     return;
-  /* As with the official V compiler, the elements move in place, and
-     those left behind are cleared, but for a slice, whose elements belong
-     to the array that it was taken from: it gets elements of its own.  */
+  /* As with the official V compiler, the elements move in place, but for a
+     slice, whose elements belong to the array that it was taken from: it
+     gets elements of its own.  Those left behind it clears.  Here a `mut'
+     parameter can still refer to one, whose references would be null.  */
   if (a->flags & F_SLICE)
     *a = __v_array_clone (*a, esize);
   uint8_t *d = (uint8_t *) a->data;
   __builtin_memmove (d + idx * esize, d + (idx + count) * esize,
 		     (size_t) ((a->len - idx - count) * esize));
-  __builtin_memset (d + (a->len - count) * esize, 0, (size_t) (count * esize));
+  if ((a->flags & F_NOSCAN) || __v_issue_compatible ())
+    __builtin_memset (d + (a->len - count) * esize, 0,
+		      (size_t) (count * esize));
   a->len -= count;
 }
 
@@ -425,7 +432,8 @@ __v_array_repeat_depth (v_array a, v_int n, v_int esize, v_int depth,
 {
   if (n < 0)
     __v_panic_cstr ("array.repeat: count is negative");
-  v_array r = __v_array_new (a.len * n, a.len * n, esize,
+  v_int len = __v_size (n, a.len);
+  v_array r = __v_array_new (len, len, esize,
 			     depth == 0 && (a.flags & F_NOSCAN));
   for (v_int i = 0; i < n && a.len > 0; i++)
     {
@@ -487,11 +495,11 @@ __v_array_repeat (v_array a, v_int n, v_int esize)
 {
   if (n < 0)
     __v_panic_cstr ("array.repeat: count is negative");
-  v_array r = __v_array_new (a.len * n, a.len * n, esize, a.flags & F_NOSCAN);
-  for (v_int i = 0; i < n; i++)
-    if (a.len > 0)
-      __builtin_memcpy ((uint8_t *) r.data + i * a.len * esize, a.data,
-			(size_t) (a.len * esize));
+  v_int len = __v_size (n, a.len);
+  v_array r = __v_array_new (len, len, esize, a.flags & F_NOSCAN);
+  for (v_int i = 0; i < n && a.len > 0; i++)
+    __builtin_memcpy ((uint8_t *) r.data + i * a.len * esize, a.data,
+		      (size_t) (a.len * esize));
   return r;
 }
 
@@ -568,7 +576,7 @@ __v_array_join (v_array strs, v_string sep)
   v_string *s = (v_string *) strs.data;
   if (strs.len == 0)
     return V_LIT ("");
-  v_int total = sep.len * (strs.len - 1);
+  v_int total = __v_size (strs.len - 1, sep.len);
   for (v_int i = 0; i < strs.len; i++)
     total += s[i].len;
   v_string r = __v_string_new_len (total);

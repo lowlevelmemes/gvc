@@ -93,11 +93,13 @@ rebuild_index (v_map *m, v_int index_cap)
 static void
 grow_to (v_map *m, v_int ncap)
 {
-  uint8_t *nk = (uint8_t *) __v_alloc (ncap * m->key_size);
-  uint8_t *nv = (uint8_t *) __v_alloc (ncap * (m->val_size ? m->val_size
-					       : 1));
+  /* The index, which is the largest, is less than four times as long.  */
+  (void) __v_size (ncap, 4 * (v_int) sizeof (v_int));
+  uint8_t *nk = (uint8_t *) __v_alloc (__v_size (ncap, m->key_size));
+  uint8_t *nv = (uint8_t *) __v_alloc (__v_size (ncap, m->val_size
+						 ? m->val_size : 1));
   uint8_t *nd = (uint8_t *) __v_alloc_noscan (ncap);
-  uint64_t *nh = (uint64_t *) __v_alloc_noscan (ncap * 8);
+  uint64_t *nh = (uint64_t *) __v_alloc_noscan (__v_size (ncap, 8));
   v_int j = 0;
   for (v_int i = 0; i < m->used; i++)
     {

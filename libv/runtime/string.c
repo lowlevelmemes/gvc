@@ -30,7 +30,9 @@ v_string
 __v_string_new_len (v_int len)
 {
   v_string s;
-  s.str = (uint8_t *) __v_alloc_noscan (len + 1);
+  if (V_UNLIKELY (len < 0))
+    __v_panic_cstr ("out of memory");
+  s.str = (uint8_t *) __v_alloc_noscan ((v_int) ((uint64_t) len + 1));
   s.str[len] = 0;
   s.len = len;
   s.is_lit = 0;
@@ -205,7 +207,7 @@ __v_string_repeat (v_string s, v_int n)
     return empty_string ();
   if (n == 1)
     return s;
-  v_string r = __v_string_new_len (s.len * n);
+  v_string r = __v_string_new_len (__v_size (n, s.len));
   for (v_int i = 0; i < n; i++)
     __builtin_memcpy (r.str + i * s.len, s.str, (size_t) s.len);
   return r;
