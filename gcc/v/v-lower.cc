@@ -4202,10 +4202,12 @@ returned_place (FnCtx &fc, Expr *x, VType *ret)
   /* The name of a `mut` parameter refers to the caller's value.  */
   if (sx == root && lv && (lv->is_mut_param || lv->captured_ref))
     return Value ();
-  bool saved = fc.lvalue_for_read;
-  fc.lvalue_for_read = true;
-  Value v = sx == root && lv ? lower_expr (fc, sx) : lower_lvalue (fc, sx);
-  fc.lvalue_for_read = saved;
+  Value v;
+  {
+    OtherPlaces others (fc);
+    fc.lvalue_for_read = true;
+    v = sx == root && lv ? lower_expr (fc, sx) : lower_lvalue (fc, sx);
+  }
   if (!v.ok ())
     return v;
   tree base = v.lvalue ? get_base_address (v.t) : NULL_TREE;
@@ -6362,6 +6364,7 @@ lower_shared_map_stmt (FnCtx &fc, Stmt *s)
 void
 lower_stmt (FnCtx &fc, Stmt *s)
 {
+  OtherPlaces others (fc);
   if (lower_shared_map_stmt (fc, s))
     return;
   location_t saved_loc = input_location;

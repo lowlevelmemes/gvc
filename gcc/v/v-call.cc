@@ -104,6 +104,80 @@ map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found)
   return Value (res, t->elem2);
 }
 
+/* Whether the method NAME of the type T changes its receiver.  */
+
+static bool
+changes_receiver_p (VType *t, const std::string &name)
+{
+  while (t && unalias (t)->kind == TK_PTR)
+    t = unalias (t)->elem;
+  if (!t || is_error (t))
+    return true;
+  if (FnInfo *m = find_method (t, name, nullptr))
+    return m->decl ? m->decl->receiver.is_mut : m->recv_mut;
+  VType *u = unalias (t);
+  if (u->kind == TK_IFACE)
+    {
+      int idx = -1;
+      return iface_method_slot (u, name, &idx) && idx >= 0
+	     && u->iface->methods[idx].is_mut;
+    }
+  static const char *const changing[] = {
+    "clear", "clear_all", "delete", "delete_last", "delete_many", "drop",
+    "ensure_cap", "free", "grow_cap", "grow_len", "insert", "move", "pop",
+    "pop_left", "prepend", "push", "push_many", "reserve", "reset",
+    "reverse_in_place", "set", "set_all", "sort", "sort_with_compare",
+    "toggle", "trim", "try_insert", "try_push", "try_put"
+  };
+  if (u->kind == TK_ARRAY || u->kind == TK_FIXED || u->kind == TK_MAP
+      || u->kind == TK_ENUM)
+    for (const char *n : changing)
+      if (name == n)
+	return true;
+  return false;
+}
+
+/* The place of the value that the map M has for KEY, for reading it, as the
+   receiver of a method say: where M has none, that of a default value, which
+   M does not get, as with the official compiler.  */
+
+Value
+map_read_place (FnCtx &fc, Value m, Value key, location_t loc)
+{
+  VType *t = unalias (m.type);
+  tree vt = build_pointer_type (gcc_type (t->elem2));
+  tree p = fc.tmp (vt);
+  tree kp = map_key_ptr (fc, key, t->elem);
+  fc.add (build2 (MODIFY_EXPR, vt, p,
+		  fold_convert (vt, build_call_n (rt ("__v_map_get"), 2, m.t,
+						  kp))));
+  fc.push_stmts ();
+  std::string null_field;
+  if (!flag_v_issue_compatible && fc.unsafe_depth == 0
+      && unalias (t->elem2)->kind != TK_FN
+      && null_in_zero (t->elem2, &null_field, false))
+    fc.add (build_panic ("the map has no such key, and the zero value of its "
+			 "values has null references: handle it with "
+			 "`or {}`", loc));
+  else
+    {
+      /* On the heap, as the method may keep the reference.  */
+      Value z = type_has_defaults (t->elem2)
+		? default_value (fc, t->elem2, loc) : zero_val (t->elem2);
+      if (z.ok ())
+	fc.add (build2 (MODIFY_EXPR, vt, p,
+			fold_convert (vt, heap_box (fc, z).t)));
+    }
+  tree miss = fc.pop_stmts ();
+  fc.add (build3 (COND_EXPR, void_type_node,
+		  build2 (EQ_EXPR, boolean_type_node, p, build_zero_cst (vt)),
+		  miss, build_empty_stmt (loc)));
+  Value r (build_simple_mem_ref (p), t->elem2);
+  r.lvalue = true;
+  r.is_mut = m.is_mut || !m.lvalue;
+  return r;
+}
+
 Value
 map_lvalue (FnCtx &fc, Value m, Value key, location_t loc)
 {
@@ -3399,6 +3473,7 @@ static Value lower_call_1 (FnCtx &fc, Expr *e, VType *expected);
 Value
 lower_call (FnCtx &fc, Expr *e, VType *expected)
 {
+  OtherPlaces others (fc);
   size_t pending = fc.after_call.size ();
   Value r = lower_call_1 (fc, e, expected);
   if (fc.after_call.size () > pending)
@@ -3808,6 +3883,8 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	return error_value ();
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
+      fc.receiver_changes = changes_receiver_p (expr_static_type (fc, a),
+						mname);
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */
       Value recv;
       {
@@ -3816,6 +3893,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 				 : lower_lvalue (fc, a);
       }
       fc.lvalue_for_read = saved_lfr;
+      fc.receiver_changes = false;
       if (!recv.ok ())
 	return recv;
       /* The official builtin module's int_literal has its own hex and
@@ -3957,8 +4035,10 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	  fc.uncast_path = cpath;
 	  bool saved_read = fc.lvalue_for_read;
 	  fc.lvalue_for_read = true;
+	  fc.receiver_changes = sm->decl && sm->decl->receiver.is_mut;
 	  Value whole = lower_lvalue (fc, callee->a);
 	  fc.lvalue_for_read = saved_read;
+	  fc.receiver_changes = false;
 	  fc.uncast_path = saved_uncast;
 	  if (!whole.ok ())
 	    return whole;

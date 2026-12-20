@@ -5958,7 +5958,11 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
       {
 	bool field_write = fc.field_write;
 	fc.field_write = false;
-	Value key = lower_expr (fc, e->b, t->elem);
+	Value key;
+	{
+	  OtherPlaces others (fc);
+	  key = lower_expr (fc, e->b, t->elem);
+	}
 	fc.field_write = field_write;
 	key = convert_to (fc, key, t->elem, e->b->loc);
 	if (!key.ok ())
@@ -5997,6 +6001,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	    r.is_mut = base.is_mut || !base.lvalue;
 	    return r;
 	  }
+	if (want_lvalue && fc.lvalue_for_read && !fc.receiver_changes)
+	  return map_read_place (fc, base, key, e->loc);
 	if (want_lvalue)
 	  return map_lvalue (fc, base, key, e->loc);
 	if (!pointer_map_read_ok (fc, t, e->loc))

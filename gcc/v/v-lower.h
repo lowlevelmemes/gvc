@@ -342,6 +342,8 @@ public:
   /* Lowering a method receiver: an lvalue is wanted, but only to take
      its address for reading.  */
   bool lvalue_for_read = false;
+  /* But of a method that changes its receiver.  */
+  bool receiver_changes = false;
   /* Lowering a place in a shared value that the official compiler does not
      check to be locked: the array that `<<' appends to, the operand
      of `&'.  */
@@ -614,6 +616,27 @@ bool v_weak_cast (FnCtx &fc, Expr *e, std::string *path);
 
 /* While it exists, the expression E has its declared type where a weak cast
    narrows it.  */
+/* While one is alive, what is lowered is not part of the place that is being
+   lowered to be read, as the arguments of a call in it are not.  */
+
+struct OtherPlaces
+{
+  FnCtx &fc;
+  bool for_read, changes;
+  OtherPlaces (FnCtx &f)
+    : fc (f), for_read (f.lvalue_for_read), changes (f.receiver_changes)
+  {
+    fc.lvalue_for_read = fc.receiver_changes = false;
+  }
+  ~OtherPlaces ()
+  {
+    fc.lvalue_for_read = for_read;
+    fc.receiver_changes = changes;
+  }
+  OtherPlaces (const OtherPlaces &) = delete;
+  OtherPlaces &operator= (const OtherPlaces &) = delete;
+};
+
 struct WholeValue
 {
   FnCtx &fc;
@@ -743,6 +766,7 @@ Value call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 Value map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found);
 tree map_key_ptr (FnCtx &fc, Value key, VType *ktype);
 Value map_lvalue (FnCtx &fc, Value m, Value key, location_t loc);
+Value map_read_place (FnCtx &fc, Value m, Value key, location_t loc);
 Value array_contains (FnCtx &fc, Value arr, Value elem, location_t loc);
 Value lower_print (FnCtx &fc, Expr *e, int fd, bool nl);
 Value clone_array_deep (Value d, VType *et, VType *type);

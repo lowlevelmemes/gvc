@@ -2160,10 +2160,12 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	      && first->kind != E_NONE && is_type_expr (fc, first, &pt) && pt)
 	    fc.uncast_path = p;
 	}
-      bool saved_lfr = fc.lvalue_for_read;
-      fc.lvalue_for_read = true;
-      subj = lower_lvalue (fc, e->a);
-      fc.lvalue_for_read = saved_lfr;
+      {
+	OtherPlaces others (fc);
+	fc.lvalue_for_read = true;
+	fc.receiver_changes = e->a->is_mut;
+	subj = lower_lvalue (fc, e->a);
+      }
       fc.uncast_path = saved_uncast;
     }
   else
