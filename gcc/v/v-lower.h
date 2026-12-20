@@ -128,6 +128,10 @@ struct LocalVar
   /* A mutable variable whose arrays or maps are those of an immutable
      value that it was initialized with, as `mut b := a`.  */
   bool aliases_immutable = false;
+  /* One that was declared as the reference that an immutable variable holds, or
+     that a function which got that returns of it: 1, or 2 where the official
+     compiler does not see that.  */
+  int refs_immutable = 0;
   bool is_param = false;	/* A parameter or a receiver.  */
   bool is_range = false;	/* The variable of a loop over a range.  */
   int unsafe_level = 0;		/* The unsafe blocks that it is in.  */

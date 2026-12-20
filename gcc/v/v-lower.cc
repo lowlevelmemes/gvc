@@ -4836,6 +4836,116 @@ rebind_risky_vars (FnCtx &fc)
   return out;
 }
 
+/* Whether the block B returns the parameter P as it is, or an element that is
+   reached from it, which the official compiler takes for a part of what the
+   caller gave, unlike a reference that a field holds.  */
+
+static bool
+returns_param_p (Block *b, const std::string &p)
+{
+  if (!b)
+    return false;
+  for (Stmt *s : b->stmts)
+    {
+      if (!s)
+	continue;
+      if (s->kind == S_RETURN && s->rhs.size () == 1)
+	{
+	  Expr *e = strip_parens (s->rhs[0]);
+	  bool element = false;
+	  for (Expr *x = e; x && (x->kind == E_INDEX || x->kind == E_SELECTOR
+				  || x->kind == E_PAREN); x = x->a)
+	    element |= x->kind == E_INDEX;
+	  Expr *root = path_root (e);
+	  if (root && root->name == p && (element || root == e))
+	    return true;
+	}
+      for (Stmt *x = s; x; x = x->else_stmt)
+	{
+	  if (returns_param_p (x->body, p))
+	    return true;
+	  if (x->expr && x->expr->kind == E_IF)
+	    for (auto &br : x->expr->ifs)
+	      if (returns_param_p (br.body, p))
+		return true;
+	  if (x->expr && x->expr->kind == E_MATCH)
+	    for (auto &mb : x->expr->matches)
+	      if (returns_param_p (mb.body, p))
+		return true;
+	}
+    }
+  return false;
+}
+
+/* Whether E names an immutable value, or a reference that an immutable variable
+   holds if REF: 1, or 2 for a constant.  */
+
+static int
+names_immutable_p (FnCtx &fc, Expr *e, bool ref)
+{
+  e = e ? strip_parens (e) : nullptr;
+  if (!ref && e && e->kind == E_PREFIX && e->op == T_AMP && e->a)
+    e = strip_parens (e->a);
+  if (!e || e->kind != E_IDENT)
+    return false;
+  if (LocalVar *lv = fc.lookup_var (e->name))
+    return !lv->is_mut && !lv->is_shared && lv->type
+	   && (!ref || unalias (lv->type)->kind == TK_PTR);
+  if (!fc.mod || find_global (fc.mod, e->name))
+    return false;
+  ConstInfo *c = find_const (fc.mod, e->name);
+  return c && (!ref || (c->type && unalias (c->type)->kind == TK_PTR)) ? 2 : 0;
+}
+
+/* Whether RHS is a reference to what an immutable variable holds or refers to:
+   the variable, or a call that returns what it got of it.  As for
+   LocalVar::refs_immutable.  */
+
+static int
+refs_immutable_p (FnCtx &fc, Expr *rhs)
+{
+  bool parens = rhs && rhs->kind == E_PAREN;
+  rhs = rhs ? strip_parens (rhs) : nullptr;
+  if (!rhs)
+    return 0;
+  if (rhs->kind != E_CALL || !rhs->a)
+    {
+      int r = names_immutable_p (fc, rhs, true);
+      return r && parens ? 2 : r;
+    }
+  Expr *callee = strip_parens (rhs->a), *recv = nullptr;
+  FnInfo *f = nullptr;
+  if (callee->kind == E_IDENT && !fc.lookup_var (callee->name))
+    f = find_fn_named (fc, callee->name);
+  else if (callee->kind == E_SELECTOR && callee->a)
+    {
+      recv = callee->a;
+      VType *rt = names_immutable_p (fc, recv, false)
+		  ? expr_static_type (fc, recv) : nullptr;
+      while (rt && unalias (rt)->kind == TK_PTR)
+	rt = unalias (rt)->elem;
+      f = rt ? find_method (rt, callee->name, nullptr) : nullptr;
+    }
+  FnDecl *d = !f ? nullptr : f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  if (!d || !d->body || !d->sig.ret || d->sig.ret->kind != TR_PTR)
+    return 0;
+  if (recv)
+    return !d->receiver.is_mut && d->receiver.type
+	   && d->receiver.type->kind == TR_PTR
+	   && returns_param_p (d->body, d->receiver.name)
+	   ? names_immutable_p (fc, recv, false) : 0;
+  for (size_t i = 0; i < d->sig.params.size () && i < rhs->args.size (); i++)
+    {
+      const Param &p = d->sig.params[i];
+      if (int r = !p.is_mut && p.type && p.type->kind == TR_PTR
+		  ? names_immutable_p (fc, rhs->args[i], false) : 0)
+	if (returns_param_p (d->body, p.name))
+	  return r;
+    }
+  return 0;
+}
+
 /* The assignment of RHS to LHS ends what a clone that replaced LHS, a
    field of it, or what holds it allowed (see check_alias_write), and if
    RHS is a clone of a map, which LHS, a field of a variable that shares
@@ -4919,15 +5029,27 @@ check_alias_write (FnCtx &fc, Expr *lhs, bool increment)
   Expr *x = lhs;
   while (x && x->kind == E_PAREN)
     x = x->a;
-  if (!x || x->kind != E_INDEX || (x->b && x->b->kind == E_RANGE))
+  if (!x || (x->kind != E_INDEX && x->kind != E_SELECTOR)
+      || (x->b && x->b->kind == E_RANGE))
     return;
   Expr *root = x->a;
   while (root && (root->kind == E_PAREN || root->kind == E_SELECTOR
 		  || root->kind == E_INDEX))
     root = root->a;
-  if (!root || root->kind != E_IDENT)
+  if (!root)
     return;
-  LocalVar *lv = fc.lookup_var (root->name);
+  LocalVar *lv = root->kind == E_IDENT ? fc.lookup_var (root->name) : nullptr;
+  if (int r = root->kind == E_CALL ? refs_immutable_p (fc, root)
+	      : lv ? lv->refs_immutable : 0)
+    {
+      unsafe_rule (fc, x->loc, increment || r == 2 ? Upstream::none
+					      : Upstream::error,
+		   "%qs aliases mutable data from an immutable value",
+		   expr_to_string (x).c_str ());
+      return;
+    }
+  if (x->kind != E_INDEX || root->kind != E_IDENT)
+    return;
   if (!lv || !lv->aliases_immutable || field_detached (fc, lv, x))
     return;
   /* Only through what the copy shares: arrays, maps and references on
@@ -5104,7 +5226,8 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && lv->is_shared ? !read_locked_part (fc, rhs->a).empty ()
-      : lv && !lv->is_mut && unalias (lv->type)->kind != TK_PTR)
+      : lv && !lv->is_mut && (unalias (lv->type)->kind != TK_PTR
+			      || root == strip_parens (rhs->a)))
     unsafe_rule (fc, rhs->loc, up, "%qs is immutable, cannot have a mutable "
 		 "reference to it", root->name.c_str ());
 }
@@ -5460,6 +5583,8 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
       if (dl && s->lhs_mut[i] && i < s->rhs.size ())
 	{
 	  dl->aliases_immutable = aliases_immutable_p (fc, s->rhs[i], v.type);
+	  dl->refs_immutable = unalias (v.type)->kind == TK_PTR
+			       ? refs_immutable_p (fc, s->rhs[i]) : 0;
 	  check_mut_ref_of_immutable (fc, s->rhs[i]);
 	  check_mut_field_refs (fc, s->rhs[i]);
 	}
@@ -5940,6 +6065,8 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	      check_collection_copy (fc, s, i,
 				     expr_static_type (fc, s->rhs[i]),
 				     lv->type);
+	    if (lv->is_mut && s->op == T_ASSIGN)
+	      check_mut_ref_of_immutable (fc, s->rhs[i]);
 	    /* The official compiler does not follow what a `mut` parameter
 	       is assigned.  */
 	    if (lv->is_mut && !(flag_v_issue_compatible && lv->is_mut_param)
@@ -7307,6 +7434,11 @@ lower_for_in (FnCtx &fc, Stmt *s)
     }
   /* As V's documentation has it, changing the elements while looping needs
      a mutable collection; not an iterator, which is copied.  */
+  if (s->val_mut && ct->kind == TK_STRING && !translated_code (fc))
+    {
+      error_at (src->loc, "string type is immutable, it cannot be changed");
+      return;
+    }
   if (s->val_mut && fc.unsafe_depth == 0 && !fc.discard
       && (ct->kind == TK_ARRAY || ct->kind == TK_FIXED || ct->kind == TK_MAP
 	  || ct->kind == TK_STRING || !find_method (coll.type, "next",
