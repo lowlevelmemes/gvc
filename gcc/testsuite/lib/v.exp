@@ -207,6 +207,20 @@ proc v_target_compile { source dest type options } {
     lappend options "compiler=$V_UNDER_TEST"
 
     set options [concat "$ALWAYS_VFLAGS" $options]
+
+    # -nostdinc keeps the V front end to the library of the source tree.
+    # A C program, such as one that decides an effective target, needs the
+    # headers of the system, which the stddef.h of some systems includes.
+    if { [string match "*.c" $source] } {
+	set c_options {}
+	foreach o $options {
+	    if { [string match "additional_flags=*" $o] } {
+		regsub -all -- {(=|\s)-nostdinc(?=\s|$)} $o {\1} o
+	    }
+	    lappend c_options $o
+	}
+	set options $c_options
+    }
     set options [dg-additional-files-options $options $source $dest $type]
     set ret [target_compile $source $dest $type $options]
     unset individual_timeout
