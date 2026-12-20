@@ -555,6 +555,14 @@ call_iface_method (FnCtx &fc, Value obj, const std::string &name,
 		return error_value ();
 	      vec_safe_push (av, heap_box (fc, c).t);
 	    }
+	  else if (at != unalias (m.params[i])
+		   && !type_has_generic (m.params[i]))
+	    {
+	      error_at (loc, "cannot use %qs as %<mut %s%> argument of %qs",
+			args[i].type->name.c_str (),
+			m.params[i]->name.c_str (), name.c_str ());
+	      return error_value ();
+	    }
 	  else
 	    vec_safe_push (av, addr_of (fc, args[i]));
 	  continue;
@@ -1080,8 +1088,14 @@ mut_option_arg (FnCtx &fc, Expr *a, VType *pt, bool kept)
   if (!v.ok ())
     return NULL_TREE;
   /* A parameter of the kind passes on what it refers to.  */
-  if (v.mut_opt)
+  if (v.mut_opt && option_p (v.type))
     return fold_convert (build_pointer_type (gcc_type (pt)), v.mut_opt);
+  if (v.mut_opt)
+    {
+      error_at (a->loc, "cannot use %qs as %<mut %s%> argument",
+		v.type->name.c_str (), pt->name.c_str ());
+      return NULL_TREE;
+    }
   VType *vu = unalias (v.type);
   if (vu->kind == TK_PTR && vu->elem && option_p (vu->elem))
     return refer (NULL_TREE, v.t);
@@ -1627,9 +1641,25 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      /* Pass the shared block pointer.  */
 	      tree blk;
 	      std::string sname;
-	      if (shared_block (fc, a, &blk, &sname)
+	      VType *st = nullptr;
+	      if (shared_block (fc, a, &blk, &sname, &st)
 		  && !promoted_field_p (fc, a))
 		{
+		  auto held = [] (VType *t) {
+		    t = unalias (t);
+		    while (t && t->elem
+			   && (t->kind == TK_SHARED || t->kind == TK_PTR))
+		      t = unalias (t->elem);
+		    return t;
+		  };
+		  if (st && held (st) != held (pt) && !type_has_generic (pt))
+		    {
+		      error_at (a->loc, "cannot use %qs as %<shared %s%> "
+				"argument", st->name.c_str (),
+				pt->name.c_str ());
+		      ok = false;
+		      continue;
+		    }
 		  vec_safe_push (av, blk);
 		  continue;
 		}
@@ -3192,6 +3222,14 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
     }
   for (size_t i = 0; i < args.size (); i++)
     {
+      if (f->param_mut[i] && !args[i].mut_opt
+	  && unalias (args[i].type) != unalias (f->params[i]))
+	{
+	  error_at (loc, "cannot use %qs as %<mut %s%> argument of %qs",
+		    args[i].type->name.c_str (),
+		    f->params[i]->name.c_str (), f->name.c_str ());
+	  return error_value ();
+	}
       if (f->param_mut[i])
 	{
 	  vec_safe_push (av, args[i].mut_opt
