@@ -1,0 +1,13 @@
+Sum('changed')
+Sum({'a': 1})
+Sum('changed')
+after Sum('x')
+Sum
+Option(none)
+else {'a': 1}
+after Sum({'a': 1})
+Sum
+Option(3)
+one
+{'a': 1}
+{'b': 2}

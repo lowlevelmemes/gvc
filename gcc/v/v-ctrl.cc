@@ -102,18 +102,16 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
   c.variant = variant;
   c.in_else_chain = fc.else_chain_casts;
   c.fallthrough = fc.fallthrough_casts;
+  c.of_match = fc.match_casts;
   if (fc.scopes.empty ())
     fc.push_scope ();
   fc.scopes.back ().casts.push_back (c);
 }
 
-/* The place X, or with SELF what it holds itself, may be replaced: drop
-   the smart casts, and the narrowings of options, of what is in it, as
-   the official V compiler does after a mutable method or argument, since
-   the variant or the value that they rely on may be gone.  */
-
-/* As invalidate_casts, for the rest of the current scope only, as for an
-   assignment, whose effect ends with the branch that it is in.  */
+/* The place X, or with SELF what it holds itself, is replaced: drop the
+   smart casts, and the narrowings of options, of what is in it, for the rest
+   of the current scope, as for an assignment, whose effect ends with the
+   branch that it is in.  */
 
 void
 end_casts_here (FnCtx &fc, Expr *x, bool self)
@@ -154,6 +152,15 @@ end_casts_path (FnCtx &fc, const std::string &path, bool self)
     }
 }
 
+/* A call that is given the place X as a `mut` argument or receiver may
+   replace what is in it, or with SELF what it holds itself: the variant or
+   the value that the smart casts, and the narrowings of options, of these
+   rely on may be gone.  As with the official compiler, such a call ends the
+   casts after the statement that it is in, if that is one of the block that
+   the cast is made for, or of a loop in it; not those of the blocks around,
+   nor those of the branches of a match.  Where they go on, each read through
+   them checks what the place holds, but with -fv-issue-compatible.  */
+
 void
 invalidate_casts (FnCtx &fc, Expr *x, bool self)
 {
@@ -161,20 +168,8 @@ invalidate_casts (FnCtx &fc, Expr *x, bool self)
 	       || (x->kind == E_PREFIX && x->op == T_AMP)))
     x = x->a;
   std::string path;
-  if (!x || !expr_path (x, path))
-    return;
-  for (auto &sc : fc.scopes)
-    for (auto it = sc.casts.begin (); it != sc.casts.end ();)
-      {
-	const std::string &p = it->path;
-	bool inside = p.size () > path.size ()
-		      && p.compare (0, path.size (), path) == 0
-		      && (p[path.size ()] == '.' || p[path.size ()] == '[');
-	if (inside || (self && p == path))
-	  it = sc.casts.erase (it);
-	else
-	  ++it;
-      }
+  if (x && expr_path (x, path))
+    fc.cast_ends.push_back (std::make_pair (path, self));
 }
 
 /* Whether X is narrowed, of a type other than T to T itself: what takes a
@@ -609,7 +604,7 @@ v_weak_cast (FnCtx &fc, Expr *e, std::string *path)
   if (!x || !expr_path (x, *path) || *path == fc.uncast_path)
     return false;
   const SmartCast *c = fc.find_cast (*path);
-  return c && c->weak;
+  return c && (c->weak || c->weakened);
 }
 
 /* Make the casts of sums of the current scope from number FROM on weak, and
@@ -719,6 +714,9 @@ add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
     }
   if (cond->kind == E_IS && cond->flag != when)
     {
+      /* What a weak cast narrows is tested as a whole, for a cast that is not
+	 weak.  */
+      WholeValue whole (fc, cond->a);
       VType *st = expr_static_type (fc, cond->a);
       if (!st)
 	return;
@@ -801,6 +799,7 @@ add_cond_casts (FnCtx &fc, Expr *cond, bool when, bool disjunctions)
       && ((cond->op == T_NE) == when))
     {
       Expr *x = none_p (cond->b) ? cond->a : cond->b;
+      WholeValue whole (fc, x);
       VType *st = expr_static_type (fc, x);
       if (st && unalias (st)->kind == TK_OPTION)
 	push_cast (fc, x, st, unalias (st)->elem, -1);
@@ -1155,6 +1154,8 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 	  for (auto &v : sc.vars)
 	    if (v.second && v.second->is_mut && !v.second->aliases_immutable)
 	      unshared.push_back (v.second);
+      if (!fc.scopes.empty ())
+	fc.scopes.back ().is_block = true;
       lower_stmts (fc, body ? body->stmts : std::vector<Stmt *> (), 0);
       for (LocalVar *lv : unshared)
 	lv->aliases_immutable = false;
@@ -2284,14 +2285,20 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	    if (type_pattern (fc, br.patterns[0], subj.type, &t, &variant)
 		&& t && unalias (t)->kind != TK_VOID && variant < 0
 		&& st->kind == TK_SUM && nested_variant_path (st, t, np))
-	      for (size_t k = 0; k < np.size (); k++)
-		push_cast (fc, e->a, np[k].first,
-			   k + 1 < np.size () ? np[k + 1].first : t,
-			   np[k].second);
+	      {
+		fc.match_casts = true;
+		for (size_t k = 0; k < np.size (); k++)
+		  push_cast (fc, e->a, np[k].first,
+			     k + 1 < np.size () ? np[k + 1].first : t,
+			     np[k].second);
+		fc.match_casts = false;
+	      }
 	    else if (type_pattern (fc, br.patterns[0], subj.type, &t, &variant)
 		&& t && unalias (t)->kind != TK_VOID)
 	      {
+		fc.match_casts = true;
 		push_cast (fc, e->a, unalias (subj.type), t, variant);
+		fc.match_casts = false;
 		if (!br.bind_name.empty () && variant >= 0)
 		  {
 		    SmartCast c;
@@ -2459,17 +2466,21 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	if (expr_path (e->a, path))
 	  fc.scopes.back ().variant_sets[path] = branch_variants;
       }
+    fc.match_casts = true;
     for (size_t k = 0; k < nested_cast.size (); k++)
       push_cast (fc, e->a, nested_cast[k].first,
 		 k + 1 < nested_cast.size () ? nested_cast[k + 1].first
 		 : nested_to, nested_cast[k].second);
+    fc.match_casts = false;
     if (cast_to && unalias (cast_to)->kind != TK_VOID)
       {
 	/* A named variant binds its payload to a name, and leaves the
 	   subject as it is, as with the official V compiler.  */
 	VType *us = unalias (subj.type);
+	fc.match_casts = true;
 	if (!(us->kind == TK_SUM && !sum_variant_names (us).empty ()))
 	  push_cast (fc, e->a, us, cast_to, cast_variant);
+	fc.match_casts = false;
 	if (!br.bind_name.empty () && cast_variant >= 0)
 	  {
 	    SmartCast c;
@@ -3224,6 +3235,7 @@ lower_select (FnCtx &fc, Expr *e, bool is_stmt)
 		fc.add (r.t);
 	    }
 	}
+      fc.scopes.back ().is_block = true;
       lower_stmts (fc, ops[i]->body->stmts, 0);
       fc.pop_scope ();
       tree b = fc.pop_stmts ();
@@ -6510,7 +6522,8 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	  /* A variable that a smart cast narrows is captured as it narrows
 	     it, as with the official compiler.  */
 	  if (!ci.by_ref && !lv->is_shared && fc.find_cast (c.name)
-	      && !fc.find_cast (c.name)->weak)
+	      && !fc.find_cast (c.name)->weak
+	      && !fc.find_cast (c.name)->weakened)
 	    {
 	      Expr *id = new_expr (E_IDENT, c.loc);
 	      id->name = c.name;
@@ -6859,6 +6872,16 @@ lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
       return v;
     }
   check_generic_captures (fc, fd);
+  /* As with the official compiler, a `mut` capture counts as a call that is
+     given the variable, as it may share what is in it.  */
+  for (auto &c : fd->captures)
+    if (c.is_mut)
+      {
+	Expr cx;
+	cx.kind = E_IDENT;
+	cx.name = c.name;
+	invalidate_casts (fc, &cx, false);
+      }
   return lower_fn_lit_1 (fc, e, expected);
 }
 

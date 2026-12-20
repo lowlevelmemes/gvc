@@ -59,7 +59,7 @@ fn main() {
 	}
 	if mut h.t is Aa {
 		swap_t(mut h.t)
-		println(*h.t.p) // { dg-error "type 'Thing' has no field 'p'" }
+		println(*h.t.p)
 	}
 	if h.opt != none {
 		println(*h.opt.p)

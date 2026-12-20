@@ -109,13 +109,27 @@ void
 FnCtx::pop_scope ()
 {
   /* The casts that an assignment in the scope ended hold again outside
-     it, as in the other branch of an if.  */
+     it, as in the other branch of an if, and with the official compiler
+     also after the statement that the scope is in, unless that is a loop, but
+     as weak ones: what the place holds is checked where it is read.  */
+  bool ends_outside = !scopes.back ().is_block || scopes.back ().is_loop;
   std::vector<std::pair<size_t, SmartCast> > back
     = scopes.back ().ended_casts;
   std::vector<std::pair<size_t, SmartCast> > hidden
     = scopes.back ().hidden_casts;
   std::vector<std::string> after = scopes.back ().end_after;
+  std::vector<std::string> weaker = scopes.back ().weaken_after;
+  std::vector<std::string> weakened = scopes.back ().weakened;
   scopes.pop_back ();
+  /* Nor is one weak in the other branch.  */
+  for (auto &p : weakened)
+    {
+      for (auto &sc : scopes)
+	for (auto &c : sc.casts)
+	  if (c.path == p)
+	    c.weakened = false;
+      weaker.push_back (p);
+    }
   for (auto &e : hidden)
     if (e.first < scopes.size ())
       scopes[e.first].casts.push_back (e.second);
@@ -123,10 +137,15 @@ FnCtx::pop_scope ()
     if (e.first < scopes.size ())
       {
 	scopes[e.first].casts.push_back (e.second);
-	/* But not after the statement that the scope is in.  */
-	scopes.back ().end_after.push_back (e.second.path);
+	if (ends_outside)
+	  scopes.back ().end_after.push_back (e.second.path);
+	else
+	  weaker.push_back (e.second.path);
       }
   if (!scopes.empty ())
+    for (auto &p : weaker)
+      scopes.back ().weaken_after.push_back (p);
+  if (!scopes.empty () && ends_outside)
     for (auto &p : after)
       scopes.back ().end_after.push_back (p);
   /* A clone that replaced a field in the scope may not have outside it.  */
@@ -3833,11 +3852,15 @@ build_return (FnCtx &fc, tree val)
 /* ---------------------------------------------------------------------
    Statements.  */
 
+/* Lower the block B, the body of a loop if LOOP.  */
+
 tree
-lower_block (FnCtx &fc, Block *b)
+lower_block (FnCtx &fc, Block *b, bool loop)
 {
   fc.push_stmts ();
   fc.push_scope ();
+  fc.scopes.back ().is_block = true;
+  fc.scopes.back ().is_loop = loop;
   if (b)
     lower_stmts (fc, b->stmts, 0);
   fc.pop_scope ();
@@ -4196,18 +4219,87 @@ returned_reference (FnCtx &fc, Expr *x, Value v, VType *ret, bool several)
 }
 
 /* End the casts that assignments in the statements before ended, in
-   scopes inside the current one.  */
+   scopes inside the current one, or make them weak.  */
 
 static void
 apply_ended_casts (FnCtx &fc)
 {
-  if (fc.scopes.empty () || fc.scopes.back ().end_after.empty ())
+  if (fc.scopes.empty ())
     return;
-  std::vector<std::string> paths;
+  std::vector<std::string> paths, weaker;
   paths.swap (fc.scopes.back ().end_after);
+  weaker.swap (fc.scopes.back ().weaken_after);
   for (auto &p : paths)
     end_casts_path (fc, p, true);
+  for (auto &p : weaker)
+    {
+      bool any = false;
+      for (auto &sc : fc.scopes)
+	for (auto &c : sc.casts)
+	  if (c.path == p && !c.weakened && c.from
+	      && (unalias (c.from)->kind == TK_SUM
+		  || unalias (c.from)->kind == TK_OPTION))
+	    any = c.weakened = true;
+      if (any)
+	fc.scopes.back ().weakened.push_back (p);
+    }
 }
+
+/* End the smart casts that the calls of the statement before ended (see
+   invalidate_casts): those that the current block is made for, or that a
+   statement of it made, but not those of a match.  */
+
+static void
+end_called_casts (FnCtx &fc)
+{
+  for (auto &e : fc.cast_ends)
+    for (size_t si = fc.scopes.size (); si-- > 0;)
+      {
+	if (fc.scopes[si].is_block && si + 1 < fc.scopes.size ())
+	  break;
+	auto &casts = fc.scopes[si].casts;
+	const std::string &path = e.first;
+	for (size_t i = casts.size (); i-- > 0;)
+	  {
+	    const std::string &p = casts[i].path;
+	    bool inside = p.size () > path.size ()
+			  && p.compare (0, path.size (), path) == 0
+			  && (p[path.size ()] == '.'
+			      || p[path.size ()] == '[');
+	    if (!casts[i].of_match && (inside || (e.second && p == path)))
+	      casts.erase (casts.begin () + i);
+	  }
+      }
+}
+
+/* Lower S, a statement of the current block.  */
+
+static void
+lower_block_stmt (FnCtx &fc, Stmt *s)
+{
+  std::vector<std::pair<std::string, bool> > outer;
+  outer.swap (fc.cast_ends);
+  lower_stmt (fc, s);
+  end_called_casts (fc);
+  /* A loop is like the statements of its body.  */
+  if (!fc.scopes.empty () && fc.scopes.back ().is_loop)
+    outer.insert (outer.end (), fc.cast_ends.begin (), fc.cast_ends.end ());
+  fc.cast_ends.swap (outer);
+}
+
+/* Forgets what the calls of an expression end, outside the block that the
+   expression is the value of.  */
+
+class InnerCastEnds
+{
+public:
+  InnerCastEnds (FnCtx &fc) : fc (fc) { outer.swap (fc.cast_ends); }
+  ~InnerCastEnds () { outer.swap (fc.cast_ends); }
+
+private:
+  FnCtx &fc;
+  std::vector<std::pair<std::string, bool> > outer;
+};
 
 void
 lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
@@ -4276,7 +4368,7 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 	  *fc.value_out = v;
 	  continue;
 	}
-      lower_stmt (fc, s);
+      lower_block_stmt (fc, s);
       if (s == fc.before_vinit_end)
 	fc.before_vinit = false;
     }
@@ -4310,8 +4402,10 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
 {
   Value result;
   result.type = bt.void_;
-  if (push_scope)
+  InnerCastEnds inner (fc);
+  if (push_scope || fc.scopes.empty ())
     fc.push_scope ();
+  fc.scopes.back ().is_block = true;
   if (!b || b->stmts.empty ())
     {
       if (push_scope)
@@ -4357,7 +4451,7 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
       for (size_t i = 0; i + 1 < n; i++)
 	{
 	  apply_ended_casts (fc);
-	  lower_stmt (fc, b->stmts[i]);
+	  lower_block_stmt (fc, b->stmts[i]);
 	}
       apply_ended_casts (fc);
       fc.unsafe_depth++;
@@ -4410,7 +4504,7 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   for (size_t i = 0; i + 1 < n; i++)
     {
       apply_ended_casts (fc);
-      lower_stmt (fc, b->stmts[i]);
+      lower_block_stmt (fc, b->stmts[i]);
     }
   apply_ended_casts (fc);
   Expr *e = last->expr;
@@ -4458,7 +4552,7 @@ find_loop (FnCtx &fc, const std::string &label, location_t loc)
 static void
 lower_loop_body (FnCtx &fc, Block *body, tree cont_label)
 {
-  tree b = lower_block (fc, body);
+  tree b = lower_block (fc, body, true);
   fc.add (b);
   fc.add (label_stmt (cont_label));
 }
@@ -6075,7 +6169,7 @@ lower_for_cond (FnCtx &fc, Stmt *s)
   fc.push_scope ();
   extern void add_cond_smartcasts (FnCtx &fc, Expr *cond, bool when);
   add_cond_smartcasts (fc, s->expr, true);
-  tree b = lower_block (fc, s->body);
+  tree b = lower_block (fc, s->body, true);
   fc.pop_scope ();
   fc.add (b);
   fc.loops.pop_back ();
@@ -6508,7 +6602,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	li.break_label = brk;
 	li.continue_label = top;
 	fc.loops.push_back (li);
-	fc.add (lower_block (fc, s->body));
+	fc.add (lower_block (fc, s->body, true));
 	fc.loops.pop_back ();
 	fc.add (goto_label (top));
 	fc.add (label_stmt (brk));
@@ -6865,7 +6959,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	if (LocalVar *rv = declare_local (fc, s->val_var, t, idx, s->val_mut,
 					  loop_var (fc, s, false, t)))
 	  rv->is_range = true;
-      fc.add (lower_block (fc, s->body));
+      fc.add (lower_block (fc, s->body, true));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
       fc.add (build2 (MODIFY_EXPR, gt, idx,
@@ -7130,7 +7224,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	    declare_local (fc, s->val_var, elem, elt, false,
 			   loop_var (fc, s, false, elem));
 	}
-      fc.add (lower_block (fc, s->body));
+      fc.add (lower_block (fc, s->body, true));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
       fc.add (build2 (MODIFY_EXPR, it_gt, idx,
@@ -7214,7 +7308,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 			   build_simple_mem_ref (fold_convert (vpt, vp)),
 			   false, loop_var (fc, s, false, vt));
 	}
-      fc.add (lower_block (fc, s->body));
+      fc.add (lower_block (fc, s->body, true));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
       fc.add (goto_label (top));
@@ -7287,7 +7381,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
       if (!s->val_var.empty () && s->val_var != "_")
 	declare_local (fc, s->val_var, nret->elem, opt_data (opt),
 		       s->val_mut, loop_var (fc, s, false, nret->elem));
-      fc.add (lower_block (fc, s->body));
+      fc.add (lower_block (fc, s->body, true));
       fc.pop_scope ();
       fc.add (label_stmt (cont));
       if (idx)

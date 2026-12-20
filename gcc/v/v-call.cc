@@ -1461,24 +1461,18 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
       Expr *a = args[i];
       if (f->param_mut[i])
 	{
-	  /* What is passed may be replaced, and what is in it.  The
-	     official V compiler drops only the casts of what is in it,
-	     unless a reference to it is passed.  */
+	  /* What is passed may be replaced, if it is a sum or an option,
+	     and what is in it.  The official V compiler drops no casts
+	     where a reference is passed.  */
 	  VType *upt = unalias (pt);
 	  Expr *ax = a;
 	  while (ax->kind == E_PAREN && ax->a)
 	    ax = ax->a;
-	  std::string npath;
-	  const SmartCast *nsc = expr_path (ax, npath) ? fc.find_cast (npath)
-				 : nullptr;
-	  bool from_sum = nsc && nsc->from
-			  && unalias (nsc->from)->kind == TK_SUM;
 	  if (!flag_v_issue_compatible
 	      || !(ax->kind == E_PREFIX && ax->op == T_AMP))
-	    invalidate_casts (fc, a, !flag_v_issue_compatible
-				     && (upt->kind == TK_SUM
-					 || (upt->kind == TK_IFACE && !from_sum)
-					 || upt->kind == TK_OPTION)
+	    invalidate_casts (fc, a, (upt->kind == TK_SUM
+				      || (upt->kind == TK_OPTION
+					  && !flag_v_issue_compatible))
 				     && !narrowed_from_other (fc, a, pt));
 	  /* Also in unsafe code, as with the official V compiler.  */
 	  if (!a->is_mut && !a->is_shared && !f->is_c)

@@ -179,10 +179,20 @@ struct SmartCast
      the variant, but the value keeps its declared type where it is printed,
      captured, named by typeof or given by an array literal or a branch.  */
   bool weak = false;
+  /* The same, as a block inside its own, which is done, assigned to the place
+     or to what holds it.  */
+  bool weakened = false;
+  /* Made by a branch of a match: only an assignment ends it.  */
+  bool of_match = false;
 };
 
 struct Scope
 {
+  /* The scope of a block of statements, and of the body of a loop.  The
+     casts that the block is made for are in it or in the scopes between it
+     and that of the block around it.  */
+  bool is_block = false;
+  bool is_loop = false;
   std::map<std::string, LocalVar *> vars;
   std::vector<SmartCast> casts;
   /* Locked shared variables: name -> pointer to the value.  */
@@ -199,6 +209,9 @@ struct Scope
   /* The paths whose casts an assignment in a scope inside this one ended:
      ended here too once the statement that holds that scope is done.  */
   std::vector<std::string> end_after;
+  /* The paths whose casts such an assignment makes weak then, but in a loop,
+     where it ends them, and those that are weak for the rest of this one.  */
+  std::vector<std::string> weaken_after, weakened;
 };
 
 struct LoopInfo
@@ -266,6 +279,12 @@ public:
   /* Lowering a call that the program does not write, as of str() in a
      string conversion.  */
   bool implicit_call = false;
+  /* The places that calls in the statement being lowered may replace, and
+     whether that means themselves or what is in them: see
+     invalidate_casts.  */
+  std::vector<std::pair<std::string, bool> > cast_ends;
+  /* Making the smart casts of a branch of a match.  */
+  bool match_casts = false;
   /* Making the smart casts of the else part of an if chain.  */
   bool else_chain_casts = false;
   /* Making the smart casts of the statements after an `if` or an assert
@@ -473,7 +492,7 @@ bool bind_fn_lit_generics (FnCtx &fc, FnDecl *fd, VType *expected,
 void check_shadowing (FnCtx &fc, const std::string &name, location_t loc,
 		      ShadowKind kind, VType *type = nullptr);
 std::map<std::string, LocalVar *> visible_locals (FnCtx &fc);
-tree lower_block (FnCtx &fc, Block *b);
+tree lower_block (FnCtx &fc, Block *b, bool loop = false);
 void lower_stmt (FnCtx &fc, Stmt *s);
 void lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from);
 bool defers_have_recover (Block *b);

@@ -1,0 +1,30 @@
+Sum(Pair{
+    n: 3
+    s: 'two'
+})
+7
+3 two
+6 nine
+6 nine
+6 nine
+6 nine
+6 nine
+Sum(List{
+    items: [Pair{
+        n: 4
+        s: 'four'
+    }, Pair{
+        n: 2
+        s: 'x'
+    }]
+    m: {3: Pair{
+        n: 4
+        s: 'y'
+    }}
+})
+Sum(['5', 'b'])
+match: smart cast to Pair no longer holds: the value was replaced
+inner block: smart cast to Pair no longer holds: the value was replaced
+inner assignment: smart cast to Pair no longer holds: the value was replaced
+same statement: smart cast to Pair no longer holds: the value was replaced
+assignment: smart cast to Pair no longer holds: the value was replaced
