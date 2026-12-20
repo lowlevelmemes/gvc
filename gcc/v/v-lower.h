@@ -388,6 +388,9 @@ public:
   tree entry_panic_var = NULL_TREE;
   /* Labels for goto.  */
   std::map<std::string, tree> labels;
+  /* Where the function jumps to each, and those that it has.  */
+  std::map<std::string, location_t> gotos;
+  std::set<std::string> placed_labels;
   /* For `$res()`.  */
   bool in_defer = false;
   /* The map fields of variables that share the maps of an immutable value
@@ -538,6 +541,8 @@ Value lower_block_value (FnCtx &fc, Block *b, VType *expected,
 			 bool push_scope = true, bool unused = false);
 void check_or_value (FnCtx &fc, Expr *e, const Value &bv, VType *t,
 		     bool unused, int errors);
+void check_labels (FnCtx &fc);
+void report_silent_failure ();
 tree build_return (FnCtx &fc, tree val);
 tree build_panic (const std::string &msg, location_t loc);
 tree build_panic_str (tree str, location_t loc);

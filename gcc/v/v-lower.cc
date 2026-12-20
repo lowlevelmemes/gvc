@@ -3815,6 +3815,7 @@ emit_fn_body (FnInfo *f)
     }
   begin_recover (fc, f->decl->body);
   lower_stmts (fc, f->decl->body->stmts, 0);
+  check_labels (fc);
   check_missing_return (fc, f->decl, f->ret, false);
   fc.pop_scope ();
 
@@ -4410,6 +4411,17 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
       if (s == fc.before_vinit_end)
 	fc.before_vinit = false;
     }
+}
+
+/* Report the jumps to labels that the function, all lowered, does not
+   have.  */
+
+void
+check_labels (FnCtx &fc)
+{
+  for (auto &g : fc.gotos)
+    if (!fc.placed_labels.count (g.first))
+      error_at (g.second, "unknown label %qs", g.first.c_str ());
 }
 
 static bool lower_shared_map_stmt (FnCtx &fc, Stmt *s);
@@ -5199,6 +5211,10 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
       /* As with the official compiler, a variable alone that only the
 	 statements before narrow gives its declared type.  */
       std::string saved_uncast = fc.uncast_path;
+      if (strip_parens (s->rhs[i])->kind == E_NIL && fc.unsafe_depth == 0
+	  && !fc.discard && !translated_code (fc))
+	unsafe_rule (fc, s->rhs[i]->loc, unless_generic (fc, Upstream::error),
+		     "%<nil%> is only allowed in %<unsafe%> code");
       if (s->rhs[i]->kind == E_IDENT && fc.find_cast (s->rhs[i]->name))
 	{
 	  bool all = true;
@@ -6859,6 +6875,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	  }
 	if (fc.unsafe_depth == 0)
 	  error_at (s->loc, "%<goto%> requires an %<unsafe%> block");
+	fc.gotos.emplace (s->label, s->loc);
 	fc.add (goto_label (l));
 	break;
       }
@@ -6871,6 +6888,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 			    get_identifier (s->label.c_str ()), void_type_node);
 	    DECL_CONTEXT (l) = fc.fndecl;
 	  }
+	fc.placed_labels.insert (s->label);
 	fc.add (label_stmt (l));
 	break;
       }
@@ -7048,6 +7066,16 @@ lower_for_in (FnCtx &fc, Stmt *s)
       VType *t = lo.type;
       if (t->kind == TK_INT_LIT)
 	t = hi.type->kind == TK_INT_LIT ? bt.int_ : hi.type;
+      for (int i = 0; i < 2; i++)
+	{
+	  const Value &b = i ? hi : lo;
+	  if (is_integer (b.type))
+	    continue;
+	  error_at ((i ? it->b : it->a)->loc, "the bounds of a range must be "
+		    "integers, not %qs", b.type->name.c_str ());
+	  fc.pop_scope ();
+	  return;
+	}
       lo = convert_to (fc, lo, t, it->loc);
       hi = convert_to (fc, hi, t, it->loc);
       if (!lo.ok () || !hi.ok ())
@@ -8769,6 +8797,7 @@ compile_files (unsigned n, const char **names)
 	emit_init_callers (m);
     }
   emit_pending ();
+  report_silent_failure ();
 }
 
 Module *setup_script (Module *m);

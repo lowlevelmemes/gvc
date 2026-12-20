@@ -4526,6 +4526,22 @@ lower_field_default (FnCtx &fc, const FieldInfo &f, VType *owner)
 {
   if (f.def)
     {
+      /* A default that is a literal of the struct without the field needs
+	 itself, forever.  */
+      static std::set<Expr *> active;
+      struct Active
+      {
+	Expr *e;
+	bool first;
+	Active (Expr *x) : e (x), first (active.insert (x).second) {}
+	~Active () { if (first) active.erase (e); }
+      } now (f.def);
+      if (!now.first)
+	{
+	  error_at (f.loc, "the default value of field %qs needs itself",
+		    f.name.c_str ());
+	  return error_value ();
+	}
       /* Defaults are written in the declaring module.  */
       Module *sm = fc.mod;
       FileUnit *sf = fc.file;
@@ -5105,6 +5121,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   vec<constructor_elt, va_gc> *ce = NULL;
   bool bad = false;
   bool union_default = false;
+  /* As with the official compiler: one would write over the other.  */
+  if (u->st->is_union && given.size () + given_parts.size () > 1
+      && !fc.discard)
+    error_at (e->loc, "union %qs can have only one field initialised",
+	      t->name.c_str ());
   std::vector<size_t> order;
   {
     std::set<size_t> placed;
@@ -6092,9 +6113,13 @@ lower_array_lit (FnCtx &fc, Expr *e, VType *expected)
 	    }
 	  else
 	    et = default_literal (v).type;
-	  if (et && et->kind == TK_NONE)
+	  if (et && (et->kind == TK_NONE || et->kind == TK_VOID))
 	    {
-	      error_at (a->loc, "cannot infer the array element type");
+	      if (et->kind == TK_VOID)
+		error_at (a->loc, "the elements of an array must have a "
+				  "value");
+	      else
+		error_at (a->loc, "cannot infer the array element type");
 	      return error_value ();
 	    }
 	}

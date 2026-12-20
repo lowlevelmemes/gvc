@@ -1515,8 +1515,17 @@ Parser::parse_enum_body (EnumDecl *ed)
 	  continue;
 	}
       EnumField f;
+      /* As for the fields of structs, attributes may come first.  */
+      if (at (T_ATTR_OPEN))
+	parse_attrs (f.attrs);
       f.loc = loc ();
+      size_t before = pos_;
       f.name = take_name ();
+      if (pos_ == before)
+	{
+	  next ();
+	  continue;
+	}
       f.escaped = !f.name.empty () && f.name[0] == '@';
       if (f.escaped)
 	f.name.erase (0, 1);

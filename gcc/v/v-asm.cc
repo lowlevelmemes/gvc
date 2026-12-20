@@ -880,6 +880,7 @@ lower_asm (FnCtx &fc, Stmt *s)
 							 c.c_str ())));
   for (auto &l : labels)
     {
+      fc.gotos.emplace (l, s->loc);
       tree &ld = fc.labels[l];
       if (!ld)
 	{

@@ -2739,6 +2739,12 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  error_at (e->loc, "%<$res%> outside of a function");
 	  return error_value ();
 	}
+      /* As with the official compiler: elsewhere there is none yet.  */
+      if (!fc.in_defer)
+	{
+	  error_at (e->loc, "%<$res%> can only be used in %<defer%> blocks");
+	  return error_value ();
+	}
       tree res = DECL_RESULT (fc.fndecl);
       VType *rt_ = fc.ret;
       if (rt_ && (rt_->kind == TK_OPTION || rt_->kind == TK_RESULT))

@@ -1627,6 +1627,12 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
   VType *vt = unalias (v.type);
   if (vt == ui)
     return Value (v.t, iface);
+  if (vt->kind == TK_VOID)
+    {
+      error_at (loc, "cannot use %qs as %qs", v.type->name.c_str (),
+		iface->name.c_str ());
+      return error_value ();
+    }
   if (vt->kind == TK_NIL)
     return Value (build_constructor (gcc_iface_type (), NULL), iface);
   /* As with the official compiler, none is an IError: one of builtin's
@@ -2992,6 +2998,23 @@ expr_path (Expr *e, std::string &out)
       out = base + "[" + e->b->name + "]";
       return true;
     }
+  return false;
+}
+
+/* Where an expression first failed without an error.  */
+static location_t silent_failure = UNKNOWN_LOCATION;
+
+/* Whether IDX, at LOC, may be an index; report it if not.  */
+
+static bool
+index_type_ok (FnCtx &fc, const Value &idx, location_t loc)
+{
+  if (is_integer (idx.type)
+      || (translated_code (fc) && (unalias (idx.type)->kind == TK_BOOL
+				   || unalias (idx.type)->kind == TK_ENUM)))
+    return true;
+  error_at (loc, "an index must be an integer, not %qs",
+	    idx.type->name.c_str ());
   return false;
 }
 
@@ -6051,9 +6074,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	Value idx = lower_expr (fc, e->b, bt.int_);
 	if (!idx.ok ())
 	  return error_value ();
-	if (!is_integer (idx.type))
+	if (!index_type_ok (fc, idx, e->b->loc))
 	  {
-	    error_at (e->b->loc, "array index must be an integer");
 	    return error_value ();
 	  }
 	if (e->flag)
@@ -6068,7 +6090,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
     case TK_FIXED:
       {
 	Value idx = lower_expr (fc, e->b, bt.int_);
-	if (!idx.ok ())
+	if (!idx.ok () || !index_type_ok (fc, idx, e->b->loc))
 	  return error_value ();
 	tree a = base.lvalue ? base.t : save_to_tmp (fc, base.t);
 	tree i = idx.t;
@@ -6096,7 +6118,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
     case TK_STRING:
       {
 	Value idx = lower_expr (fc, e->b, bt.int_);
-	if (!idx.ok ())
+	if (!idx.ok () || !index_type_ok (fc, idx, e->b->loc))
 	  return error_value ();
 	if (want_lvalue && fc.unsafe_depth == 0 && !fc.lvalue_for_read)
 	  {
@@ -6192,7 +6214,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  }
 	VType *et = t->kind == TK_PTR ? t->elem : bt.u8;
 	Value idx = lower_expr (fc, e->b, bt.int_);
-	if (!idx.ok ())
+	if (!idx.ok () || !index_type_ok (fc, idx, e->b->loc))
 	  return error_value ();
 	tree egt = gcc_type (et);
 	tree pt = build_pointer_type (egt);
@@ -11208,7 +11230,24 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
   input_location = saved;
   if (!r.src)
     r.src = e;
+  /* Nothing, rather than a failure.  */
+  if (!r.t && r.type && r.type->kind == TK_VOID)
+    r.t = build_empty_stmt (e->loc);
+  if (!r.ok () && !fc.discard && !fc.type_only && !fc.check_only
+      && !seen_error ()
+      && silent_failure == UNKNOWN_LOCATION)
+    silent_failure = e->loc;
   return r;
+}
+
+/* What fails without an error leaves code out of the program: report it once
+   everything is lowered, if nothing else is wrong.  */
+
+void
+report_silent_failure ()
+{
+  if (silent_failure != UNKNOWN_LOCATION && !seen_error ())
+    error_at (silent_failure, "this expression cannot be compiled");
 }
 
 
