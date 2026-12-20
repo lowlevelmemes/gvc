@@ -8650,19 +8650,21 @@ check_deprecation_attrs (const Attrs &attrs)
    calls.  It may call only @[before_vinit] functions and C functions, use
    only the globals and constants that the initialization of the modules
    does not set, and not what needs the run time, such as the allocation of
-   memory.  */
+   memory.  The same goes for a @[_constructor] function, which the loader of
+   the program calls before main.  */
 
 FnCtx *current_fc;
 
 /* Whether F, or the generic function that F is an instance of, is
-   @[before_vinit].  */
+   @[before_vinit] or a @[_constructor].  */
 
 bool
 fn_is_before_vinit (FnInfo *f)
 {
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
-  return d && find_attr (d->attrs, "before_vinit");
+  return d && (find_attr (d->attrs, "before_vinit")
+	       || find_attr (d->attrs, "_constructor"));
 }
 
 /* Whether FC lowers @[before_vinit] code, which is checked.  */
@@ -8680,7 +8682,16 @@ static bool
 before_vinit_first_report (location_t loc)
 {
   static std::set<location_t> reported;
-  return reported.insert (loc).second;
+  if (!reported.insert (loc).second)
+    return false;
+  /* The official compiler has that attribute, but does not check it.  */
+  static std::set<location_t> explained;
+  if (current_fc && current_fc->constructor_loc != UNKNOWN_LOCATION
+      && explained.insert (current_fc->constructor_loc).second)
+    inform (current_fc->constructor_loc, "a %<@[_constructor]%> function runs "
+	    "before the V run time is initialized, as %<@[before_vinit]%> "
+	    "code does");
+  return true;
 }
 
 static std::string
@@ -8736,6 +8747,8 @@ begin_before_vinit (FnCtx &fc, FnInfo *f)
   if (!fn_is_before_vinit (f))
     return;
   fc.before_vinit = true;
+  if (find_attr (f->decl->attrs, "_constructor"))
+    fc.constructor_loc = f->decl->loc;
   for (Stmt *s : f->decl->body->stmts)
     if (vinit_call_p (s))
       {

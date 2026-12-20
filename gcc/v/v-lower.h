@@ -375,6 +375,8 @@ public:
      body that calls C._vinit_caller(), if any.  */
   bool before_vinit = false;
   Stmt *before_vinit_end = nullptr;
+  /* Where the function is declared, if it is a @[_constructor].  */
+  location_t constructor_loc = UNKNOWN_LOCATION;
   /* The value of the return statement being lowered.  */
   Expr *return_value = nullptr;
   int anon_counter = 0;
