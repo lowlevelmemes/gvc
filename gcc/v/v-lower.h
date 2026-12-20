@@ -826,6 +826,8 @@ const char *null_in_zero (VType *t, std::string *field, bool raw,
 
 /* Names of C functions (v-cnames.cc).  */
 bool c_memory_function_p (const std::string &name);
+void check_section_name (const std::string &name, bool function,
+			 location_t loc);
 
 /* Functions that @[unsafe] marks (v-call.cc).  */
 void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc);

@@ -1174,7 +1174,11 @@ get_fn_decl (FnInfo *f)
 	  = tree_cons (get_identifier ("naked"), NULL_TREE,
 		       DECL_ATTRIBUTES (decl));
       if (const Attr *sec = find_attr (a, "section"))
-	set_decl_section_name (decl, sec->arg.c_str ());
+	{
+	  if (!find_attr (a, "unsafe") && f->mod && f->mod->is_current)
+	    check_section_name (sec->arg, true, f->decl->loc);
+	  set_decl_section_name (decl, sec->arg.c_str ());
+	}
       DECL_SOURCE_LOCATION (decl) = f->decl->loc;
     }
   f->fndecl = decl;
@@ -7463,7 +7467,11 @@ resolve_global (GlobalInfo *g)
     }
   if (!external)
     if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
-      set_decl_section_name (g->var, sec->arg.c_str ());
+      {
+	if (!gd->value || strip_parens (gd->value)->kind != E_UNSAFE)
+	  check_section_name (sec->arg, false, gd->loc);
+	set_decl_section_name (g->var, sec->arg.c_str ());
+      }
   if (gd->is_const)
     TREE_READONLY (g->var) = 1;
 }

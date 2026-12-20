@@ -93,4 +93,48 @@ check_export_name (const std::string &name, location_t loc)
 		   name.c_str ());
 }
 
+/* Sections that mean something to the linker, the loader or the run time of
+   C, which run what some of them hold; and those of data and of code, where
+   only these belong.  Names are compared up to the second dot.  */
+
+static const char *const special_sections[] = {
+  ".ctors", ".dtors", ".dynamic", ".dynstr", ".dynsym", ".eh_frame",
+  ".eh_frame_hdr", ".fini", ".fini_array", ".gcc_except_table", ".got",
+  ".init", ".init_array", ".interp", ".jcr", ".openbsd", ".plt",
+  ".preinit_array", ".rodata", ".tbss", ".tdata", ".tm_clone_table", nullptr
+};
+
+/* The attribute of a function, or of a global, at LOC puts it in section
+   NAME.  */
+
+void
+check_section_name (const std::string &name, bool function, location_t loc)
+{
+  if (opts.freestanding)
+    return;
+  std::string base = name.substr (0, name.find ('.', 1));
+  auto has = [&] (const char *s) {
+    return name.find (s) != std::string::npos;
+  };
+  bool bad = in_table (special_sections, base)
+	     || has ("__mod_init_func") || has ("__mod_term_func")
+	     || has ("__init_offsets") || has ("__interpose");
+  if (function)
+    bad = bad || base == ".data" || base == ".bss" || has ("__DATA");
+  else
+    bad = bad || base == ".text" || has ("__TEXT");
+  if (!bad)
+    return;
+  if (function)
+    stricter_rule (loc, Upstream::none, "section %qs is not one for "
+		   "functions of a program that an operating system loads; "
+		   "only an %<@[unsafe]%> function can be put there",
+		   name.c_str ());
+  else
+    stricter_rule (loc, Upstream::none, "section %qs is not one for "
+		   "globals of a program that an operating system loads; only "
+		   "a global with an initializer in %<unsafe%> can be put "
+		   "there", name.c_str ());
+}
+
 } // namespace vfe
