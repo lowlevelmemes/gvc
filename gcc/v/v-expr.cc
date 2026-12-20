@@ -8608,6 +8608,13 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 	   that it embeds, but in a generic function; `as` looks at what it
 	   holds.  */
 	VType *fi = uf->kind == TK_PTR && uf->elem ? unalias (uf->elem) : uf;
+	/* Nor is a function cast to one.  */
+	if (uf->kind == TK_FN && fc.subst.empty ())
+	  {
+	    error_at (loc, "cannot implement interface %qs using a function",
+		      to->name.c_str ());
+	    return error_value ();
+	  }
 	if (fi->kind == TK_IFACE && fi != ut && fc.subst.empty ()
 	    && !iface_embeds_p (fi, ut))
 	  {

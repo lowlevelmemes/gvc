@@ -2091,6 +2091,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	    v.src = a;
 	  v = c_callback (v, pt);
 	}
+      /* As with the official compiler, a function is no argument for an
+	 interface, but for a variadic one.  */
+      if (unalias (pt)->kind == TK_IFACE && unalias (v.type)->kind == TK_FN
+	  && !f->is_c && fc.subst.empty ())
+	{
+	  error_at (a->loc, "cannot implement interface %qs using a function",
+		    pt->name.c_str ());
+	  ok = false;
+	  continue;
+	}
       bool saved_kept = fc.arg_kept;
       fc.arg_kept = v_fn_may_keep_param (f, (int) i);
       VType *ref = unalias (pt);
