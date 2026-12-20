@@ -8703,6 +8703,8 @@ compile_files (unsigned n, const char **names)
 	    resolve_enum (it->second);
 	}
 
+  check_exports ();
+
   /* Lower every function with a body in this module.  */
   for (auto *f : m->all_fns)
     {

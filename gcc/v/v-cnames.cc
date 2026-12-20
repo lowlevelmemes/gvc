@@ -93,6 +93,74 @@ check_export_name (const std::string &name, location_t loc)
 		   name.c_str ());
 }
 
+/* Report the functions and globals of the program that are exported by a name
+   that something else in it has: the linker gives the one for the other where a
+   module makes the other too, as it does for the instances of generic
+   functions, or where one of them is @[weak].  */
+
+void
+check_exports ()
+{
+  if (flag_v_issue_compatible)
+    return;
+  /* What has each name: its type, and its name in messages.  */
+  std::map<std::string, std::pair<std::string, std::string> > known;
+  auto check = [&] (Module *m, const std::string &name, location_t loc,
+		    const std::string &what, const std::string &type) {
+    for (auto &kv : comp.modules)
+      {
+	const std::string pre = kv.second->cprefix + "__";
+	if (kv.second != m && pre.size () > 2
+	    && name.compare (0, pre.size (), pre) == 0)
+	  {
+	    stricter_rule (loc, Upstream::none, "the exported name %qs may be "
+			   "that of something of the module %qs",
+			   name.c_str (), kv.first.c_str ());
+	    return;
+	  }
+      }
+    auto it = known.find (name);
+    if (it == known.end ())
+      known[name] = std::make_pair (type, what);
+    else if (it->second.first != type)
+      stricter_rule (loc, Upstream::none, "%qs is exported as %qs, as %qs is, "
+		     "which has another type", what.c_str (), name.c_str (),
+		     it->second.second.c_str ());
+  };
+  for (auto &kv : comp.modules)
+    {
+      Module *m = kv.second;
+      for (FnInfo *f : m->all_fns)
+	{
+	  const Attr *exp = f->decl ? find_attr (f->decl->attrs, "export")
+				    : nullptr;
+	  if (!exp || !f->decl->body || f->is_generic
+	      || find_attr (f->decl->attrs, "unsafe"))
+	    continue;
+	  resolve_fn (f);
+	  std::string type = "fn(";
+	  if (f->recv)
+	    type += (f->recv_ptr ? "&" : "") + type_identity (f->recv) + ",";
+	  for (size_t i = 0; i < f->params.size (); i++)
+	    type += (f->param_mut[i] ? "&" : "") + type_identity (f->params[i])
+		    + ",";
+	  check (m, exp->arg, f->decl->loc, m->path + "." + f->name,
+		 type + ")" + type_identity (f->ret));
+	}
+      for (auto &g : m->globals)
+	{
+	  GlobalDecl *gd = g.second->decl;
+	  const Attr *exp = gd ? find_attr (gd->attrs, "export") : nullptr;
+	  if (!exp || g.second->is_c_extern)
+	    continue;
+	  find_global (m, g.first);
+	  if (g.second->type && !is_error (g.second->type))
+	    check (m, exp->arg, gd->loc, m->path + "." + g.first,
+		   "global " + type_identity (g.second->type));
+	}
+    }
+}
+
 /* Sections that mean something to the linker, the loader or the run time of
    C, which run what some of them hold; and those of data and of code, where
    only these belong.  Names are compared up to the second dot.  */
