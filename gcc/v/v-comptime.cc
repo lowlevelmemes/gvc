@@ -2795,7 +2795,18 @@ lower_comptime_call (FnCtx &fc, Expr *e, VType *expected)
 	  fc.type_zero = saved;
 	}
       else
-	z = zero_val (t);
+	{
+	  std::string field;
+	  const char *kind = fc.unsafe_depth > 0 || fc.discard ? nullptr
+			     : null_in_zero (t, &field, false);
+	  if (kind
+	      && stricter_rule (e->loc, Upstream::none, "the zero value of "
+				"%qs holds a null %s, which is only allowed in "
+				"%<unsafe%> code", type_name (t).c_str (),
+				kind))
+	    return error_value ();
+	  z = zero_val (t);
+	}
       if (n == "zero")
 	return z;
       return heap_box (fc, z);

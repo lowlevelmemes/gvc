@@ -248,6 +248,9 @@ public:
   /* What of UNSAFE_DEPTH a translated file gives its functions, for
      what still needs an unsafe block of its own there.  */
   int unsafe_auto = 0;
+  /* Lowering only for the checks: the result is dropped, and function
+     literals, whose bodies were lowered before, are not lowered again.  */
+  bool check_only = false;
   /* A nil compared with a reference, or passed to a C function, which may
      be a null reference outside unsafe code.  */
   std::vector<Expr *> null_ok;
@@ -804,6 +807,8 @@ bool refuse_bare_iface (VType *t, location_t loc);
 bool refuse_shared_reference (VType *t, location_t loc);
 bool zero_struct_null_field (VType *u, std::string *field, const char **kind,
 			     bool locks = false);
+const char *null_in_zero (VType *t, std::string *field, bool raw,
+			  int depth = 0);
 
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);

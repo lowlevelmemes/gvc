@@ -4004,6 +4004,17 @@ finish_recover (FnCtx &fc, tree body, VType *ret)
 						fc.entry_panic_var),
 				  &handler);
   tree zero = NULL_TREE;
+  std::string field;
+  location_t loc = DECL_SOURCE_LOCATION (fc.fndecl);
+  /* The function then returns the zero value of its result.  */
+  if (const char *kind = null_in_zero (ret, &field, true))
+    stricter_rule (loc, Upstream::none, "a function that recovers from "
+		   "panics cannot return %qs, as it then returns its zero "
+		   "value, which holds a null %s; return an option instead",
+		   type_name (ret).c_str (), kind);
+  if (fc.fn && fc.fn->noreturn)
+    stricter_rule (loc, Upstream::none, "a %<@[noreturn]%> function cannot "
+		   "recover from panics, as it then returns");
   if (ret && unalias (ret)->kind != TK_VOID)
     zero = build_zero_cst (gcc_type (ret));
   append_to_statement_list_force (build_return (fc, zero), &handler);
@@ -7718,7 +7729,28 @@ ConstOrder::init (FnCtx &fc, ConstInfo *c)
     return;
   resolve_const (c);
   if (!c->needs_init)
-    return;
+    {
+      /* The value of one that is constant data was only looked at, without
+	 the checks of code that runs.  */
+      if (c->is_static && c->mod->is_current)
+	{
+	  FileUnit *saved_file = fc.file;
+	  fc.file = c->decl->file;
+	  fc.push_stmts ();
+	  fc.push_scope ();
+	  InitHeapLocals heap (c->decl->value, c->mod, c->decl->file);
+	  Expr *saved_tail = fc.init_tail;
+	  fc.init_tail = init_tail (c->decl->value);
+	  fc.check_only = true;
+	  lower_expr (fc, c->decl->value, c->type);
+	  fc.check_only = false;
+	  fc.init_tail = saved_tail;
+	  fc.pop_scope ();
+	  fc.pop_stmts ();
+	  fc.file = saved_file;
+	}
+      return;
+    }
   active.insert (c);
   for (ConstInfo *d : direct (c))
     init (fc, d);
@@ -7857,6 +7889,17 @@ emit_module_init (Module *m)
 				     "elements would be null; %<unsafe { "
 				     "%s{} }%> keeps them null",
 				     gd->name.c_str (), kind, tn.c_str ()))
+		    continue;
+		}
+	      else if (!zero_struct_null_field (ug, &field, &kind)
+		       && (kind = null_in_zero (ug->kind == TK_SHARED
+						? ug->elem : ug, &field,
+						false)))
+		{
+		  if (stricter_rule (gd->loc, Upstream::none,
+				     "global %qs needs an initializer: its zero "
+				     "value holds a null %s",
+				     gd->name.c_str (), kind))
 		    continue;
 		}
 	      else if (zero_struct_null_field (ug, &field, &kind))

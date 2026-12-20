@@ -5042,6 +5042,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 			       "absolutely want to have unsafe function "
 			       "pointers, use %<= unsafe { nil }%>)",
 			       t->name.c_str (), f.name.c_str ());
+	      else if ((ft->kind == TK_FIXED || ft->kind == TK_SUM)
+		       && fc.unsafe_depth == 0)
+		{
+		  std::string in;
+		  if (const char *k = null_in_zero (f.type, &in, false))
+		    stricter_rule (e->loc, Upstream::none,
+				   "field %<%s.%s%> must be initialized: its "
+				   "zero value holds a null %s",
+				   t->name.c_str (), f.name.c_str (), k);
+		}
 	    }
 	  if (ft->kind == TK_SHARED)
 	    {
@@ -5170,6 +5180,18 @@ mentions_index (Expr *e, bool it)
   return false;
 }
 
+/* Whether the default value E of a field is a null one, `unsafe { nil }'.  */
+
+static bool
+null_default_p (Expr *e)
+{
+  e = strip_parens (e);
+  while (e && e->kind == E_UNSAFE && e->block && e->block->stmts.size () == 1
+	 && e->block->stmts[0]->kind == S_EXPR)
+    e = strip_parens (e->block->stmts[0]->expr);
+  return e && e->kind == E_NIL;
+}
+
 /* What a null zero value of type T is, for the error messages: a
    reference, a function or an interface; null if the zero value of T is
    not null.  */
@@ -5217,6 +5239,66 @@ zero_struct_null_field (VType *u, std::string *field, const char **kind,
   return false;
 }
 
+/* What is null in the zero value of T, for the error messages, or null if
+   nothing is: T itself, or a part that it holds by value, a field of which
+   is named in *FIELD as Struct.field.  A sum starts out as its first
+   variant.  A field with a default value counts only if RAW, where the value
+   is all zero bits without the defaults, as does a shared one, and neither
+   does where the default is itself a null one, which is written in unsafe
+   code.  */
+
+const char *
+null_in_zero (VType *t, std::string *field, bool raw, int depth)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  if (!u || is_error (u) || depth > 16)
+    return nullptr;
+  if (u->kind != TK_SHARED || raw)
+    if (const char *k = null_zero_kind (u))
+      return k;
+  switch (u->kind)
+    {
+    case TK_FIXED:
+      return u->len > 0 ? null_in_zero (u->elem, field, raw, depth + 1)
+	     : nullptr;
+    case TK_RESULT:
+      return null_in_zero (u->elem, field, raw, depth + 1);
+    case TK_TUPLE:
+      for (VType *x : u->elems)
+	if (const char *k = null_in_zero (x, field, raw, depth + 1))
+	  return k;
+      return nullptr;
+    case TK_SUM:
+      {
+	const std::vector<VType *> &vs = sum_variants (u);
+	return vs.empty () || !vs[0] ? nullptr
+	       : null_in_zero (vs[0], field, raw, depth + 1);
+      }
+    case TK_STRUCT:
+      if (u->is_c)
+	return nullptr;
+      resolve_struct (u);
+      if (!u->st || u->st->is_union)
+	return nullptr;
+      for (auto &f : u->st->fields)
+	{
+	  if (!f.type || (f.def && (!raw || null_default_p (f.def))))
+	    continue;
+	  std::string inner;
+	  if (const char *k = null_in_zero (f.type, &inner, raw, depth + 1))
+	    {
+	      *field = inner.empty ()
+		       ? (u->decl ? u->decl->name : u->name) + "." + f.name
+		       : inner;
+	      return k;
+	    }
+	}
+      return nullptr;
+    default:
+      return nullptr;
+    }
+}
+
 /* Refuse outside unsafe an array made without init:, whose elements of
    type ET would hold null references, functions or interfaces, which the
    official V compiler warns or notes about, but for functions.  FIXED says
@@ -5245,6 +5327,11 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
 			   "%<init:%>)", what);
   std::string field;
   const char *kind;
+  if (ue->kind == TK_SUM && (kind = null_in_zero (ue, &field, false)))
+    return !stricter_rule (loc, Upstream::none, "arrays of %qs need to be "
+			   "initialized right away, as its zero value holds a "
+			   "null %s (unless inside %<unsafe%>, or if you also "
+			   "use %<init:%>)", type_name (et).c_str (), kind);
   if (!zero_struct_null_field (ue, &field, &kind))
     return true;
   return !stricter_rule (loc, Upstream::note, "%s field %qs must be "
@@ -6228,7 +6315,10 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   int ud = fc.unsafe_depth;
   std::map<std::string, LocalVar *> outer = visible_locals (fc);
   FnInfo *around = fc.fn ? fc.fn : fc.enclosing_fn;
+  bool check_only = fc.check_only;
   queue_job ([=] () {
+    if (check_only)
+      return;
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
 		       env_type, pnames, lambda_body, ud, outer, pmut,
 		       plocal_mut, cts, ct_types, around);
