@@ -7695,16 +7695,146 @@ ReferencedNames::block (Block *b)
       stmt (s);
 }
 
-/* The order in which the constants of a module are initialized: that of
-   their declarations, but those that the initializer of one needs, itself
-   or in the functions of the module that it calls, go before it.  */
+/* Initialize the global G in FC, which lowers the initialization of its
+   module.  */
+
+static void
+init_global (FnCtx &fc, GlobalInfo *g)
+{
+  GlobalDecl *gd = g->decl;
+  fc.file = gd->file;
+  if (!gd->value && !translated_code (fc))
+    {
+      /* As reference fields must be set in struct literals, a global
+	 that would start out as a null reference, function or
+	 interface needs an initializer, which the official V
+	 compiler does not require.  */
+      VType *ug = unalias (g->type);
+      bool array = ug->kind == TK_FIXED;
+      while (ug->kind == TK_FIXED)
+	ug = unalias (ug->elem);
+      std::string field, tn = type_name (g->type);
+      const char *kind = null_zero_kind (ug);
+      if (kind && !g->is_shared && !array)
+	{
+	  if (stricter_rule (gd->loc, Upstream::none,
+			     "the %s global %qs needs an initializer, "
+			     "%<unsafe { nil }%> for a null one", kind,
+			     gd->name.c_str ()))
+	    return;
+	}
+      else if (kind && !g->is_shared)
+	{
+	  if (stricter_rule (gd->loc, Upstream::none,
+			     "global %qs needs an initializer: its %s "
+			     "elements would be null; %<unsafe { "
+			     "%s{} }%> keeps them null",
+			     gd->name.c_str (), kind, tn.c_str ()))
+	    return;
+	}
+      else if (!zero_struct_null_field (ug, &field, &kind)
+	       && (kind = null_in_zero (ug->kind == TK_SHARED
+					? ug->elem : ug, &field,
+					false)))
+	{
+	  if (stricter_rule (gd->loc, Upstream::none,
+			     "global %qs needs an initializer: its zero "
+			     "value holds a null %s",
+			     gd->name.c_str (), kind))
+	    return;
+	}
+      else if (zero_struct_null_field (ug, &field, &kind))
+	{
+	  if (stricter_rule (gd->loc, Upstream::none,
+			     "global %qs needs an initializer: its %s "
+			     "field %qs would be null; initialize the "
+			     "field, with %<unsafe { nil }%> for a null "
+			     "one", gd->name.c_str (), kind,
+			     field.c_str ()))
+	    return;
+	}
+    }
+  if (g->is_shared)
+    {
+      /* Allocate the shared block.  */
+      tree pt = TREE_TYPE (g->var);
+      tree blk_t = TREE_TYPE (pt);
+      fc.add (build2 (MODIFY_EXPR, pt, g->var,
+		      fold_convert (pt, build_alloc
+				    (TYPE_SIZE_UNIT (blk_t)))));
+      tree mf = TYPE_FIELDS (blk_t);
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
+		      build3 (COMPONENT_REF, ptr_type_node,
+			      build_simple_mem_ref (g->var), mf,
+			      NULL_TREE),
+		      build_call_n (rt ("__v_mutex_new"), 0)));
+      /* The value starts out as the default of its type, as with
+	 the official compiler: the first value of an enum, also as
+	 the elements of a fixed array, a struct with its field
+	 defaults.  */
+      VType *inner = unalias (g->type)->elem;
+      Value iv = default_value (fc, inner, gd->loc);
+      if (iv.ok ()
+	  && !(TREE_CODE (iv.t) == CONSTRUCTOR
+	       && CONSTRUCTOR_NELTS (iv.t) == 0)
+	  && !initializer_zerop (iv.t))
+	{
+	  tree vf = DECL_CHAIN (mf);
+	  iv = convert_to (fc, iv, inner, gd->loc);
+	  if (iv.ok ())
+	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vf),
+			    build3 (COMPONENT_REF, TREE_TYPE (vf),
+				    build_simple_mem_ref (g->var), vf,
+				    NULL_TREE),
+			    fold_convert (TREE_TYPE (vf), iv.t)));
+	}
+      return;
+    }
+  Value v;
+  if (!global_initial_value (fc, g, &v) || !v.ok ())
+    return;
+  /* Numeric, null and constant aggregate initializers are static,
+     so that code that runs before the module is initialized, such
+     as a kernel's early code (see @[before_vinit]), and the loader of
+     the program, which reads requests stored in a linker section,
+     can use them; the initialization of the module then keeps what
+     that code changed.  */
+  if (static_initializer_p (v, g->var))
+    {
+      DECL_INITIAL (g->var) = v.t;
+      return;
+    }
+  if (find_attr (gd->attrs, "cinit"))
+    error_at (gd->loc, "the initializer of %<@[cinit]%> global %qs "
+	      "is not constant", gd->name.c_str ());
+  /* What a linker section holds is read from the image of the
+     program, by the loader for example, before it runs.  The
+     official V compiler initializes it as any other global.  */
+  else if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
+    stricter_rule (gd->loc, Upstream::none, "the initializer of global "
+		   "%qs, which %<@[_linker_section]%> puts in %qs, is "
+		   "not constant", gd->name.c_str (),
+		   sec->arg.c_str ());
+  /* @[before_vinit] code was told that the global is static.  */
+  if (g->run_time_init == 0)
+    internal_error ("global %qs was taken to be initialized "
+		    "statically", gd->name.c_str ());
+  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var, v.t));
+}
+
+/* The order in which the constants of a module are initialized, and then its
+   globals: that of their declarations, but those that the initializer of one
+   needs, itself or in the functions of the module that it calls, go before
+   it.  The official compiler has no such order for globals, so that a
+   function that an initializer calls may read zeros in them.  */
 
 class ConstOrder
 {
 public:
   ConstOrder (Module *m);
-  /* Initialize C, and before it what it needs.  */
+  /* Initialize C or G, and before it what it needs.  */
   void init (FnCtx &fc, ConstInfo *c);
+  void init (FnCtx &fc, GlobalInfo *g);
 
 private:
   Module *mod;
@@ -7713,7 +7843,12 @@ private:
   std::map<Decl *, ReferencedNames> refs;
   std::set<ConstInfo *> done;
   std::set<ConstInfo *> active;
+  std::set<GlobalInfo *> done_globals;
+  std::set<GlobalInfo *> active_globals;
 
+  std::vector<std::string> reached (ReferencedNames all);
+  void init_globals (FnCtx &fc, const std::vector<std::string> &names,
+		     location_t loc, const std::string &what);
   std::vector<ConstInfo *> direct (ConstInfo *c);
   std::vector<ConstInfo *> through_calls (ConstInfo *c);
   bool needs_active (ConstInfo *c, std::set<ConstInfo *> &seen);
@@ -7746,17 +7881,12 @@ ConstOrder::direct (ConstInfo *c)
   return out;
 }
 
-/* Those that the functions that it may call, and the defaults of the
-   structs that it makes, name.  */
+/* The names ALL, and those that the functions of these names, and the
+   defaults of the structs of these names, use in turn.  */
 
-std::vector<ConstInfo *>
-ConstOrder::through_calls (ConstInfo *c)
+std::vector<std::string>
+ConstOrder::reached (ReferencedNames all)
 {
-  ReferencedNames all;
-  all.expr (c->decl->value);
-  std::set<std::string> own = all.seen;
-  std::vector<ConstInfo *> out;
-  std::set<ConstInfo *> found;
   for (size_t i = 0; i < all.order.size (); i++)
     {
       std::string n = all.order[i];
@@ -7769,13 +7899,6 @@ ConstOrder::through_calls (ConstInfo *c)
 	}
       else
 	{
-	  if (!own.count (n))
-	    {
-	      ConstInfo *d = find_const (mod, n);
-	      if (d && d != c && d->mod == mod && d->decl
-		  && found.insert (d).second)
-		out.push_back (d);
-	    }
 	  auto it = fns.find (n);
 	  if (it != fns.end ())
 	    decls.insert (decls.end (), it->second.begin (),
@@ -7801,7 +7924,82 @@ ConstOrder::through_calls (ConstInfo *c)
 	    all.add (x);
 	}
     }
+  return all.order;
+}
+
+/* Those that the functions that it may call, and the defaults of the
+   structs that it makes, name.  */
+
+std::vector<ConstInfo *>
+ConstOrder::through_calls (ConstInfo *c)
+{
+  ReferencedNames all;
+  all.expr (c->decl->value);
+  std::vector<ConstInfo *> out;
+  std::set<ConstInfo *> found;
+  for (auto &n : reached (all))
+    if (!all.seen.count (n))
+      {
+	ConstInfo *d = find_const (mod, n);
+	if (d && d != c && d->mod == mod && d->decl
+	    && found.insert (d).second)
+	  out.push_back (d);
+      }
   return out;
+}
+
+/* Initialize the globals of NAMES, which the initializer of WHAT, at LOC,
+   may read, before it.  Refuse one whose own initializer needs WHAT, so that
+   it is still zero then, if that is a null reference.  */
+
+void
+ConstOrder::init_globals (FnCtx &fc, const std::vector<std::string> &names,
+			  location_t loc, const std::string &what)
+{
+  if (flag_v_issue_compatible)
+    return;
+  for (auto &n : names)
+    if (GlobalInfo *g = find_global (mod, n))
+      {
+	if (g->mod != mod)
+	  continue;
+	std::string field;
+	const char *kind;
+	if (active_globals.count (g) && g->decl && g->decl->name != what
+	    && (kind = null_in_zero (g->type, &field, true)))
+	  stricter_rule (loc, Upstream::none, "the initializers of %qs and of "
+			 "the global %qs need each other, so that one of them "
+			 "reads a null %s", what.c_str (),
+			 g->decl->name.c_str (), kind);
+	else
+	  init (fc, g);
+      }
+}
+
+void
+ConstOrder::init (FnCtx &fc, GlobalInfo *g)
+{
+  if (!g->decl || g->is_c_extern || !g->var || !done_globals.insert (g).second)
+    return;
+  active_globals.insert (g);
+  ReferencedNames all;
+  if (g->decl->value)
+    all.expr (g->decl->value);
+  else
+    all.type (g->decl->type);
+  std::vector<std::string> names = reached (all);
+  if (!flag_v_issue_compatible)
+    for (auto &n : names)
+      {
+	ConstInfo *d = find_const (mod, n);
+	if (d && d->mod == mod && d->decl)
+	  init (fc, d);
+      }
+  init_globals (fc, names, g->decl->loc, g->decl->name);
+  active_globals.erase (g);
+  FileUnit *saved_file = fc.file;
+  init_global (fc, g);
+  fc.file = saved_file;
 }
 
 /* Whether C needs a constant whose initialization waits for others.  */
@@ -7861,6 +8059,12 @@ ConstOrder::init (FnCtx &fc, ConstInfo *c)
       std::set<ConstInfo *> seen;
       if (!done.count (d) && !needs_active (d, seen))
 	init (fc, d);
+    }
+  if (!flag_v_issue_compatible)
+    {
+      ReferencedNames all;
+      all.expr (c->decl->value);
+      init_globals (fc, reached (all), c->decl->loc, c->decl->name);
     }
   active.erase (c);
   FileUnit *saved_file = fc.file;
@@ -7956,130 +8160,8 @@ emit_module_init (Module *m)
   for (auto *fu : m->files)
     for (auto *d : fu->decls)
       if (d->kind == D_GLOBAL)
-	{
-	  GlobalInfo *g = find_global (m, d->name);
-	  if (!g || g->is_c_extern || !g->var)
-	    continue;
-	  GlobalDecl *gd = g->decl;
-	  fc.file = gd->file;
-	  if (!gd->value && !translated_code (fc))
-	    {
-	      /* As reference fields must be set in struct literals, a global
-		 that would start out as a null reference, function or
-		 interface needs an initializer, which the official V
-		 compiler does not require.  */
-	      VType *ug = unalias (g->type);
-	      bool array = ug->kind == TK_FIXED;
-	      while (ug->kind == TK_FIXED)
-		ug = unalias (ug->elem);
-	      std::string field, tn = type_name (g->type);
-	      const char *kind = null_zero_kind (ug);
-	      if (kind && !g->is_shared && !array)
-		{
-		  if (stricter_rule (gd->loc, Upstream::none,
-				     "the %s global %qs needs an initializer, "
-				     "%<unsafe { nil }%> for a null one", kind,
-				     gd->name.c_str ()))
-		    continue;
-		}
-	      else if (kind && !g->is_shared)
-		{
-		  if (stricter_rule (gd->loc, Upstream::none,
-				     "global %qs needs an initializer: its %s "
-				     "elements would be null; %<unsafe { "
-				     "%s{} }%> keeps them null",
-				     gd->name.c_str (), kind, tn.c_str ()))
-		    continue;
-		}
-	      else if (!zero_struct_null_field (ug, &field, &kind)
-		       && (kind = null_in_zero (ug->kind == TK_SHARED
-						? ug->elem : ug, &field,
-						false)))
-		{
-		  if (stricter_rule (gd->loc, Upstream::none,
-				     "global %qs needs an initializer: its zero "
-				     "value holds a null %s",
-				     gd->name.c_str (), kind))
-		    continue;
-		}
-	      else if (zero_struct_null_field (ug, &field, &kind))
-		{
-		  if (stricter_rule (gd->loc, Upstream::none,
-				     "global %qs needs an initializer: its %s "
-				     "field %qs would be null; initialize the "
-				     "field, with %<unsafe { nil }%> for a null "
-				     "one", gd->name.c_str (), kind,
-				     field.c_str ()))
-		    continue;
-		}
-	    }
-	  if (g->is_shared)
-	    {
-	      /* Allocate the shared block.  */
-	      tree pt = TREE_TYPE (g->var);
-	      tree blk_t = TREE_TYPE (pt);
-	      fc.add (build2 (MODIFY_EXPR, pt, g->var,
-			      fold_convert (pt, build_alloc
-					    (TYPE_SIZE_UNIT (blk_t)))));
-	      tree mf = TYPE_FIELDS (blk_t);
-	      fc.add (build2 (MODIFY_EXPR, ptr_type_node,
-			      build3 (COMPONENT_REF, ptr_type_node,
-				      build_simple_mem_ref (g->var), mf,
-				      NULL_TREE),
-			      build_call_n (rt ("__v_mutex_new"), 0)));
-	      /* The value starts out as the default of its type, as with
-		 the official compiler: the first value of an enum, also as
-		 the elements of a fixed array, a struct with its field
-		 defaults.  */
-	      VType *inner = unalias (g->type)->elem;
-	      Value iv = default_value (fc, inner, gd->loc);
-	      if (iv.ok ()
-		  && !(TREE_CODE (iv.t) == CONSTRUCTOR
-		       && CONSTRUCTOR_NELTS (iv.t) == 0)
-		  && !initializer_zerop (iv.t))
-		{
-		  tree vf = DECL_CHAIN (mf);
-		  iv = convert_to (fc, iv, inner, gd->loc);
-		  if (iv.ok ())
-		    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (vf),
-				    build3 (COMPONENT_REF, TREE_TYPE (vf),
-					    build_simple_mem_ref (g->var), vf,
-					    NULL_TREE),
-				    fold_convert (TREE_TYPE (vf), iv.t)));
-		}
-	      continue;
-	    }
-	  Value v;
-	  if (!global_initial_value (fc, g, &v) || !v.ok ())
-	    continue;
-	  /* Numeric, null and constant aggregate initializers are static,
-	     so that code that runs before the module is initialized, such
-	     as a kernel's early code (see @[before_vinit]), and the loader of
-	     the program, which reads requests stored in a linker section,
-	     can use them; the initialization of the module then keeps what
-	     that code changed.  */
-	  if (static_initializer_p (v, g->var))
-	    {
-	      DECL_INITIAL (g->var) = v.t;
-	      continue;
-	    }
-	  if (find_attr (gd->attrs, "cinit"))
-	    error_at (gd->loc, "the initializer of %<@[cinit]%> global %qs "
-		      "is not constant", gd->name.c_str ());
-	  /* What a linker section holds is read from the image of the
-	     program, by the loader for example, before it runs.  The
-	     official V compiler initializes it as any other global.  */
-	  else if (const Attr *sec = find_attr (gd->attrs, "_linker_section"))
-	    stricter_rule (gd->loc, Upstream::none, "the initializer of global "
-			   "%qs, which %<@[_linker_section]%> puts in %qs, is "
-			   "not constant", gd->name.c_str (),
-			   sec->arg.c_str ());
-	  /* @[before_vinit] code was told that the global is static.  */
-	  if (g->run_time_init == 0)
-	    internal_error ("global %qs was taken to be initialized "
-			    "statically", gd->name.c_str ());
-	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (g->var), g->var, v.t));
-	}
+	if (GlobalInfo *g = find_global (m, d->name))
+	  order.init (fc, g);
   fc.file = m->files.empty () ? nullptr : m->files[0];
   /* Compile-time evaluation does not run the init() functions.  */
   if (m->has_init_fn && !helper && !flag_v_ctfe_dep)
