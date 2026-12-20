@@ -175,6 +175,38 @@ pub fn (mut f File) reopen(path string, mode string) ! {
 	}
 }
 
+fn C.__v_issue_compatible() bool
+
+// check_bytes_make checks that any bytes make a T: not one with references,
+// which a file cannot give.  The official module reads them all the same.
+fn check_bytes_make[T]() ! {
+	if isreftype(T) && !C.__v_issue_compatible() {
+		return error('os: a `${T.name}` read from a file would have references that refer to nothing')
+	}
+}
+
+// normalize makes the bools in `t`, which any byte was read into, true or
+// false.
+fn normalize[T](mut t T) {
+	$if T is bool {
+		t = unsafe { *(&u8(&t)) } != 0
+	} $else $if T is $array_fixed {
+		for mut x in t {
+			normalize(mut x)
+		}
+	} $else $if T is $struct {
+		$for field in T.fields {
+			$if field.typ is bool {
+				normalize(mut t.$(field.name))
+			} $else $if field.typ is $struct {
+				normalize(mut t.$(field.name))
+			} $else $if field.typ is $array_fixed {
+				normalize(mut t.$(field.name))
+			}
+		}
+	}
+}
+
 // read_struct reads a T into `t`.
 pub fn (mut f File) read_struct[T](mut t T) ! {
 	if !f.is_opened {
@@ -184,7 +216,9 @@ pub fn (mut f File) read_struct[T](mut t T) ! {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
+	check_bytes_make[T]()!
 	n := f.fill(unsafe { voidptr(&t) }, tsize)!
+	normalize(mut t)
 	if n != tsize {
 		return error_with_code('incomplete struct read', n)
 	}
@@ -200,9 +234,11 @@ pub fn (mut f File) read_struct_at[T](mut t T, pos u64) ! {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
+	check_bytes_make[T]()!
 	f.seek(i64(pos), .start) or {}
 	n := f.fill(unsafe { voidptr(&t) }, tsize)!
 	f.seek(0, .end) or {}
+	normalize(mut t)
 	if n != tsize {
 		return error_with_code('incomplete struct read', n)
 	}
@@ -217,11 +253,13 @@ pub fn (mut f File) read_raw[T]() !T {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
+	check_bytes_make[T]()!
 	mut t := T{}
 	n := f.fill(unsafe { voidptr(&t) }, tsize)!
 	if n != tsize {
 		return error_with_code('incomplete struct read', n)
 	}
+	normalize(mut t)
 	return t
 }
 
@@ -235,6 +273,7 @@ pub fn (mut f File) read_raw_at[T](pos u64) !T {
 	if tsize == 0 {
 		return error_size_of_type_0()
 	}
+	check_bytes_make[T]()!
 	mut t := T{}
 	f.seek(i64(pos), .start)!
 	n := f.fill(unsafe { voidptr(&t) }, tsize)!
@@ -242,6 +281,7 @@ pub fn (mut f File) read_raw_at[T](pos u64) !T {
 	if n != tsize {
 		return error_with_code('incomplete struct read', n)
 	}
+	normalize(mut t)
 	return t
 }
 
@@ -440,11 +480,15 @@ pub fn (mut f File) set_unbuffered() {
 // T, or an empty array.
 pub fn read_file_array[T](path string) []T {
 	tsize := int(sizeof(T))
+	check_bytes_make[T]() or { panic(err) }
 	data := read_bytes(path) or { return []T{} }
-	n := data.len / tsize
+	n := if tsize > 0 { data.len / tsize } else { 0 }
 	mut res := []T{len: n}
 	if n > 0 {
 		unsafe { vmemcpy(res.data, data.data, n * tsize) }
+		for mut x in res {
+			normalize(mut x)
+		}
 	}
 	return res
 }
