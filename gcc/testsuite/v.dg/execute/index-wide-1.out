@@ -1,0 +1,13 @@
+fixed constant: fixed array index out of range (index: 18446744073709551600, len: 3)
+fixed constant store: fixed array index out of range (index: 18446744073709551600, len: 3)
+fixed: fixed array index out of range (index: -9223372036854775808, len: 3)
+-1
+array: array.get: index out of range (i,a.len):-9223372036854775808, 3
+array store: array.set: index out of range (i,a.len):-9223372036854775808, 3
+45
+string: string index out of range(idx,s.len): 9223372036854775808, 3
+slice: array.slice: invalid slice index (start>end):0, -9223372036854775808
+length: negative .len:-9223372036854775808
+3 2 [2] c [2, 3]
+[4, 4]
+in range: no panic

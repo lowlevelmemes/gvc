@@ -5375,6 +5375,38 @@ unsigned_index (tree idx)
 	 ? 16 : 0;
 }
 
+/* The index or length I, of any integer type, as an int.  One that an int
+   cannot hold becomes the least int, which is out of range everywhere; the
+   official compiler cuts it off.  */
+
+tree
+index_int (FnCtx &fc, tree i)
+{
+  tree it = v_int_type (), t = TREE_TYPE (i);
+  if (flag_v_issue_compatible || !INTEGRAL_TYPE_P (t)
+      || TYPE_PRECISION (t) <= TYPE_PRECISION (it))
+    return fold_convert (it, i);
+  i = fold (i);
+  if (TREE_CODE (i) != INTEGER_CST)
+    i = save_to_tmp (fc, i);
+  tree c = fold_convert (it, i);
+  return fold_build3 (COND_EXPR, it,
+		      fold_build2 (EQ_EXPR, boolean_type_node,
+				   fold_convert (t, c), i),
+		      c, TYPE_MIN_VALUE (it));
+}
+
+/* V, at LOC, converted to the int that an index, a bound or a length is.  */
+
+Value
+index_value (FnCtx &fc, Value v, location_t loc)
+{
+  if (v.ok () && is_integer (v.type)
+      && TYPE_PRECISION (TREE_TYPE (v.t)) > TYPE_PRECISION (v_int_type ()))
+    return Value (index_int (fc, v.t), bt.int_);
+  return convert_to (fc, v, bt.int_, loc);
+}
+
 /* The index I of a#[i] into a value of length LEN: as with the official
    compiler, a negative one counts from the end.  */
 
@@ -5384,7 +5416,7 @@ gated_index (FnCtx &fc, tree i, tree len)
   tree t = TREE_TYPE (i);
   if (INTEGRAL_TYPE_P (t) && TYPE_UNSIGNED (t))
     return i;
-  tree vi = save_to_tmp (fc, fold_convert (v_int_type (), i));
+  tree vi = save_to_tmp (fc, index_int (fc, i));
   return build3 (COND_EXPR, v_int_type (),
 		 build2 (LT_EXPR, boolean_type_node, vi, isize_cst (0)),
 		 fold_build2 (PLUS_EXPR, v_int_type (), vi,
@@ -5419,7 +5451,7 @@ index_array (FnCtx &fc, Value arr, Value idx, location_t loc, bool check,
 {
   VType *t = unalias (arr.type);
   tree a = arr.lvalue ? arr.t : save_to_tmp (fc, arr.t);
-  tree i = save_to_tmp (fc, fold_convert (v_int_type (), idx.t));
+  tree i = save_to_tmp (fc, index_int (fc, idx.t));
   if (check && flag_bounds_check && fc.unsafe_depth == 0)
     fc.add (bounds_check (i, arr_field (a, "len"), loc, store ? 1 : 0));
   tree egt = gcc_type (t->elem);
@@ -5457,7 +5489,7 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
   if (range->a)
     {
       Value v = lower_expr (fc, range->a, bt.int_);
-      v = convert_to (fc, v, bt.int_, loc);
+      v = index_value (fc, v, loc);
       if (!v.ok ())
 	return error_value ();
       lo = v.t;
@@ -5469,7 +5501,7 @@ lower_slice (FnCtx &fc, Value base, Expr *range, bool gated, location_t loc)
   if (range->b)
     {
       Value v = lower_expr (fc, range->b, bt.int_);
-      v = convert_to (fc, v, bt.int_, loc);
+      v = index_value (fc, v, loc);
       if (!v.ok ())
 	return error_value ();
       hi = v.t;
@@ -5829,15 +5861,14 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	tree i = idx.t;
 	if (e->flag)
 	  i = fold (gated_index (fc, i, isize_cst (t->len)));
-	if (TREE_CODE (i) != INTEGER_CST)
+	if (!tree_fits_shwi_p (i))
 	  {
 	    int kind = 2 | unsigned_index (i);
-	    i = save_to_tmp (fc, fold_convert (v_int_type (), i));
+	    i = save_to_tmp (fc, index_int (fc, i));
 	    if (flag_bounds_check && fc.unsafe_depth == 0)
 	      fc.add (bounds_check (i, isize_cst (t->len), e->loc, kind));
 	  }
-	else if (tree_fits_shwi_p (i)
-		 && (tree_to_shwi (i) < 0 || tree_to_shwi (i) >= t->len))
+	else if (tree_to_shwi (i) < 0 || tree_to_shwi (i) >= t->len)
 	  error_at (e->loc, "index %wd out of range for %qs",
 		    tree_to_shwi (i), t->name.c_str ());
 	Value r (build4 (ARRAY_REF, gcc_type (t->elem), a,
@@ -5864,7 +5895,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	int kind = 3 | unsigned_index (idx.t);
 	if (e->flag)
 	  idx.t = gated_index (fc, idx.t, str_field (s, "len"));
-	tree i = save_to_tmp (fc, fold_convert (v_int_type (), idx.t));
+	tree i = save_to_tmp (fc, index_int (fc, idx.t));
 	if (flag_bounds_check && fc.unsafe_depth == 0)
 	  fc.add (bounds_check (i, str_field (s, "len"), e->loc, kind));
 	tree p = fold_build_pointer_plus (str_field (s, "str"),
@@ -8905,8 +8936,8 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		if (fu->kind == TK_FIXED)
 		  {
 		    tree p = save_to_tmp (fc, heap_box (fc, pv).t);
-		    Value iv = convert_to (fc, lower_expr (fc, x->b, bt.int_),
-					   bt.int_, x->b->loc);
+		    Value iv = index_value (fc, lower_expr (fc, x->b, bt.int_),
+					    x->b->loc);
 		    if (!iv.ok ())
 		      return iv;
 		    tree i = save_to_tmp (fc, fold_convert (v_int_type (), iv.t));
@@ -10696,7 +10727,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	  if (e->names[i] == "cap")
 	    {
 	      Value c = lower_expr (fc, e->args[i], bt.int_);
-	      c = convert_to (fc, c, bt.int_, e->args[i]->loc);
+	      c = index_value (fc, c, e->args[i]->loc);
 	      if (c.ok ())
 		cap = c.t;
 	    }

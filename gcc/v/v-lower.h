@@ -577,6 +577,8 @@ Value field_access (FnCtx &fc, Value obj, const std::string &name,
 Value index_array (FnCtx &fc, Value arr, Value idx, location_t loc,
 		   bool check = true, bool store = false);
 tree gated_index (FnCtx &fc, tree i, tree len);
+tree index_int (FnCtx &fc, tree i);
+Value index_value (FnCtx &fc, Value v, location_t loc);
 bool mut_ref_number_param (FnCtx &fc, Expr *e);
 LocalVar *v_printed_var (FnCtx &fc, const Value &v);
 bool v_weak_cast (FnCtx &fc, Expr *e, std::string *path);

@@ -1828,7 +1828,7 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  if (x->flag && !(flag_v_issue_compatible && br.is_guard))
 	    idx = Value (gated_index (fc, idx.t, arr_field (a, "len")),
 			 bt.int_);
-	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  idx = index_value (fc, idx, x->b->loc);
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree i = save_to_tmp (fc, idx.t);
@@ -1854,7 +1854,7 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  if (x->flag && !(flag_v_issue_compatible && br.is_guard))
 	    idx = Value (gated_index (fc, idx.t, str_field (str, "len")),
 			 bt.int_);
-	  idx = convert_to (fc, idx, bt.int_, x->b->loc);
+	  idx = index_value (fc, idx, x->b->loc);
 	  if (!idx.ok ())
 	    return error_mark_node;
 	  tree i = save_to_tmp (fc, idx.t);
@@ -5705,16 +5705,16 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
   tree len = isize_cst (0), cap = isize_cst (0);
   if (len_e)
     {
-      Value l = convert_to (fc, lower_expr (fc, len_e, bt.int_), bt.int_,
-			    len_e->loc);
+      Value l = index_value (fc, lower_expr (fc, len_e, bt.int_),
+			     len_e->loc);
       if (!l.ok ())
 	return error_value ();
       len = save_to_tmp (fc, l.t);
     }
   if (cap_e)
     {
-      Value c = convert_to (fc, lower_expr (fc, cap_e, bt.int_), bt.int_,
-			    cap_e->loc);
+      Value c = index_value (fc, lower_expr (fc, cap_e, bt.int_),
+			     cap_e->loc);
       if (!c.ok ())
 	return error_value ();
       cap = c.t;
