@@ -104,6 +104,21 @@ map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found)
   return Value (res, t->elem2);
 }
 
+/* Whether X is the value of a key of a map, which the official compiler passes
+   as a `mut` argument also where the map is immutable.  */
+
+static bool
+map_value_p (FnCtx &fc, Expr *x)
+{
+  x = strip_parens (x);
+  if (!x || x->kind != E_INDEX)
+    return false;
+  VType *t = expr_type_quiet (fc, x->a);
+  while (t && unalias (t)->kind == TK_PTR)
+    t = unalias (t)->elem;
+  return t && unalias (t)->kind == TK_MAP;
+}
+
 /* Whether the method NAME of the type T changes its receiver.  */
 
 static bool
@@ -1747,8 +1762,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  if (!v.is_mut && !f->is_c
 	      && !(fc.unsafe_depth > 0
 		   && strip_parens (a)->kind == E_SELECTOR))
-	    error_at (a->loc, "%qs is immutable, it cannot be passed as a "
-			      "%<mut%> argument", expr_to_string (a).c_str ());
+	    stricter_rule (a->loc, map_value_p (fc, a) ? Upstream::none
+			   : Upstream::error, "%qs is immutable, it cannot be "
+			   "passed as a %<mut%> argument",
+			   expr_to_string (a).c_str ());
 	  if (!f->is_c)
 	    {
 	      v = lend_place (fc, v, v_fn_may_keep_param (f, (int) i)
@@ -3893,8 +3910,12 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	return error_value ();
       bool saved_lfr = fc.lvalue_for_read;
       fc.lvalue_for_read = true;
-      fc.receiver_changes = changes_receiver_p (expr_static_type (fc, a),
-						mname);
+      /* The official compiler changes the default value that a missing key
+	 gives, and then drops it, but for delete() of a map.  */
+      fc.receiver_changes = !(flag_v_issue_compatible && mname != "delete"
+			      && strip_parens (a)->kind == E_INDEX)
+			    && changes_receiver_p (expr_static_type (fc, a),
+						   mname);
       /* `fixed[..2].sort()` sorts the elements of the fixed array.  */
       Value recv;
       {
@@ -3906,6 +3927,17 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
       fc.receiver_changes = false;
       if (!recv.ok ())
 	return recv;
+      /* As V's documentation has it, what a reference parameter refers to
+	 cannot be changed, a constant say, unless it is declared `mut`.  */
+      if (recv.ref_param && !recv.is_mut && fc.unsafe_depth == 0
+	  && !fc.discard && !translated_code (fc)
+	  && unalias (recv.type)->kind == TK_PTR
+	  && changes_receiver_p (recv.type, mname)
+	  && unsafe_rule (fc, loc, Upstream::none, "%qs is an immutable "
+			  "reference, declare it with %<mut%> to call %qs, "
+			  "which changes what it refers to",
+			  expr_to_string (a).c_str (), mname.c_str ()))
+	return error_value ();
       /* The official builtin module's int_literal has its own hex and
 	 hex_full, which show all 64 bits as i64's do, where int's show
 	 the low 32.  */
