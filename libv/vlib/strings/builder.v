@@ -270,9 +270,12 @@ pub fn (mut b Builder) drain_builder(mut other Builder, other_new_cap int) {
 	other = new_builder(other_new_cap)
 }
 
-// byte_at returns the byte at index `n`.
+// byte_at returns the byte at index `n`.  It panics if there is none.
 @[inline]
 pub fn (b &Builder) byte_at(n int) u8 {
+	if n < 0 || n >= b.len {
+		panic('Builder.byte_at: index ${n} out of range (len ${b.len})')
+	}
 	return unsafe { (&[]u8(b))[n] }
 }
 
@@ -292,8 +295,12 @@ pub fn (b &Builder) after(n int) string {
 	return b.spart(n, b.len - n)
 }
 
-// spart returns `len` bytes from index `start` as a string.
+// spart returns `n` bytes from index `start_pos` as a string.  It panics if
+// the builder does not have them.
 pub fn (b &Builder) spart(start_pos int, n int) string {
+	if start_pos < 0 || n < 0 || start_pos > b.len - n {
+		panic('Builder.spart: ${n} bytes at ${start_pos} out of range (len ${b.len})')
+	}
 	unsafe {
 		mut x := malloc_noscan(n + 1)
 		vmemcpy(x, &u8(b.data) + start_pos, n)

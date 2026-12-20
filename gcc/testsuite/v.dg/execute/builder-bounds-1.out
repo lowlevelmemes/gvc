@@ -1,0 +1,12 @@
+102
+byte_at: Builder.byte_at: index 1000000 out of range (len 6)
+negative byte_at: Builder.byte_at: index -1 out of range (len 6)
+cdef
+spart: Builder.spart: 5 bytes at 2 out of range (len 6)
+long spart: Builder.spart: 9223372036854775807 bytes at 1 out of range (len 6)
+def
+last_n: Builder.spart: -3 bytes at 9 out of range (len 6)
+ef
+cut_last: Builder.spart: 5 bytes at -1 out of range (len 4)
+ef
+after: Builder.spart: 10 bytes at -4 out of range (len 6)
