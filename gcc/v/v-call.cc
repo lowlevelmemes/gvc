@@ -2508,9 +2508,66 @@ unsafe_calls_ok (FnCtx &fc)
 	 || translated_code (fc);
 }
 
-void
-check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
+/* Whether the code being lowered may use what the module OF keeps private:
+   the code of OF, and the generic functions of the modules that OF uses, which
+   work on the types that it gives them.  */
+
+bool
+may_use_private (FnCtx &fc, Module *of)
 {
+  return !of || !fc.mod || of == fc.mod
+	 || (!fc.subst.empty () && module_uses_p (of, fc.mod));
+}
+
+/* Report the use of F at LOC if its module keeps it private, where the
+   official compiler reports PRIV.  Returns false after an error.  */
+
+bool
+check_visible_fn (FnCtx &fc, FnInfo *f, location_t loc, Upstream priv)
+{
+  FnDecl *d = f->decl ? f->decl
+	      : f->generic_of ? f->generic_of->decl : nullptr;
+  if (!d || d->is_pub || f->is_c || d->is_operator || d->is_anon
+      || fc.implicit_call || may_use_private (fc, f->mod))
+    return true;
+  if (!fc.subst.empty ())
+    priv = Upstream::none;
+  if (f->recv)
+    {
+      VType *r = f->recv;
+      return !stricter_rule (loc, priv, "method %qs is private",
+			     ((r->decl ? f->mod->path + "." + r->decl->name
+			       : r->name) + "." + d->name).c_str ());
+    }
+  return !stricter_rule (loc, priv, "function %qs is private",
+			 (f->mod->path + "." + d->name).c_str ());
+}
+
+/* What the official compiler reports where F, called on RECV, is private:
+   nothing for a method that an embedded struct promotes, or that a loop over
+   the methods of a type gives.  */
+
+static Upstream
+private_call_upstream (FnInfo *f, const Value *recv)
+{
+  if (!f->recv || f->is_static_method || !recv || !recv->type)
+    return Upstream::error;
+  auto base = [] (VType *t) {
+    t = unalias (t);
+    while (t->kind == TK_PTR && t->elem)
+      t = unalias (t->elem);
+    return t;
+  };
+  VType *r = base (recv->type);
+  return recv->reflected || (r->kind == TK_STRUCT && r != base (f->recv))
+	 ? Upstream::none : Upstream::error;
+}
+
+void
+check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc, Upstream priv)
+{
+  if (!check_visible_fn (fc, f, loc, priv))
+    return;
   if (unsafe_calls_ok (fc))
     return;
   /* V's documentation names free, strlen and strncmp, which the official
@@ -2563,8 +2620,10 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
    an error.  */
 
 bool
-unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc)
+unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc, Upstream priv)
 {
+  if (!check_visible_fn (fc, f, loc, priv))
+    return false;
   if (unsafe_calls_ok (fc))
     return true;
   FnDecl *d = f->decl ? f->decl
@@ -3105,7 +3164,7 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
 	  return error_value ();
     }
   before_vinit_check_call (fc, f, loc);
-  check_unsafe_call (fc, f, loc);
+  check_unsafe_call (fc, f, loc, private_call_upstream (f, recv));
   tree fndecl = get_fn_decl (f);
   vec<tree, va_gc> *av = NULL;
   if (f->recv && !f->is_static_method)
@@ -3210,13 +3269,13 @@ call_method_value (FnCtx &fc, FnInfo *f, Value recv, std::vector<Value> args,
     }
   resolve_fn (f);
   before_vinit_check_call (fc, f, loc);
-  check_unsafe_call (fc, f, loc);
-  tree fndecl = get_fn_decl (f);
-  vec<tree, va_gc> *av = NULL;
-  std::vector<std::string> path;
   VType *rt0 = recv.type;
   while (unalias (rt0)->kind == TK_PTR)
     rt0 = unalias (rt0)->elem;
+  check_unsafe_call (fc, f, loc, private_call_upstream (f, &recv));
+  tree fndecl = get_fn_decl (f);
+  vec<tree, va_gc> *av = NULL;
+  std::vector<std::string> path;
   FnInfo *probe = find_method (rt0, f->decl ? f->decl->name : f->name,
 			       nullptr, &path);
   if (probe != f && (!f->generic_of || probe != f->generic_of))

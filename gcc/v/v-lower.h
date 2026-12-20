@@ -590,7 +590,7 @@ Value to_iface (FnCtx &fc, Value v, VType *iface, location_t loc);
 
 /* The interface value V, of any interface, as one of IFACE, whose method
    table is looked up at run time from the type that V holds.  */
-tree recast_iface (FnCtx &fc, tree v, VType *iface);
+tree recast_iface (FnCtx &fc, tree v, VType *iface, VType *from = nullptr);
 
 /* Whether the elements of the array or fixed array type A become values
    of the interface IFACE: values, references to values or other
@@ -925,8 +925,15 @@ bool unsafe_rule (const FnCtx &fc, location_t loc, Upstream upstream,
 		  const char *gmsgid, ...) ATTRIBUTE_GCC_DIAG (4, 5);
 Upstream unless_generic (const FnCtx &fc, Upstream upstream);
 bool unsafe_calls_ok (FnCtx &fc);
-void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc);
-bool unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc);
+void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc,
+			Upstream priv = Upstream::error);
+bool may_use_private (FnCtx &fc, Module *of);
+bool check_visible_fn (FnCtx &fc, FnInfo *f, location_t loc,
+		       Upstream priv = Upstream::error);
+bool check_visible_field (FnCtx &fc, VType *t, const std::string &name,
+			  location_t loc);
+bool unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc,
+			 Upstream priv = Upstream::error);
 
 /* Whether FC lowers code that keeps the rules of C (v-expr.cc).  */
 bool c_interop_code (FnCtx &fc);

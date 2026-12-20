@@ -528,6 +528,17 @@ std::string symbol_part (const std::string &name);
 /* NAME without its `@', if it has one.  */
 std::string plain_name (const std::string &name);
 /* MUT_ARG: for an argument that is `mut`.  */
+/* Whether the module A uses the module B, itself or through others.  */
+bool module_uses_p (Module *a, Module *b);
+/* Whether an interface of the module IFACE may be implemented by what the
+   module OF keeps private: not if OF does not know of it.  */
+bool private_implements_p (Module *of, Module *iface);
+/* The modules whose interfaces what the module OF keeps private may
+   implement, each between newlines.  */
+std::string modules_known_to (Module *of);
+/* Report the type T, of another module than M, at LOC if it is private.
+   Returns false then.  */
+bool check_type_visible (Module *m, VType *t, location_t loc);
 bool type_implements (VType *t, VType *iface, std::string *why = nullptr,
 		      bool mut_arg = false);
 bool iface_embeds_p (VType *t, VType *iface, int depth = 0);

@@ -883,9 +883,25 @@ DeclChecker::imports ()
   for (const ImportDecl &i : fu->imports)
     if (!i.all_symbols)
       for (const std::string &s : i.symbols)
-	if (!symbols.insert (s).second)
-	  error_at (i.loc, "cannot register symbol %qs, it was already "
-		    "imported", s.c_str ());
+	{
+	  if (!symbols.insert (s).second)
+	    error_at (i.loc, "cannot register symbol %qs, it was already "
+		      "imported", s.c_str ());
+	  auto mt = comp.modules.find (i.path);
+	  if (mt == comp.modules.end () || !mt->second || mt->second == m)
+	    continue;
+	  Module *im = mt->second;
+	  auto ty = im->types.find (s);
+	  auto fn = im->fns.find (s);
+	  if (ty != im->types.end () && ty->second && ty->second->decl
+	      && !ty->second->is_c && !ty->second->decl->is_pub)
+	    error_at (i.loc, "module %qs type %qs is private",
+		      im->path.c_str (), s.c_str ());
+	  else if (fn != im->fns.end () && fn->second && fn->second->decl
+		   && !fn->second->decl->is_pub)
+	    error_at (i.loc, "module %qs function %<%s()%> is private",
+		      im->path.c_str (), s.c_str ());
+	}
   if (symbols.empty ())
     return;
   for (Decl *d : fu->decls)

@@ -10,6 +10,7 @@ pub fn (c Color) twice() int {
 }
 
 pub struct Point {
+pub:
 	x int
 }
 

@@ -2928,6 +2928,67 @@ primitive_type (const std::string &n)
   return it == prims.end () ? nullptr : it->second;
 }
 
+bool
+module_uses_p (Module *a, Module *b)
+{
+  static std::map<Module *, std::set<Module *> > uses;
+  auto it = uses.find (a);
+  if (it == uses.end ())
+    {
+      std::set<Module *> &s = uses[a];
+      std::vector<Module *> todo (1, a);
+      while (!todo.empty ())
+	{
+	  Module *m = todo.back ();
+	  todo.pop_back ();
+	  for (Module *d : m->deps)
+	    if (d && s.insert (d).second)
+	      todo.push_back (d);
+	}
+      it = uses.find (a);
+    }
+  return it->second.count (b) != 0;
+}
+
+bool
+private_implements_p (Module *of, Module *iface)
+{
+  return !of || !iface || of == iface || iface == comp.builtin
+	 || module_uses_p (of, iface);
+}
+
+std::string
+modules_known_to (Module *of)
+{
+  static std::map<Module *, std::string> known;
+  auto it = known.find (of);
+  if (it != known.end ())
+    return it->second;
+  std::set<std::string> names;
+  names.insert (of->path);
+  for (auto &m : comp.modules)
+    if (m.second && module_uses_p (of, m.second))
+      names.insert (m.second->path);
+  std::string s = "\n";
+  for (const std::string &n : names)
+    s += n + "\n";
+  return known[of] = s;
+}
+
+bool
+check_type_visible (Module *m, VType *t, location_t loc)
+{
+  if (!t || !t->decl || t->decl->is_pub || t->is_c || !t->mod || !m
+      || t->mod == m || m->is_vlib || loc == UNKNOWN_LOCATION)
+    return true;
+  static std::set<std::pair<location_t, VType *> > reported;
+  if (reported.insert (std::make_pair (loc, t)).second)
+    error_at (loc, "%s %<%s.%s%> is private",
+	      t->kind == TK_ENUM ? "enum" : "type", t->mod->path.c_str (),
+	      t->decl->name.c_str ());
+  return false;
+}
+
 VType *
 lookup_type_name (const std::string &mod_alias, const std::string &name,
 		  const TypeCtx &ctx, location_t loc, bool quiet)
@@ -4797,6 +4858,17 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 		   "interface is not";
 	  return false;
 	}
+      /* Nor does a method that its module keeps private, for an interface
+	 that it does not know of, implement that.  The official compiler
+	 does not mind.  */
+      if (fd && !fd->is_pub && !fd->is_operator && !flag_v_issue_compatible
+	  && !private_implements_p (f->mod, iface->mod))
+	{
+	  if (why)
+	    *why = "method `" + m.name + "` is private to module `"
+		   + f->mod->path + "`";
+	  return false;
+	}
       /* Nor has an interface a value that is shared to give.  */
       if (fd && takes_shared_p (fd))
 	{
@@ -4857,7 +4929,8 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
     u = unalias (u->elem);
   for (auto &fi : iface->iface->fields)
     {
-      bool found = false, changes = true;
+      bool found = false, changes = true, hidden = false;
+      std::string private_to;
       /* Not the fields of the `mut:' section, through which an array could
 	 be made longer than its elements.  */
       if (VType *ft = fi.is_mut ? nullptr : builtin_field_type (t, fi.name))
@@ -4868,12 +4941,16 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 	  /* The field that the name stands for in the struct, whose place in
 	     it method tables have: its own, or else that of the first
 	     struct embedded in it that has one.  */
+	  VType *owner = u;
 	  std::function<const FieldInfo *(VType *)> named
 	    = [&] (VType *s) -> const FieldInfo * {
 		resolve_struct (s);
 		for (auto &f : s->st->fields)
 		  if (f.name == fi.name)
-		    return &f;
+		    {
+		      owner = s;
+		      return &f;
+		    }
 		for (auto &f : s->st->fields)
 		  if (f.is_embed && unalias (f.type)->kind == TK_STRUCT)
 		    if (const FieldInfo *g = named (unalias (f.type)))
@@ -4884,7 +4961,19 @@ type_implements (VType *t, VType *iface, std::string *why, bool mut_arg)
 	    {
 	      found = same_type (f->type, fi.type);
 	      changes = f->is_mut || f->is_global;
+	      hidden = !f->is_pub && !f->is_global && !owner->is_c
+		       && !owner->in_c_struct && !flag_v_issue_compatible
+		       && !private_implements_p (owner->mod, iface->mod);
+	      if (hidden)
+		private_to = owner->mod->path;
 	    }
+	}
+      if (found && hidden)
+	{
+	  if (why)
+	    *why = "field `" + fi.name + "` is private to module `"
+		   + private_to + "`";
+	  return false;
 	}
       if (!found)
 	{

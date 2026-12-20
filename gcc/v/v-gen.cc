@@ -105,7 +105,8 @@ method_entry_type ()
 		      { { "name", gcc_string_type () },
 			{ "fn", ptr_type_node },
 			{ "sig", ptr_type_node },
-			{ "flags", v_int_type () } });
+			{ "flags", v_int_type () },
+			{ "known", ptr_type_node } });
   return t;
 }
 
@@ -118,7 +119,8 @@ field_entry_type ()
 		      { { "name", gcc_string_type () },
 			{ "offset", v_int_type () },
 			{ "sig", ptr_type_node },
-			{ "flags", v_int_type () } });
+			{ "flags", v_int_type () },
+			{ "known", ptr_type_node } });
   return t;
 }
 
@@ -138,7 +140,8 @@ typeinfo_type ()
 			{ "str", ptr_type_node },
 			{ "qname", gcc_string_type () },
 			{ "eq", ptr_type_node },
-			{ "base", ptr_type_node } });
+			{ "base", ptr_type_node },
+			{ "module", ptr_type_node } });
   return t;
 }
 
@@ -459,10 +462,24 @@ field_sig (VType *t)
 		       build_string_literal (s.size () + 1, s.c_str ()));
 }
 
+/* For what the module M keeps private, the modules whose interfaces it may
+   implement, as a C string; null for what is PUB.  */
+
+static tree
+known_modules (Module *m, bool pub)
+{
+  if (pub || !m)
+    return null_pointer_node;
+  std::string s = modules_known_to (m);
+  return fold_convert (ptr_type_node,
+		       build_string_literal (s.size () + 1, s.c_str ()));
+}
+
 /* An entry of the methods of a type descriptor.  */
 
 static tree
-method_entry (const std::string &name, tree fn, tree sig, int flags)
+method_entry (const std::string &name, tree fn, tree sig, int flags,
+	      tree known)
 {
   tree t = method_entry_type ();
   tree f = TYPE_FIELDS (t);
@@ -474,13 +491,16 @@ method_entry (const std::string &name, tree fn, tree sig, int flags)
   CONSTRUCTOR_APPEND_ELT (ee, f, sig);
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ee, f, isize_cst (flags));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, known);
   return build_constructor (t, ee);
 }
 
 /* And one of its fields.  */
 
 static tree
-field_entry (const std::string &name, tree offset, tree sig, int flags)
+field_entry (const std::string &name, tree offset, tree sig, int flags,
+	     tree known)
 {
   tree t = field_entry_type ();
   tree f = TYPE_FIELDS (t);
@@ -492,6 +512,8 @@ field_entry (const std::string &name, tree offset, tree sig, int flags)
   CONSTRUCTOR_APPEND_ELT (ee, f, sig);
   f = DECL_CHAIN (f);
   CONSTRUCTOR_APPEND_ELT (ee, f, isize_cst (flags));
+  f = DECL_CHAIN (f);
+  CONSTRUCTOR_APPEND_ELT (ee, f, known);
   return build_constructor (t, ee);
 }
 
@@ -534,7 +556,7 @@ typeinfo_decl (VType *t)
 						    method_sig (im.params,
 								im.param_mut,
 								im.ret, true),
-						    flags));
+						    flags, null_pointer_node));
 	    }
 	  tree arr = comdat_var (name + ".methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -553,7 +575,8 @@ typeinfo_decl (VType *t)
 	      CONSTRUCTOR_APPEND_ELT (ce, size_int (i),
 				      field_entry (fi.name, isize_cst (0),
 						   field_sig (fi.type),
-						   fi.is_mut));
+						   fi.is_mut,
+						   null_pointer_node));
 	    }
 	  tree arr = comdat_var (name + ".fields", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -593,7 +616,10 @@ typeinfo_decl (VType *t)
 						    method_sig (f->params,
 								f->param_mut,
 								f->ret, false),
-						    flags));
+						    flags,
+						    known_modules
+						      (f->mod,
+						       !fd || fd->is_pub)));
 	    }
 	  tree arr = comdat_var (name + ".methods", at);
 	  DECL_INITIAL (arr) = build_constructor (at, ce);
@@ -622,7 +648,11 @@ typeinfo_decl (VType *t)
 						      byte_position
 							(fi.field))),
 				     field_sig (fi.type),
-				     fi.is_mut || fi.is_global));
+				     fi.is_mut || fi.is_global,
+				     known_modules (st->mod,
+						    fi.is_pub || fi.is_global
+						    || st->is_c
+						    || st->in_c_struct)));
 		for (auto &fi : st->st->fields)
 		  {
 		    VType *et = unalias (fi.type);
@@ -798,6 +828,18 @@ typeinfo_decl (VType *t)
   tree base = du && du != t ? typeinfo_decl (du) : var;
   CONSTRUCTOR_APPEND_ELT (ce, f, fold_convert (ptr_type_node,
 					       build_fold_addr_expr (base)));
+  /* The module of an interface, which the private methods and fields of the
+     types that a run-time test asks about have to know of; not for those of
+     builtin, and not when issue-compatible.  */
+  f = DECL_CHAIN (f);
+  tree module = null_pointer_node;
+  if (is_iface && u->mod && u->mod != comp.builtin && !flag_v_issue_compatible)
+    {
+      std::string s = "\n" + u->mod->path + "\n";
+      module = fold_convert (ptr_type_node,
+			     build_string_literal (s.size () + 1, s.c_str ()));
+    }
+  CONSTRUCTOR_APPEND_ELT (ce, f, module);
   DECL_INITIAL (var) = build_constructor (ti_t, ce);
   add_global_decl (var);
   return var;

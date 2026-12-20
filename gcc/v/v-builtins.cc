@@ -185,6 +185,7 @@ static const RtDecl rt_table[] = {
   { "__v_map_eq", "B:PPP" },
   /* Interfaces and type information.  */
   { "__v_iface_cast", "P:PP" },
+  { "__v_iface_convert", "P:PP" },
   { "__v_iface_is", "B:PP" },
   /* Threads, locks and channels.  */
   { "__v_thread_spawn", "P:PP" },

@@ -2485,7 +2485,20 @@ comptime_field (FnCtx &fc, Value obj, const std::string &name,
 {
   Value r = field_access (fc, obj, name, loc);
   if (r.ok () && r.lvalue && (obj.is_mut || flag_v_issue_compatible))
-    r.is_mut = true;
+    {
+      VType *u = unalias (obj.type);
+      while (u->kind == TK_PTR && u->elem)
+	u = unalias (u->elem);
+      /* Of a struct that another module gave, the code changes what it could
+	 change by the name, as that module may rely on the rest.  */
+      if (flag_v_issue_compatible || u->kind != TK_STRUCT || u->is_c
+	  || may_use_private (fc, u->mod))
+	r.is_mut = true;
+      else
+	for (const FieldInfo &f : u->st->fields)
+	  if (f.name == name && !f.is_pub && !f.is_global)
+	    r.is_mut = false;
+    }
   return r;
 }
 

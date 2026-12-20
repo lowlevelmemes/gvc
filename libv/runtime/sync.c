@@ -138,6 +138,7 @@ typedef struct itab_cache
   const v_typeinfo *type;
   const v_typeinfo *iface;
   void *itab;
+  int visible;			/* The type implements it for any code.  */
   struct itab_cache *next;
 } itab_cache;
 
@@ -163,16 +164,32 @@ same_sig (const char *a, const char *want)
   return !*a;
 }
 
-/* The method of T that implements the method M of an interface.  */
+/* Whether an interface of MODULE may be implemented by a method or a field of
+   which KNOWN says what modules know of it.  */
+
+static bool
+visible (const char *known, const char *module)
+{
+  if (!known || !module)
+    return true;
+  size_t n = __builtin_strlen (module);
+  for (; *known; known++)
+    if (*known == '\n' && __builtin_strncmp (known, module, n) == 0)
+      return true;
+  return false;
+}
+
+/* The method of T that implements the method M of an interface of MODULE, or
+   of one that T is known to implement if that is null.  */
 
 static const v_method_entry *
-find_method (const v_typeinfo *t, const v_method_entry *m)
+find_method (const v_typeinfo *t, const v_method_entry *m, const char *module)
 {
   for (v_int i = 0; i < t->nmethods; i++)
     if (__v_string_eq (t->methods[i].name, m->name))
       {
 	const v_method_entry *f = &t->methods[i];
-	if (!same_sig (f->sig, m->sig)
+	if (!same_sig (f->sig, m->sig) || !visible (f->known, module)
 	    || ((m->flags & V_METHOD_MUT) && !(f->flags & V_METHOD_MUT))
 	    || (f->flags & ~m->flags & (V_METHOD_UNSAFE | V_METHOD_CHANGES)))
 	  return 0;
@@ -184,30 +201,43 @@ find_method (const v_typeinfo *t, const v_method_entry *m)
 /* The field of T that is the field F of an interface.  */
 
 static const v_field_entry *
-find_field (const v_typeinfo *t, const v_field_entry *f)
+find_field (const v_typeinfo *t, const v_field_entry *f, const char *module)
 {
   for (v_int i = 0; i < t->nfields; i++)
     if (__v_string_eq (t->fields[i].name, f->name))
       return same_sig (t->fields[i].sig, f->sig)
 	     && !(f->flags & ~t->fields[i].flags & V_FIELD_MUT)
+	     && visible (t->fields[i].known, module)
 	     ? &t->fields[i] : 0;
   return 0;
 }
 
 static bool
-implements (const v_typeinfo *t, const v_typeinfo *iface)
+implements (const v_typeinfo *t, const v_typeinfo *iface, const char *module)
 {
   for (v_int i = 0; i < iface->nmethods; i++)
-    if (!find_method (t, &iface->methods[i]))
+    if (!find_method (t, &iface->methods[i], module))
       return false;
   for (v_int i = 0; i < iface->nfields; i++)
-    if (!find_field (t, &iface->fields[i]))
+    if (!find_field (t, &iface->fields[i], module))
       return false;
   return true;
 }
 
-const void *
-__v_iface_cast (const v_iface *src, const v_typeinfo *target)
+static void V_NORETURN
+panic_iface_cast (const v_typeinfo *t, const v_typeinfo *target)
+{
+  v_string parts[5] = { V_LIT ("cannot cast `"), t->name,
+			V_LIT ("` to interface `"), target->name,
+			V_LIT ("`") };
+  __v_panic (__v_string_concat_n (5, parts));
+}
+
+/* The method table of what SRC holds for the interface TARGET, which it has to
+   implement, with what code of MODULE may use if that is not null.  */
+
+static const void *
+iface_itab (const v_iface *src, const v_typeinfo *target, const char *module)
 {
   if (!src->itab)
     return 0;
@@ -217,34 +247,53 @@ __v_iface_cast (const v_iface *src, const v_typeinfo *target)
     if (c->type == t && c->iface == target)
       {
 	spin_unlock (&itabs_lock);
+	if (module && !__atomic_load_n (&c->visible, __ATOMIC_RELAXED))
+	  {
+	    if (!implements (t, target, module))
+	      panic_iface_cast (t, target);
+	    __atomic_store_n (&c->visible, 1, __ATOMIC_RELAXED);
+	  }
 	return c->itab;
       }
   spin_unlock (&itabs_lock);
-  if (!implements (t, target))
-    {
-      v_string parts[5] = { V_LIT ("cannot cast `"), t->name,
-			    V_LIT ("` to interface `"), target->name,
-			    V_LIT ("`") };
-      __v_panic (__v_string_concat_n (5, parts));
-    }
+  if (!implements (t, target, module))
+    panic_iface_cast (t, target);
   v_int nm = target->nmethods ? target->nmethods : 1;
   v_int nf = target->nfields ? target->nfields : 1;
   void **tab = (void **) __v_alloc ((1 + nm + nf) * (v_int) sizeof (void *));
   tab[0] = (void *) t;
   for (v_int i = 0; i < target->nmethods; i++)
-    tab[1 + i] = find_method (t, &target->methods[i])->fn;
+    tab[1 + i] = find_method (t, &target->methods[i], 0)->fn;
   v_int *offs = (v_int *) (tab + 1 + nm);
   for (v_int i = 0; i < target->nfields; i++)
-    offs[i] = find_field (t, &target->fields[i])->offset;
+    offs[i] = find_field (t, &target->fields[i], 0)->offset;
   itab_cache *c = (itab_cache *) __v_alloc (sizeof (itab_cache));
   c->type = t;
   c->iface = target;
   c->itab = tab;
+  c->visible = module != 0;
   spin_lock (&itabs_lock);
   c->next = itabs;
   itabs = c;
   spin_unlock (&itabs_lock);
   return tab;
+}
+
+/* The method table for a cast that the program writes.  */
+
+const void *
+__v_iface_cast (const v_iface *src, const v_typeinfo *target)
+{
+  return iface_itab (src, target, target->module);
+}
+
+/* And for a value of an interface that has all that TARGET has, so that the
+   cast uses nothing that a module keeps private anew.  */
+
+const void *
+__v_iface_convert (const v_iface *src, const v_typeinfo *target)
+{
+  return iface_itab (src, target, 0);
 }
 
 bool
@@ -253,7 +302,7 @@ __v_iface_is (const v_iface *src, const v_typeinfo *target)
   if (!src->itab)
     return false;
   const v_typeinfo *t = *(const v_typeinfo *const *) src->itab;
-  return implements (t, target);
+  return implements (t, target, target->module);
 }
 
 /* ------------------------------------------------------------------

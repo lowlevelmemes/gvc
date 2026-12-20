@@ -4847,6 +4847,50 @@ lower_untyped_array (FnCtx &fc, Expr *e)
   return Value (build_constructor (gt, ce), array_of (bt.void_));
 }
 
+/* Whether the code being lowered may make a value of type T with the literal
+   E, as another module may declare the struct private or @[noinit].  Returns
+   false after reporting an error.  */
+
+static bool
+visible_literal_ok (FnCtx &fc, Expr *e, VType *t)
+{
+  /* Not the values that the compiler makes itself.  */
+  if (fc.implicit_zero || fc.type_zero || (!e->type && e->args.empty ()))
+    return true;
+  VType *u = unalias (t);
+  while ((u->kind == TK_PTR || u->kind == TK_OPTION || u->kind == TK_RESULT)
+	 && u->elem)
+    u = unalias (u->elem);
+  if (u->kind != TK_STRUCT || u->is_c || !u->decl || !u->mod || !fc.mod
+      || u->mod == fc.mod)
+    return true;
+  const TypeRef *tr = e->type;
+  while (tr && (tr->kind == TR_PTR || tr->kind == TR_OPTION))
+    tr = tr->elem;
+  /* The type that the code names, and not what T is in a generic function
+     or an alias of it.  */
+  if (tr && tr->kind == TR_NAME && !tr->mod.empty () && !u->decl->is_pub
+      && !fc.mod->is_vlib && unalias (t) == t)
+    {
+      /* The official compiler does not look at generic ones.  */
+      if (stricter_rule (e->loc, u->generic_of ? Upstream::none
+			 : Upstream::error, "struct %<%s.%s%> was declared as "
+			 "private to module %qs, so it cannot be used inside "
+			 "module %qs", u->mod->path.c_str (),
+			 u->decl->name.c_str (), u->mod->path.c_str (),
+			 fc.mod->path.c_str ()))
+	return false;
+    }
+  if (u->st && find_attr (u->decl->attrs, "noinit"))
+    {
+      error_at (e->loc, "struct %qs is declared with a %<@[noinit]%> "
+		"attribute, so it cannot be initialized with %<%s{}%>",
+		t->name.c_str (), t->name.c_str ());
+      return false;
+    }
+  return true;
+}
+
 Value
 lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 {
@@ -4915,6 +4959,17 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   VType *u = unalias (t);
   if (unknown_c_layout (u, e->loc))
     return error_value ();
+  if (!visible_literal_ok (fc, e, t))
+    return error_value ();
+  /* As with the official compiler, the zero value of a function type, which
+     is no function, is no literal.  */
+  if (u->kind == TK_FN && e->type && e->type->kind == TR_NAME
+      && !fc.subst.count (e->type->name))
+    {
+      error_at (e->loc, "functions must be defined, not instantiated like "
+		"structs");
+      return error_value ();
+    }
   /* The literal for the type that a reference or an option holds, rather
      than for the type that it names.  */
   auto inner = [&] (VType *it) {
@@ -5137,6 +5192,21 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
       for (size_t i = 0; i < e->names.size (); i++)
 	report_field_deprecation (fc, u, e->names[i], e->args[i]->loc);
     }
+  for (size_t i = 0; i < e->names.size (); i++)
+    if (!check_visible_field (fc, u, e->names[i], e->args[i]->loc))
+      return error_value ();
+  if (e->positional)
+    for (size_t i = 0; i < e->args.size () && i < u->st->fields.size (); i++)
+      {
+	const FieldInfo &f = u->st->fields[i];
+	/* The official compiler only looks at the names.  */
+	if (!f.is_pub && !f.is_global && !u->is_c && !u->in_c_struct
+	    && u->mod && !may_use_private (fc, u->mod)
+	    && stricter_rule (e->args[i]->loc, Upstream::none,
+			      "field %<%s.%s%> is not public",
+			      u->name.c_str (), f.name.c_str ()))
+	  return error_value ();
+      }
   tree gt = gcc_type (u);
   /* Gather explicit initializers.  */
   std::map<std::string, Expr *> named;

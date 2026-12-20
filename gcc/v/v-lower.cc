@@ -9220,7 +9220,7 @@ rt_before_vinit_use (const char *name)
     { "__v_array_", "make or change a dynamic array, as that can allocate "
 		    "memory" },
     { "__v_map_", "use a map, as that allocates memory" },
-    { "__v_iface_cast", "cast an interface, as that allocates memory" },
+    { "__v_iface_c", "cast an interface, as that allocates memory" },
     { "__v_thread_", "start or wait for a thread, as that needs the V run "
 		     "time" },
     { "__v_mutex_", "lock shared data, as that needs the V run time" },

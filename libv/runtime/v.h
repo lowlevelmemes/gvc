@@ -79,6 +79,7 @@ typedef struct v_method_entry
   void *fn;
   const char *sig;
   v_int flags;
+  const char *known;
 } v_method_entry;
 
 /* The flags of a method: in a type, that its receiver is `mut` or a reference,
@@ -95,7 +96,12 @@ typedef struct v_field_entry
   v_int offset;
   const char *sig;
   v_int flags;
+  const char *known;
 } v_field_entry;
+
+/* KNOWN is null for a public method or field.  For one that its module keeps
+   private, it names the modules that that one knows of, each between
+   newlines: only the interfaces of those may be implemented by it.  */
 
 /* The flag of a field: that it is mutable, and in an interface, that it has to
    be.  */
@@ -114,6 +120,9 @@ typedef struct v_typeinfo
   v_string qname;		/* With its module, for messages.  */
   void *eq;			/* bool (*) (void *, void *), or null.  */
   const struct v_typeinfo *base; /* That of what an alias names.  */
+  const char *module;		/* Of an interface, its module between
+				   newlines, or null where anything may
+				   implement it.  */
 } v_typeinfo;
 
 #define V_NORETURN __attribute__ ((__noreturn__))
@@ -368,6 +377,7 @@ bool __v_map_eq (void *a, void *b, bool (*veq) (const void *, const void *));
 
 /* Interfaces.  */
 const void *__v_iface_cast (const v_iface *src, const v_typeinfo *target);
+const void *__v_iface_convert (const v_iface *src, const v_typeinfo *target);
 bool __v_iface_is (const v_iface *src, const v_typeinfo *target);
 
 /* Threads, locks and channels.  */

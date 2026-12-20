@@ -1364,12 +1364,18 @@ refers_to_immutable_p (FnCtx &fc, Expr *e)
   return fc.mod && find_const (fc.mod, e->name);
 }
 
+/* The value V of an interface type, FROM if known, as one of IFACE.  What
+   FROM has all members of IFACE gives is no new use of what the module of the
+   type that it holds keeps private.  */
+
 tree
-recast_iface (FnCtx &fc, tree v, VType *iface)
+recast_iface (FnCtx &fc, tree v, VType *iface, VType *from)
 {
   VType *ui = unalias (iface);
   tree src = save_to_tmp (fc, v);
-  tree itab = build_call_n (rt ("__v_iface_cast"), 2,
+  bool known = from && type_implements (unalias (from), ui);
+  tree itab = build_call_n (rt (known ? "__v_iface_convert"
+				: "__v_iface_cast"), 2,
 			    build_fold_addr_expr (src),
 			    build_fold_addr_expr (typeinfo_decl (ui)));
   tree gt = gcc_iface_type ();
@@ -1654,7 +1660,7 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
   if (vt->kind == TK_IFACE)
     /* Interface to interface: look up a new method table at run time
        from the dynamic type.  */
-    return Value (recast_iface (fc, v.t, ui), iface);
+    return Value (recast_iface (fc, v.t, ui, vt), iface);
   /* A reference to a reference holds what the inner one refers to, as
      with the official compiler.  */
   while (vt->kind == TK_PTR && unalias (vt->elem)->kind == TK_PTR)
@@ -3792,7 +3798,10 @@ fn_value (FnCtx &fc, FnInfo *f, Expr *e, VType *expected = nullptr)
 	}
     }
   resolve_fn (f);
-  if (e && !unsafe_fn_value_ok (fc, f, e->loc))
+  /* The official compiler does not mind a function that is private.  */
+  if (e && !unsafe_fn_value_ok (fc, f, e->loc,
+				f->recv && !f->is_static_method
+				? Upstream::error : Upstream::none))
     return error_value ();
   std::vector<VType *> ps;
   std::vector<bool> muts;
@@ -3998,6 +4007,12 @@ lookup_module_member (FnCtx &fc, Module *m, Expr *e, const std::string &name,
 {
   if (ConstInfo *c = find_const (m, name))
     {
+      if (c->decl && !c->decl->is_pub && !may_use_private (fc, m))
+	{
+	  error_at (e->loc, "constant %qs is private",
+		    (m->path + "." + name).c_str ());
+	  return error_value ();
+	}
       if (c->decl && !fc.discard)
 	report_deprecation (e->loc, "const", m->path + "." + name,
 			    c->decl->attrs);
@@ -4073,6 +4088,9 @@ lower_type_member (FnCtx &fc, VType *t, Expr *e)
 			e->name.c_str ());
 	      return error_value ();
 	    }
+	  if (e->a && strip_parens (e->a)->kind == E_SELECTOR
+	      && fc.subst.empty () && !check_type_visible (fc.mod, t, e->loc))
+	    return error_value ();
 	  return Value (build_int_cst (gcc_type (u), u->en->values[i]), t);
 	}
     }
@@ -4258,6 +4276,64 @@ find_struct_field (VType *t, const std::string &name,
 	path.pop_back ();
       }
   return false;
+}
+
+/* The struct that declares the field that PATH, which find_struct_field found
+   in T, ends with.  */
+
+static VType *
+field_owner (VType *t, const std::vector<const FieldInfo *> &path)
+{
+  t = unalias (t);
+  for (size_t i = 0; i + 1 < path.size (); i++)
+    {
+      t = unalias (path[i]->type);
+      while (t->kind == TK_PTR && t->elem)
+	t = unalias (t->elem);
+    }
+  return t;
+}
+
+/* Report the use at LOC of the field NAME of a value of type T, or of what a
+   reference T is to, if the module of the struct keeps it private.  */
+
+bool
+check_visible_field (FnCtx &fc, VType *t, const std::string &name,
+		     location_t loc)
+{
+  VType *u = t ? unalias (t) : nullptr;
+  while (u && u->kind == TK_PTR && u->elem)
+    u = unalias (u->elem);
+  if (u && u->kind == TK_SHARED)
+    u = unalias (u->elem);
+  if (!u)
+    return true;
+  if (u->kind == TK_SUM)
+    {
+      /* A field of the variants.  */
+      for (VType *v : sum_variants (u))
+	if (v && unalias (v)->kind == TK_STRUCT
+	    && !check_visible_field (fc, v, name, loc))
+	  return false;
+      return true;
+    }
+  std::vector<const FieldInfo *> path;
+  if (u->kind != TK_STRUCT || !find_struct_field (u, name, path))
+    return true;
+  VType *o = field_owner (u, path);
+  if (path.back ()->is_pub || path.back ()->is_global || o->is_c
+      || o->in_c_struct || !o->mod || may_use_private (fc, o->mod))
+    return true;
+  /* The official compiler does not see it through an alias, an embedded
+     struct or a type parameter.  */
+  bool alias = false;
+  for (VType *a = t; a; a = a->kind == TK_PTR || a->kind == TK_SHARED
+			    ? a->elem : nullptr)
+    alias |= a->kind == TK_ALIAS;
+  return !stricter_rule (loc, alias || path.size () > 1 || !fc.subst.empty ()
+			 ? Upstream::none : Upstream::error,
+			 "field %<%s.%s%> is not public", o->name.c_str (),
+			 name.c_str ());
 }
 
 Value
@@ -5270,6 +5346,8 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
   Value f = field_access (fc, obj, e->name, e->loc, true, vset);
   if (f.ok ())
     {
+      if (!check_visible_field (fc, obj.type, e->name, e->loc))
+	return error_value ();
       report_field_deprecation (fc, obj.type, e->name, e->loc);
       if (!union_read_ok (fc, f, e->loc))
 	return error_value ();
@@ -6514,6 +6592,8 @@ lower_lvalue_1 (FnCtx &fc, Expr *e)
 	    vset = fc.find_variant_set (vp);
 	}
 	Value f = field_access (fc, obj, e->name, e->loc, false, vset);
+	if (f.ok () && !check_visible_field (fc, obj.type, e->name, e->loc))
+	  return error_value ();
 	if (f.ok ())
 	  report_field_deprecation (fc, obj.type, e->name, e->loc);
 	f = shared_field_value (fc, e, f, !fc.lvalue_for_read);
