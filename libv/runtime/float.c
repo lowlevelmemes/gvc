@@ -472,11 +472,25 @@ __v_dtoa_fixed (double v, int mode, int n, char *digits, int *exp10)
 {
   if (v < 0)
     v = -v;
-  if (n > 700)
-    n = 700;
+  if (n > 1101)
+    n = 1101;
   uint64_t f;
   int e, min_e, mant_bits;
   decompose (v, 0, &f, &e, &min_e, &mant_bits);
+  /* No double has more than 767 significant digits, and one that is a
+     multiple of a power of two has no decimals: the digits after those are
+     ZEROS zeros.  */
+  int zeros = 0;
+  if (f != 0 && mode == 'e' && n > 780)
+    {
+      zeros = n - 780;
+      n = 780;
+    }
+  else if (f != 0 && mode == 'f' && e >= 0)
+    {
+      zeros = n;
+      n = 0;
+    }
   if (f == 0)
     {
       int cnt = mode == 'f' ? (n > 0 ? n : 1) : (n > 0 ? n : 1);
@@ -540,6 +554,8 @@ __v_dtoa_fixed (double v, int mode, int n, char *digits, int *exp10)
 	      continue;
 	    }
 	  *exp10 = len - scale;
+	  for (int i = 0; i < zeros; i++)
+	    digits[len++] = '0';
 	  return len;
 	}
       /* Fixed: pad so that there is at least one integer digit.  */
@@ -553,6 +569,8 @@ __v_dtoa_fixed (double v, int mode, int n, char *digits, int *exp10)
 	  len += pad;
 	}
       *exp10 = len - n;
+      for (int i = 0; i < zeros; i++)
+	digits[len++] = '0';
       return len;
     }
   *exp10 = 0;
@@ -741,12 +759,12 @@ strip_zeros (char *buf, int start, int i)
 }
 
 static v_string
-pad (const char *buf, int i, int sign_len, v_int width, int flags)
+pad (const char *buf, v_int i, int sign_len, v_int width, int flags)
 {
   if (width <= i)
     return mk (buf, i);
   v_string s = __v_string_new_len (width);
-  int fill = (int) width - i;
+  v_int fill = width - i;
   if (flags & 1)
     {
       __builtin_memcpy (s.str, buf, (size_t) i);
@@ -766,6 +784,11 @@ pad (const char *buf, int i, int sign_len, v_int width, int flags)
     }
   return s;
 }
+
+/* The decimals that are computed: no double has a nonzero digit after the
+   1074th.  The buffers below hold them, and the 309 digits before them.  */
+
+#define MAX_PREC 1100
 
 /* Float interpolation: `${v:[flags][width][.prec][type]}'.  TYPE is 0
    when none is given, PREC is negative when none is given.  FLAGS: 1
@@ -831,6 +854,15 @@ __v_fmt_float (double v, int type, v_int prec, v_int width, int flags,
   int t = type;
   bool strip = false;
   bool exact = false;
+  /* The decimals after those are ZEROS zeros, which go before the place
+     TAIL of BUF.  */
+  v_int zeros = 0;
+  int tail = -1;
+  if (prec > MAX_PREC)
+    {
+      zeros = prec - MAX_PREC;
+      prec = MAX_PREC;
+    }
   if (t == 0)
     {
       /* Like `g': fixed notation for 1e-5 <= |v| < 999999, otherwise
@@ -894,6 +926,8 @@ __v_fmt_float (double v, int type, v_int prec, v_int width, int flags,
       i += fixed_digits (a, 0, (int) prec, buf + i);
       if (strip)
 	i = strip_zeros (buf, start, i);
+      else
+	tail = i;
     }
   else
     {
@@ -911,12 +945,25 @@ __v_fmt_float (double v, int type, v_int prec, v_int width, int flags,
 	    buf[i++] = d[z];
 	  if (strip)
 	    i = strip_zeros (buf, start, i);
+	  else
+	    tail = i;
 	}
       i += put_exp (buf + i, k - 1);
       if (upper)
 	for (int z = 0; z < i; z++)
 	  if (buf[z] == 'e')
 	    buf[z] = 'E';
+    }
+  if (zeros > 0 && tail >= 0)
+    {
+      v_int len;
+      if (__builtin_add_overflow (zeros, (v_int) i, &len))
+	__v_panic_cstr ("out of memory");
+      v_string s = __v_string_new_len (len);
+      __builtin_memcpy (s.str, buf, (size_t) tail);
+      __builtin_memset (s.str + tail, '0', (size_t) zeros);
+      __builtin_memcpy (s.str + tail + zeros, buf + tail, (size_t) (i - tail));
+      return pad ((const char *) s.str, len, sign_len, width, flags);
     }
   return pad (buf, i, sign_len, width, flags);
 }
@@ -1144,7 +1191,8 @@ __v_float_sci (double f, v_int n_digit, int is_f32)
   double max = is_f32 ? 3.4028234663852886e+38 : 1.7976931348623157e+308;
   if (f > max || f < -max)
     return __v_string_from_cstr (f > 0 ? "+inf" : "-inf");
-  v_int want = n_digit < 1 ? 1 : n_digit + 1;
+  /* No double has more digits than this.  */
+  v_int want = n_digit < 1 ? 1 : n_digit > 1100 ? 1101 : n_digit + 1;
   double min_normal = is_f32 ? 1.1754943508222875e-38
 			     : 2.2250738585072014e-308;
   bool subnormal = f > -min_normal && f < min_normal;
