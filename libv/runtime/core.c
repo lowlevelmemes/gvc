@@ -137,7 +137,30 @@ __v_memdup (const void *p, v_int size)
 
 void __v_gc_add_roots (void *lo, void *hi) __attribute__ ((weak));
 
+/* A signal handler that makes a closure runs after the closure that the
+   thread that it interrupts is making.  */
+
+void __v_hold_signals (void) __attribute__ ((weak));
+void __v_release_signals (void) __attribute__ ((weak));
+
 static volatile int exec_lock;
+
+static void
+lock_exec (void)
+{
+  if (__v_hold_signals)
+    __v_hold_signals ();
+  while (__atomic_exchange_n (&exec_lock, 1, __ATOMIC_ACQUIRE))
+    ;
+}
+
+static void
+unlock_exec (void)
+{
+  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+  if (__v_release_signals)
+    __v_release_signals ();
+}
 
 #ifdef V_CLOSURE_THUNKS
 
@@ -200,8 +223,7 @@ fill_thunks (uint8_t *code)
 void *
 __v_closure_new (void *fn, void *env)
 {
-  while (__atomic_exchange_n (&exec_lock, 1, __ATOMIC_ACQUIRE))
-    ;
+  lock_exec ();
   if (thunk_next == thunk_end)
     {
       const char *err = NULL;
@@ -232,7 +254,7 @@ __v_closure_new (void *fn, void *env)
       if (err)
 	{
 	  thunk_next = thunk_end = NULL;
-	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  unlock_exec ();
 	  __v_panic_cstr (err);
 	}
     }
@@ -241,7 +263,7 @@ __v_closure_new (void *fn, void *env)
   void **slot = (void **) (t - CLOSURE_AREA);
   slot[0] = fn;
   slot[1] = env;
-  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+  unlock_exec ();
   return t;
 }
 
@@ -256,8 +278,7 @@ void *
 __v_closure_alloc (v_int size)
 {
   size_t sz = ((size_t) size + 63) & ~(size_t) 63;
-  while (__atomic_exchange_n (&exec_lock, 1, __ATOMIC_ACQUIRE))
-    ;
+  lock_exec ();
   if (exec_left < sz)
     {
       size_t chunk = 64 * 1024;
@@ -266,7 +287,7 @@ __v_closure_alloc (v_int size)
 #ifdef LIBV_CORE
       if (!__v_glue_alloc_exec)
 	{
-	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  unlock_exec ();
 	  __v_panic_cstr ("closures need the __v_glue_alloc_exec glue "
 			  "function");
 	}
@@ -274,7 +295,7 @@ __v_closure_alloc (v_int size)
       exec_chunk = (uint8_t *) __v_glue_alloc_exec (chunk);
       if (!exec_chunk)
 	{
-	  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+	  unlock_exec ();
 	  __v_panic_cstr ("cannot allocate executable memory for a closure");
 	}
       exec_left = chunk;
@@ -284,7 +305,7 @@ __v_closure_alloc (v_int size)
   void *p = exec_chunk;
   exec_chunk += sz;
   exec_left -= sz;
-  __atomic_store_n (&exec_lock, 0, __ATOMIC_RELEASE);
+  unlock_exec ();
   return p;
 }
 

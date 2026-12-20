@@ -1234,12 +1234,22 @@ __v_os_msync (void *addr, uint64_t len)
 
 static void *signal_handlers[65];
 
+void
+__v_run_signal_handler (int sig)
+{
+  void (*h) (v_int) = (void (*) (v_int)) signal_handlers[sig];
+  if (h && (void *) h != (void *) SIG_DFL && (void *) h != (void *) SIG_IGN)
+    h ((v_int) sig);
+}
+
 static void
 signal_trampoline (int sig)
 {
-  void (*h) (v_int) = (void (*) (v_int)) signal_handlers[sig];
-  if (h)
-    h ((v_int) sig);
+  /* One that the thread itself causes would come again and again.  */
+  bool fault = sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE
+	       || sig == SIGILL || sig == SIGTRAP || sig == SIGABRT;
+  if (fault || !__v_glue_signal_later (sig))
+    __v_run_signal_handler (sig);
 }
 
 #if defined(__linux__)

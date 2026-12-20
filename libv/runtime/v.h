@@ -121,6 +121,10 @@ typedef struct v_typeinfo
 void *__v_alloc (v_int size);
 void *__v_alloc_noscan (v_int size);
 v_int __v_size (v_int n, v_int size);
+bool __v_glue_signal_later (int sig);
+void __v_hold_signals (void);
+void __v_release_signals (void);
+void __v_run_signal_handler (int sig);
 void *__v_realloc (void *p, v_int old_size, v_int size);
 void __v_free (void *p);
 void *__v_memdup (const void *p, v_int size);

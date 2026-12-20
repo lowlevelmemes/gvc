@@ -38,6 +38,85 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 /* 0: use the garbage collector, 1: plain malloc.  */
 static int use_gc;
 
+/* A handler of V code may allocate, also when the signal interrupts an
+   allocation of its thread, of which the lists are then halfway changed.  The
+   handlers of such signals run once that is done.  */
+
+static __thread volatile int allocating;
+static __thread volatile uint64_t late_signals;
+
+/* Whether the handler of SIG, which has just interrupted the calling thread,
+   has to wait: it is then called after the allocation.  */
+
+bool
+__v_glue_signal_later (int sig)
+{
+  if (!allocating || sig <= 0 || sig > 64)
+    return false;
+  late_signals |= (uint64_t) 1 << (sig - 1);
+  return true;
+}
+
+/* As the system has it, the handler of a signal is not interrupted by the same
+   signal, which comes after it.  One that started between the end of an
+   allocation and this function leaves the signals that waited for that to the
+   code that it interrupted.  */
+
+static void __attribute__ ((noinline))
+run_late_signals (void)
+{
+  uint64_t set, blocked = 0;
+  while ((set = __atomic_exchange_n (&late_signals, 0, __ATOMIC_RELAXED)) != 0)
+    for (int sig = 1; sig <= 64; sig++)
+      if (set & ((uint64_t) 1 << (sig - 1)))
+	{
+	  sigset_t own, old;
+	  sigemptyset (&own);
+	  sigaddset (&own, sig);
+	  pthread_sigmask (SIG_BLOCK, &own, &old);
+	  if (sigismember (&old, sig) == 1)
+	    {
+	      blocked |= (uint64_t) 1 << (sig - 1);
+	      continue;
+	    }
+	  __v_run_signal_handler (sig);
+	  pthread_sigmask (SIG_SETMASK, &old, 0);
+	}
+  if (blocked)
+    __atomic_fetch_or (&late_signals, blocked, __ATOMIC_RELAXED);
+}
+
+static inline void
+begin_alloc (void)
+{
+  allocating++;
+  __atomic_signal_fence (__ATOMIC_SEQ_CST);
+}
+
+static inline void
+end_alloc (void)
+{
+  __atomic_signal_fence (__ATOMIC_SEQ_CST);
+  allocating--;
+  __atomic_signal_fence (__ATOMIC_SEQ_CST);
+  if (__builtin_expect (late_signals != 0, 0) && !allocating)
+    run_late_signals ();
+}
+
+/* The same for other code that a handler must not find half done.  */
+
+void
+__v_hold_signals (void)
+{
+  begin_alloc ();
+}
+
+void
+__v_release_signals (void)
+{
+  end_alloc ();
+}
+
 static void no_gc_warnings (char *msg, uintptr_t arg);
 
 void
@@ -251,8 +330,8 @@ __v_gc_memory_use (void)
   return 0;
 }
 
-void *
-__v_glue_alloc (size_t size, int noscan)
+static inline void *
+alloc (size_t size, int noscan)
 {
 #ifdef LIBV_WITH_GC
   if (use_gc)
@@ -272,27 +351,41 @@ __v_glue_alloc (size_t size, int noscan)
 }
 
 void *
+__v_glue_alloc (size_t size, int noscan)
+{
+  begin_alloc ();
+  void *p = alloc (size, noscan);
+  end_alloc ();
+  return p;
+}
+
+void *
 __v_glue_realloc (void *p, size_t old_size, size_t new_size)
 {
+  void *q;
   (void) old_size;
+  begin_alloc ();
 #ifdef LIBV_WITH_GC
   if (use_gc)
-    return GC_REALLOC (p, new_size);
+    q = GC_REALLOC (p, new_size);
+  else
 #endif
-  return realloc (p, new_size);
+    q = realloc (p, new_size);
+  end_alloc ();
+  return q;
 }
 
 void
 __v_glue_free (void *p)
 {
+  begin_alloc ();
 #ifdef LIBV_WITH_GC
   if (use_gc)
-    {
-      GC_FREE (p);
-      return;
-    }
+    GC_FREE (p);
+  else
 #endif
-  free (p);
+    free (p);
+  end_alloc ();
 }
 
 void
