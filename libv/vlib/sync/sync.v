@@ -264,11 +264,14 @@ pub fn new_once() &Once {
 pub fn (mut o Once) do(f fn ()) {
 	if C.atomic_load_u32(&o.count) < 1 {
 		o.m.lock()
+		// A function that panics ran, too.
+		defer {
+			C.atomic_store_u32(&o.count, 1)
+			o.m.unlock()
+		}
 		if o.count < 1 {
 			f()
-			C.atomic_store_u32(&o.count, 1)
 		}
-		o.m.unlock()
 	}
 }
 
@@ -276,10 +279,13 @@ pub fn (mut o Once) do(f fn ()) {
 pub fn (mut o Once) do_with_param(f fn (voidptr), param voidptr) {
 	if C.atomic_load_u32(&o.count) < 1 {
 		o.m.lock()
+		// A function that panics ran, too.
+		defer {
+			C.atomic_store_u32(&o.count, 1)
+			o.m.unlock()
+		}
 		if o.count < 1 {
 			f(param)
-			C.atomic_store_u32(&o.count, 1)
 		}
-		o.m.unlock()
 	}
 }

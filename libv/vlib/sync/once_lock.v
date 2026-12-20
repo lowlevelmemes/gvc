@@ -102,11 +102,16 @@ pub fn new_many_times(times u64) &ManyTimes {
 pub fn (mut m ManyTimes) do(f fn ()) {
 	if C.atomic_load_u64(&m.count) < m.times {
 		m.m.lock()
-		if m.count < m.times {
-			f()
-			C.atomic_store_u64(&m.count, m.count + 1)
+		defer {
+			m.m.unlock()
 		}
-		m.m.unlock()
+		if m.count < m.times {
+			// A function that panics ran, too.
+			defer {
+				C.atomic_store_u64(&m.count, m.count + 1)
+			}
+			f()
+		}
 	}
 }
 

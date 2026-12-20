@@ -147,9 +147,13 @@ fn (m &ConcurrentMap[K, V]) shard(key K) &ConcurrentShard[K, V] {
 	return m.shards[h % concurrent_map_shards]
 }
 
+// The shards are separate storage that each has a lock, which methods of an
+// immutable reference to the map change: as V's documentation has it for such
+// container lookups, in `unsafe` code.
+
 // store sets the value of `key`.
 pub fn (m &ConcurrentMap[K, V]) store(key K, value V) {
-	mut s := m.shard(key)
+	mut s := unsafe { m.shard(key) }
 	s.mutex.lock()
 	defer {
 		s.mutex.unlock()
@@ -159,7 +163,7 @@ pub fn (m &ConcurrentMap[K, V]) store(key K, value V) {
 
 // load returns the value of `key`, or none.
 pub fn (m &ConcurrentMap[K, V]) load(key K) ?V {
-	mut s := m.shard(key)
+	mut s := unsafe { m.shard(key) }
 	s.mutex.lock()
 	defer {
 		s.mutex.unlock()
@@ -170,7 +174,7 @@ pub fn (m &ConcurrentMap[K, V]) load(key K) ?V {
 // load_or_store returns the value of `key` and true if the map has the
 // key, and otherwise stores `value` and returns it and false.
 pub fn (m &ConcurrentMap[K, V]) load_or_store(key K, value V) (V, bool) {
-	mut s := m.shard(key)
+	mut s := unsafe { m.shard(key) }
 	s.mutex.lock()
 	defer {
 		s.mutex.unlock()
@@ -184,7 +188,7 @@ pub fn (m &ConcurrentMap[K, V]) load_or_store(key K, value V) (V, bool) {
 
 // delete removes `key`.
 pub fn (m &ConcurrentMap[K, V]) delete(key K) {
-	mut s := m.shard(key)
+	mut s := unsafe { m.shard(key) }
 	s.mutex.lock()
 	defer {
 		s.mutex.unlock()
