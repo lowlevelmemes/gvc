@@ -108,6 +108,9 @@ Value
 map_lvalue (FnCtx &fc, Value m, Value key, location_t loc)
 {
   VType *t = unalias (m.type);
+  /* The values are as mutable as the map, or may change where nothing else
+     has it.  */
+  bool is_mut = m.is_mut || !m.lvalue;
   tree kp = map_key_ptr (fc, key, t->elem);
   /* A missing key gets a value of zeros, as with the official compiler, for
      `m[k].n = 5' say, but in safe code none that holds a null reference.  */
@@ -128,7 +131,7 @@ map_lvalue (FnCtx &fc, Value m, Value key, location_t loc)
 		      build_empty_stmt (loc)));
       Value r (build_simple_mem_ref (q), t->elem2);
       r.lvalue = true;
-      r.is_mut = true;
+      r.is_mut = is_mut;
       return r;
     }
   tree mp = addr_of (fc, m);
@@ -143,7 +146,7 @@ map_lvalue (FnCtx &fc, Value m, Value key, location_t loc)
   Value r (build_simple_mem_ref (fold_convert (build_pointer_type (vgt), p)),
 	   t->elem2);
   r.lvalue = true;
-  r.is_mut = true;
+  r.is_mut = is_mut;
   return r;
 }
 

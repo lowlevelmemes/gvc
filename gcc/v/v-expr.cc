@@ -5970,7 +5970,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 					    build_fold_addr_expr (own)))));
 	    Value r (build_simple_mem_ref (q), t->elem2);
 	    r.lvalue = true;
-	    r.is_mut = true;
+	    r.is_mut = base.is_mut || !base.lvalue;
 	    return r;
 	  }
 	if (want_lvalue)
@@ -6321,6 +6321,10 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
       VType *bt_ = unalias (base.type);
       if (bt_->kind == TK_MAP)
 	{
+	  Value place = base;
+	  place.is_mut = base.is_mut || !base.lvalue;
+	  if (!writable_ok (fc, place, lhs, loc, T_ASSIGN))
+	    return error_value ();
 	  Value key = lower_expr (fc, lhs->b, bt_->elem);
 	  key = convert_to (fc, key, bt_->elem, lhs->b->loc);
 	  Value val = convert_to (fc, rhs, bt_->elem2, loc, "assignment");
