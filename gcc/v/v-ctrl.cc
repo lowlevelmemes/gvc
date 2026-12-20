@@ -4905,6 +4905,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   std::map<std::string, Expr *> named;
   std::map<std::string, std::vector<std::pair<std::string, Expr *> > >
     promoted;
+  /* As with the official compiler, the fields that the literal gives are
+     evaluated first, in its order, then those that it gives a part of by
+     the names that they promote, then the others that have a default value,
+     and then the rest.  */
+  std::vector<std::string> given, given_parts;
   if (e->positional)
     {
       size_t k = 0;
@@ -4912,6 +4917,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	{
 	  if (k >= e->args.size ())
 	    break;
+	  given.push_back (f.name);
 	  named[f.name] = e->args[k++];
 	}
       if (k < e->args.size ())
@@ -4936,6 +4942,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  }
 	if (direct)
 	  {
+	    given.push_back (n);
 	    named[n] = e->args[i];
 	    continue;
 	  }
@@ -4968,6 +4975,7 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	      };
 	      if (has (et))
 		{
+		  given_parts.push_back (f.name);
 		  promoted[f.name].push_back (std::make_pair (n, e->args[i]));
 		  found = true;
 		  break;
@@ -5001,16 +5009,44 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	  if (!b.ok ())
 	    return error_value ();
 	}
-      base = save_to_tmp (fc, b.t);
+      /* The base is read before the fields that the literal gives, which
+	 may change it.  */
+      bool changes = false;
+      for (Expr *x : e->args)
+	changes |= may_change_state (x);
+      base = changes ? read_now (fc, b.t) : save_to_tmp (fc, b.t);
     }
   vec<constructor_elt, va_gc> *ce = NULL;
   bool bad = false;
   bool union_default = false;
+  std::vector<size_t> order;
+  {
+    std::set<size_t> placed;
+    auto place = [&] (size_t k) {
+      if (placed.insert (k).second)
+	order.push_back (k);
+    };
+    auto &fields = u->st->fields;
+    if (!u->st->is_union)
+      {
+	for (auto *names : { &given, &given_parts })
+	  for (auto &n : *names)
+	    for (size_t k = 0; k < fields.size (); k++)
+	      if (fields[k].name == n)
+		place (k);
+	for (size_t k = 0; k < fields.size (); k++)
+	  if (fields[k].def)
+	    place (k);
+      }
+    for (size_t k = 0; k < fields.size (); k++)
+      place (k);
+  }
   /* The members of a union that get their default values after the ones
      that the literal gives.  */
   vec<constructor_elt, va_gc> *late = NULL;
-  for (auto &f : u->st->fields)
+  for (size_t field_number : order)
     {
+      auto &f = u->st->fields[field_number];
       Value v;
       bool late_member = false;
       auto it = named.find (f.name);
@@ -5280,10 +5316,16 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 	}
       if (!v.t)
 	continue;
-      /* As with the official compiler, the fields are evaluated in
-	 order.  */
       if (TREE_SIDE_EFFECTS (v.t) && !fc.discard)
 	v.t = save_to_tmp (fc, v.t);
+      /* What a later field of the literal may change is read now.  */
+      else if (it != named.end ())
+	for (size_t k = 0; k < e->args.size (); k++)
+	  if (e->args[k] == it->second && later_changes (e->args, k))
+	    {
+	      v.t = read_now (fc, v.t);
+	      break;
+	    }
       if (late_member)
 	{
 	  CONSTRUCTOR_APPEND_ELT (late, f.field, v.t);
@@ -5293,6 +5335,18 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (bad)
     return error_value ();
+  /* A constructor has its fields in the order of their declaration.  */
+  if (ce && !u->st->is_union)
+    {
+      std::map<tree, size_t> number;
+      for (size_t k = 0; k < u->st->fields.size (); k++)
+	number[u->st->fields[k].field] = k;
+      std::stable_sort (ce->address (), ce->address () + ce->length (),
+			[&] (const constructor_elt &a, const constructor_elt &b)
+			{
+			  return number[a.index] < number[b.index];
+			});
+    }
   /* An initialized object keeps the last one alone.  */
   if (late && fc.in_init)
     {
