@@ -2959,13 +2959,19 @@ lower_select (FnCtx &fc, Expr *e, bool is_stmt)
 	    return error_value ();
 	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (info.buf), info.buf, v.t));
 	}
+      /* 2 is a pop of values whose zero value is null, which a closed
+	 channel does not give in safe code.  */
+      std::string null_field;
+      int op_kind = info.is_push ? 1
+		    : !flag_v_issue_compatible && fc.unsafe_depth == 0
+		      && null_in_zero (info.et, &null_field, true) ? 2 : 0;
       fc.add (build2 (MODIFY_EXPR, ptr_type_node,
 		      build4 (ARRAY_REF, ptr_type_node, arr_p, size_int (i),
 			      NULL_TREE, NULL_TREE), ch.t));
       fc.add (build2 (MODIFY_EXPR, integer_type_node,
 		      build4 (ARRAY_REF, integer_type_node, arr_i,
 			      size_int (i), NULL_TREE, NULL_TREE),
-		      build_int_cst (integer_type_node, info.is_push)));
+		      build_int_cst (integer_type_node, op_kind)));
       fc.add (build2 (MODIFY_EXPR, ptr_type_node,
 		      build4 (ARRAY_REF, ptr_type_node, arr_d, size_int (i),
 			      NULL_TREE, NULL_TREE),

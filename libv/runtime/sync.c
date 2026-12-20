@@ -253,8 +253,15 @@ __v_iface_is (const v_iface *src, const v_typeinfo *target)
 typedef struct v_thread
 {
   void *handle;
-  bool joined;
+  int state;		/* THREAD_*.  */
 } v_thread;
+
+enum
+{
+  THREAD_RUNNING = 0,
+  THREAD_JOINING = 1,
+  THREAD_JOINED = 2
+};
 
 void *
 __v_thread_spawn (void (*fn) (void *), void *ctx)
@@ -303,10 +310,18 @@ __v_thread_join (void *th)
   /* As the official compiler, a handle of no thread is an error.  */
   if (!t)
     __v_panic_cstr ("unable to join thread");
-  if (t->joined)
-    return;
-  g_thread_join (t->handle);
-  t->joined = true;
+  /* Of the threads that wait for it, one joins it, as the system allows
+     it once, and the others wait for that one.  */
+  int state = THREAD_RUNNING;
+  if (__atomic_compare_exchange_n (&t->state, &state, THREAD_JOINING, false,
+				   __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
+    {
+      g_thread_join (t->handle);
+      __atomic_store_n (&t->state, THREAD_JOINED, __ATOMIC_RELEASE);
+      return;
+    }
+  while (__atomic_load_n (&t->state, __ATOMIC_ACQUIRE) != THREAD_JOINED)
+    __v_thread_yield ();
 }
 
 /* An identifier of the calling thread: the glue's, or 1 in a program
@@ -519,9 +534,20 @@ __v_chan_new (v_int esize, v_int cap)
   v_chan *c = (v_chan *) __v_alloc (sizeof (v_chan));
   c->esize = esize;
   c->cap = cap < 0 ? 0 : cap;
-  c->buf = (uint8_t *) __v_alloc ((c->cap ? c->cap : 1) * (esize ? esize
-							  : 1));
+  c->buf = (uint8_t *) __v_alloc (__v_size (c->cap ? c->cap : 1,
+					    esize ? esize : 1));
   return c;
+}
+
+/* The channel P, which is null where the zero value of its type is: that of
+   a key that a map does not have, say.  */
+
+static v_chan *
+chan_of (void *p)
+{
+  if (V_UNLIKELY (!p))
+    __v_panic_cstr ("use of a channel that was not made with chan T{}");
+  return (v_chan *) p;
 }
 
 static v_int
@@ -572,7 +598,7 @@ do_pop (v_chan *c, void *out)
 int
 __v_chan_push (void *p, const void *elem)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   g_mutex_lock (chan_mtx);
   while (!c->closed && !can_push (c))
     g_cond_wait (chan_cond, chan_mtx);
@@ -597,7 +623,7 @@ __v_chan_push (void *p, const void *elem)
 int
 __v_chan_pop (void *p, void *out)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   g_mutex_lock (chan_mtx);
   if (c->count == 0 && !c->closed)
     {
@@ -622,7 +648,7 @@ __v_chan_pop (void *p, void *out)
 int
 __v_chan_try_push (void *p, const void *elem)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   int r;
   g_mutex_lock (chan_mtx);
   if (c->closed)
@@ -642,7 +668,7 @@ __v_chan_try_push (void *p, const void *elem)
 int
 __v_chan_try_pop (void *p, void *out)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   int r;
   g_mutex_lock (chan_mtx);
   if (c->count > 0)
@@ -657,10 +683,20 @@ __v_chan_try_pop (void *p, void *out)
   return r;
 }
 
+/* A receive without `or {}' from a closed channel of references, functions or
+   interfaces, or of what holds them, would give null ones.  */
+
+void
+__v_chan_closed_ref (void)
+{
+  __v_panic_cstr ("receive from a closed channel, whose values have "
+		  "references: handle it with or {}");
+}
+
 void
 __v_chan_close (void *p)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   g_mutex_lock (chan_mtx);
   c->closed = true;
   g_cond_broadcast (chan_cond);
@@ -673,7 +709,7 @@ __v_chan_close (void *p)
 void
 __v_chan_close_err (void *p, const void *err, v_int size)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   void *copy = __v_alloc (size);
   __builtin_memcpy (copy, err, (size_t) size);
   g_mutex_lock (chan_mtx);
@@ -688,7 +724,7 @@ __v_chan_close_err (void *p, const void *err, v_int size)
 void *
 __v_chan_err (void *p)
 {
-  v_chan *c = (v_chan *) p;
+  v_chan *c = chan_of (p);
   g_mutex_lock (chan_mtx);
   void *e = c->close_err;
   g_mutex_unlock (chan_mtx);
@@ -735,6 +771,10 @@ __v_chan_closed (void *p)
      SELECT_SKIP    (select with else, or a negative timeout) A closed
 		    channel counts as closed, even with values left.
 
+   A pop whose IS_PUSH is SELECT_POP_REF is of values that hold references,
+   functions or interfaces, for which there is no zero value: it panics
+   where it would give one.
+
    With the global lock held, return the index of the operation done, -2
    when all channels are closed, and -1 when none is ready.  */
 
@@ -745,6 +785,13 @@ enum
   SELECT_SKIP = 2
 };
 
+enum
+{
+  SELECT_POP = 0,
+  SELECT_PUSH = 1,
+  SELECT_POP_REF = 2
+};
+
 static v_int
 select_scan (v_int n, void **chans, const int *is_push, void **ptrs,
 	     int mode)
@@ -753,7 +800,7 @@ select_scan (v_int n, void **chans, const int *is_push, void **ptrs,
   for (v_int i = 0; i < n; i++)
     {
       v_chan *c = (v_chan *) chans[i];
-      if (is_push[i])
+      if (is_push[i] == SELECT_PUSH)
 	{
 	  if (c->closed)
 	    nclosed++;
@@ -778,6 +825,11 @@ select_scan (v_int n, void **chans, const int *is_push, void **ptrs,
   if (ready_closed >= 0)
     {
       v_chan *c = (v_chan *) chans[ready_closed];
+      if (is_push[ready_closed] == SELECT_POP_REF)
+	{
+	  g_mutex_unlock (chan_mtx);
+	  __v_chan_closed_ref ();
+	}
       if (c->esize)
 	__builtin_memset (ptrs[ready_closed], 0, (size_t) c->esize);
       return ready_closed;
@@ -793,7 +845,7 @@ static void
 select_receivers (v_int n, void **chans, const int *is_push, v_int delta)
 {
   for (v_int i = 0; i < n; i++)
-    if (!is_push[i])
+    if (is_push[i] != SELECT_PUSH)
       ((v_chan *) chans[i])->receivers += delta;
 }
 
@@ -809,6 +861,8 @@ __v_chan_select_mode (v_int n, void **chans, int *is_push, void **ptrs,
 		      int64_t timeout_ns, int mode)
 {
   chan_global_init ();
+  for (v_int i = 0; i < n; i++)
+    (void) chan_of (chans[i]);
   if (timeout_ns < 0)
     {
       mode = SELECT_SKIP;

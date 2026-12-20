@@ -77,7 +77,15 @@ map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found)
   /* A missing key gives the default of the value type, as with the
      official compiler: a struct with its field defaults.  */
   tree miss;
-  if (type_has_defaults (t->elem2))
+  std::string null_field;
+  /* But in safe code a value that would hold a null reference is none.  */
+  if (!flag_v_issue_compatible && fc.unsafe_depth == 0
+      && unalias (t->elem2)->kind != TK_FN
+      && null_in_zero (t->elem2, &null_field, false))
+    miss = build_panic ("the map has no such key, and the zero value of its "
+			"values has null references: handle it with "
+			"`or {}`", loc);
+  else if (type_has_defaults (t->elem2))
     {
       fc.push_stmts ();
       Value z = default_value (fc, t->elem2, loc);
@@ -99,9 +107,30 @@ map_get (FnCtx &fc, Value m, Value key, location_t loc, bool *found)
 Value
 map_lvalue (FnCtx &fc, Value m, Value key, location_t loc)
 {
-  (void) loc;
   VType *t = unalias (m.type);
   tree kp = map_key_ptr (fc, key, t->elem);
+  /* A missing key gets a value of zeros, as with the official compiler, for
+     `m[k].n = 5' say, but in safe code none that holds a null reference.  */
+  std::string null_field;
+  if (!flag_v_issue_compatible && fc.unsafe_depth == 0
+      && null_in_zero (t->elem2, &null_field, true))
+    {
+      tree vt = build_pointer_type (gcc_type (t->elem2));
+      tree q = save_to_tmp (fc, fold_convert (vt, build_call_n
+						    (rt ("__v_map_get"), 2,
+						     m.t, kp)));
+      fc.add (build3 (COND_EXPR, void_type_node,
+		      build2 (EQ_EXPR, boolean_type_node, q,
+			      build_zero_cst (vt)),
+		      build_panic ("the map has no such key, and the zero "
+				   "value of its values has null references: "
+				   "set the whole value first", loc),
+		      build_empty_stmt (loc)));
+      Value r (build_simple_mem_ref (q), t->elem2);
+      r.lvalue = true;
+      r.is_mut = true;
+      return r;
+    }
   tree mp = addr_of (fc, m);
   tree p = build_call_n (rt ("__v_map_get_or_insert"), 5,
 			 fold_convert (build_pointer_type (ptr_type_node), mp),
@@ -3005,6 +3034,13 @@ call_fn_value (FnCtx &fc, Value fv, std::vector<Expr *> &args,
   tree f = save_to_tmp (fc, fv.t);
   if (!lower_args (fc, &tmp, args, loc, av))
     return error_value ();
+  if (!literal && !flag_v_issue_compatible && fc.unsafe_depth == 0
+      && TREE_CODE (tree_strip_nop_conversions (f)) != ADDR_EXPR)
+    fc.add (build3 (COND_EXPR, void_type_node,
+		    build2 (EQ_EXPR, boolean_type_node, f,
+			    build_zero_cst (TREE_TYPE (f))),
+		    build_panic ("call of a null function value", loc),
+		    build_empty_stmt (loc)));
   tree call = build_call_vec_v (f, av);
   SET_EXPR_LOCATION (call, loc);
   return Value (call, ft->ret);
@@ -4477,9 +4513,14 @@ thread_wait (FnCtx &fc, tree handle, VType *rt_, location_t loc,
 			build3 (COMPONENT_REF, TREE_TYPE (f_res),
 				build_simple_mem_ref (h), f_res, NULL_TREE)));
       tree some = fc.pop_stmts ();
-      tree none = res ? build2 (MODIFY_EXPR, TREE_TYPE (res), res,
-				zero_val (rt_).t)
-		      : build_empty_stmt (loc);
+      std::string null_field;
+      tree none = res && !flag_v_issue_compatible && fc.unsafe_depth == 0
+		  && null_in_zero (rt_, &null_field, true)
+		  ? build_panic ("wait() of a thread that was not started",
+				 loc)
+		  : res ? build2 (MODIFY_EXPR, TREE_TYPE (res), res,
+				  zero_val (rt_).t)
+		  : build_empty_stmt (loc);
       fc.add (build3 (COND_EXPR, void_type_node,
 		      build2 (EQ_EXPR, boolean_type_node, h,
 			      null_pointer_node),

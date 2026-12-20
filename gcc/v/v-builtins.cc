@@ -210,6 +210,7 @@ static const RtDecl rt_table[] = {
   { "__v_chan_len", "I:P" },
   { "__v_chan_cap", "I:P" },
   { "__v_chan_closed", "B:P" },
+  { "__v_chan_closed_ref", "!V:" },
   { "__v_chan_select_mode", "I:IPPPLi" },
   /* Arithmetic.  */
   { "__v_ipow", "L:LL" },

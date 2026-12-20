@@ -1,0 +1,3 @@
+push: use of a channel that was not made with chan T{}
+pop: use of a channel that was not made with chan T{}
+close: use of a channel that was not made with chan T{}

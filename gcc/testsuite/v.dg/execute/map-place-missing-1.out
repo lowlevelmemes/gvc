@@ -1,0 +1,9 @@
+mut argument: the map has no such key, and the zero value of its values has null references: set the whole value first
+method: the map has no such key, and the zero value of its values has null references: set the whole value first
+field: the map has no such key, and the zero value of its values has null references: set the whole value first
+7
+7
+3
+whole value: no panic
+1 {'q': [4]} {'x': 3}
+without references: no panic

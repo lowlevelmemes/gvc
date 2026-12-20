@@ -1,0 +1,15 @@
+map of structs: the map has no such key, and the zero value of its values has null references: handle it with `or {}`
+map of sums: the map has no such key, and the zero value of its values has null references: handle it with `or {}`
+3
+3
+present key: no panic
+Plain(0)
+map of plain sums: no panic
+closed channel: receive from a closed channel, whose values have references: handle it with or {}
+4
+closed channel with or: no panic
+0
+closed channel of numbers: no panic
+select: receive from a closed channel, whose values have references: handle it with or {}
+function of a map: call of a null function value
+threads: wait() of a thread that was not started

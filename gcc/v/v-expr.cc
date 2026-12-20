@@ -8940,8 +8940,19 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	if (z.ok () && z.t)
 	  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (out), out, z.t));
 	v_mark_addressable (out);
-	fc.add (build_call_n (rt ("__v_chan_pop"), 2, ch.t,
-			      build_fold_addr_expr (out)));
+	tree pop = build_call_n (rt ("__v_chan_pop"), 2, ch.t,
+				 build_fold_addr_expr (out));
+	/* A closed channel gives the zero value, as with the official
+	   compiler, but in safe code none that is null.  */
+	std::string null_field;
+	if (!flag_v_issue_compatible && fc.unsafe_depth == 0
+	    && null_in_zero (ct->elem, &null_field, true))
+	  pop = build3 (COND_EXPR, void_type_node,
+			build2 (NE_EXPR, boolean_type_node, pop,
+				integer_zero_node),
+			build_call_n (rt ("__v_chan_closed_ref"), 0),
+			build_empty_stmt (e->loc));
+	fc.add (pop);
 	return Value (out, ct->elem);
       }
     default:
