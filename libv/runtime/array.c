@@ -28,7 +28,8 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
    initialized array header is a valid empty array.  The flags are the
    bits of the builtin module's ArrayFlags, as in the official one:
    F_NOSLICES arrays, which no slice shares, free their storage when they
-   grow, F_NOGROW arrays never grow, F_NOFREE ones keep their elements
+   grow if issue-compatible, F_NOGROW arrays never grow, F_NOFREE ones keep
+   their elements
    when they are freed, F_NOSCAN marks elements that contain no pointers,
    and F_SLICE slices, whose elements belong to the array that they were
    taken from until they grow.  OFFSET is the number of bytes before DATA
@@ -125,8 +126,10 @@ __v_array_ensure_cap (v_array *a, v_int cap, v_int esize)
       if (a->len > 0)
 	__builtin_memcpy (nd, a->data, (size_t) (a->len * esize));
       /* As with the official compiler, an array that no slice shares
-	 frees its old storage.  */
-      if (a->data && (a->flags & F_NOSLICES) && !(a->flags & F_SLICE))
+	 frees its old storage, which a copy of the array, or of what holds it,
+	 may still use.  */
+      if (a->data && (a->flags & F_NOSLICES) && !(a->flags & F_SLICE)
+	  && __v_issue_compatible ())
 	__v_free ((uint8_t *) a->data - a->offset);
     }
   a->data = nd;

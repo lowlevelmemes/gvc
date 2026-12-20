@@ -11,7 +11,7 @@ pub type Builder = []u8
 // new_builder returns a new Builder with room for `initial_size` bytes.
 pub fn new_builder(initial_size int) Builder {
 	mut res := Builder([]u8{cap: initial_size})
-	// No slice shares its storage, which it frees when it grows.
+	// As the official module has it, no slice shares its storage.
 	unsafe { res.flags.set(.noslices) }
 	return res
 }
