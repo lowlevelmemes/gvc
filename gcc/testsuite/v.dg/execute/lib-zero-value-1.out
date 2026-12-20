@@ -1,0 +1,32 @@
+0 true
+os.CommandArgs.close: the command was not started
+os.CommandArgs: no panic
+time.Ticker: lock of an object that was not initialized
+time.Timer: lock of an object that was not initialized
+1e+03
+3e-01
+1e+03
+3e-01
+1e+03
+3e-01
+1e+03
+3e-01
+1.2e+03
+2.5e-01
+1.235e+03
+2.5e-01
+1.2345678e+03
+2.5e-01
+1e+03
+0
+0
+1
+3
+4
+2147483647
+2147483648
+3037000498
+3037000499
++inf
+true
+true

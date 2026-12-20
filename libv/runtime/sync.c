@@ -367,10 +367,21 @@ __v_mutex_new (void)
   return m;
 }
 
+/* The lock P, of an object that its new_ function made: the zero value of
+   its type has none.  */
+
+static v_rwmutex *
+rwmutex_of (void *p)
+{
+  if (!p)
+    __v_panic_cstr ("lock of an object that was not initialized");
+  return (v_rwmutex *) p;
+}
+
 void
 __v_mutex_lock (void *p)
 {
-  v_rwmutex *m = (v_rwmutex *) p;
+  v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
   while (m->writer || m->readers)
     g_cond_wait (m->cond, m->mtx);
@@ -381,7 +392,7 @@ __v_mutex_lock (void *p)
 void
 __v_mutex_unlock (void *p)
 {
-  v_rwmutex *m = (v_rwmutex *) p;
+  v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
   m->writer = 0;
   g_cond_broadcast (m->cond);
@@ -391,7 +402,7 @@ __v_mutex_unlock (void *p)
 void
 __v_mutex_rlock (void *p)
 {
-  v_rwmutex *m = (v_rwmutex *) p;
+  v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
   while (m->writer)
     g_cond_wait (m->cond, m->mtx);

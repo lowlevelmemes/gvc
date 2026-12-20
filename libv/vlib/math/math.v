@@ -498,6 +498,12 @@ pub fn mix(start f64, end f64, t f64) f64 {
 
 // log_factorial returns log(n!).
 pub fn log_factorial(n f64) f64 {
+	if n < 0 {
+		return -max_f64
+	}
+	if n > 170 || n != floor(n) {
+		return log_gamma(n + 1)
+	}
 	mut r := 0.0
 	mut i := 2.0
 	for i <= n {

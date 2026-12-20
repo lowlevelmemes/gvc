@@ -145,6 +145,12 @@ pub fn sqrti(a i64) i64 {
 	mut q := i64(1)
 	mut r := i64(0)
 	for q <= x {
+		if q > max_i64 >> 2 {
+			// The next power of 4 does not fit: take the first step here.
+			x -= q
+			r = q
+			break
+		}
 		q <<= 2
 	}
 	for q > 1 {

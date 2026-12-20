@@ -46,6 +46,9 @@ pub fn new_task_group[T]() &TaskGroup[T] {
 
 // spawn starts `task` in a new thread of the group.
 pub fn (mut g TaskGroup[T]) spawn(task fn () !T) ! {
+	if isnil(g.flag) {
+		return error('task group: not made by new_task_group')
+	}
 	if g.waited {
 		return error('task group: spawn after wait')
 	}
@@ -55,7 +58,9 @@ pub fn (mut g TaskGroup[T]) spawn(task fn () !T) ! {
 // cancel asks the tasks of the group to stop; they observe it through
 // their TaskContext.
 pub fn (mut g TaskGroup[T]) cancel() {
-	C.atomic_store_u32(&g.flag.v, 1)
+	if !isnil(g.flag) {
+		C.atomic_store_u32(&g.flag.v, 1)
+	}
 }
 
 // context returns the TaskContext of the group.
