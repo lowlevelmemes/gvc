@@ -4445,6 +4445,53 @@ changes_place_p (FnCtx &fc, Stmt *s)
   return t && unalias (t)->kind == TK_ARRAY;
 }
 
+/* Report the statement E, whose value V nothing uses, as the official
+   compiler does: where it can only be a mistake.  Literals are warned of.  */
+
+static bool
+refuse_unused_value (FnCtx &fc, Expr *e, const Value &v)
+{
+  Expr *x = strip_parens (e);
+  if (fc.discard || translated_code (fc) || !fc.subst.empty () || !v.type
+      || v.type->kind == TK_VOID || v.noreturn)
+    return false;
+  switch (x->kind)
+    {
+    case E_CALL: case E_OR: case E_SPAWN: case E_DUMP: case E_IF: case E_MATCH:
+    case E_LOCK: case E_SELECT: case E_FN_LIT: case E_LAMBDA: case E_UNSAFE:
+    case E_INT: case E_FLOAT: case E_STRING: case E_CHAR: case E_BOOL:
+      return false;
+    case E_POSTFIX:
+      return false;
+    case E_TUPLE:
+      {
+	/* The last part of a loop.  */
+	bool changes = true;
+	for (Expr *p : x->args)
+	  changes &= strip_parens (p)->kind == E_POSTFIX;
+	if (changes)
+	  return false;
+	break;
+      }
+    case E_PREFIX:
+      if (x->op == T_ARROW && !fc.loops.empty ())
+	return false;
+      break;
+    case E_INFIX:
+      if (x->op == T_ARROW || x->op == T_SHL || x->op == T_SHR
+	  || x->op == T_USHR)
+	return false;
+      break;
+    case E_IDENT:
+      error_at (x->loc, "%qs evaluated but not used", x->name.c_str ());
+      return true;
+    default:
+      break;
+    }
+  error_at (x->loc, "expression evaluated but not used");
+  return true;
+}
+
 /* Whether X has a block that gives its value.  */
 
 static bool
@@ -6503,7 +6550,8 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	if (v.t && v.t != error_mark_node)
 	  {
 	    tree t = v.t;
-	    if (TREE_CODE (t) != CALL_EXPR && !TREE_SIDE_EFFECTS (t)
+	    if (!refuse_unused_value (fc, e, v)
+		&& TREE_CODE (t) != CALL_EXPR && !TREE_SIDE_EFFECTS (t)
 		&& v.type && v.type->kind != TK_VOID && !v.noreturn
 		&& e->kind != E_UNSAFE && e->kind != E_LOCK
 		&& e->kind != E_SELECT && e->kind != E_OR)
