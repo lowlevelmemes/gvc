@@ -1239,9 +1239,22 @@ iface_refers (const Value &v, VType *ui, location_t loc)
 {
   if (!v.lvalue || v.sum_payload || v.union_member
       || (!flag_v_issue_compatible
-	  && (v.held_in || unaligned_place_p (v.t)))
-      || !iface_has_mut_fields (ui))
+	  && (v.held_in || unaligned_place_p (v.t))))
     return false;
+  if (!iface_has_mut_fields (ui))
+    {
+      /* As with the official compiler, to a variable of a @[heap] struct; it
+	 does so to an immutable one too.  */
+      VType *u = unalias (v.type);
+      Expr *x = v.src ? strip_parens (v.src) : nullptr;
+      if (u->kind != TK_STRUCT || !u->st || !u->st->is_heap || !x
+	  || x->kind != E_IDENT || (!v.is_mut && !flag_v_issue_compatible))
+	return false;
+      tree b = v.t;
+      while (TREE_CODE (b) == COMPOUND_EXPR)
+	b = TREE_OPERAND (b, 1);
+      return TREE_CODE (b) == MEM_REF || TREE_CODE (b) == INDIRECT_REF;
+    }
   Expr *s = v.src;
   while (s && s->kind == E_PAREN)
     s = s->a;
@@ -1294,6 +1307,39 @@ iface_refers (const Value &v, VType *ui, location_t loc)
   return !((VAR_P (b) || TREE_CODE (b) == PARM_DECL
 	    || TREE_CODE (b) == RESULT_DECL)
 	   && !TREE_STATIC (b) && !DECL_EXTERNAL (b));
+}
+
+/* Whether E is `&x` of an immutable variable or a constant, or of a part of
+   one that is in its storage.  */
+
+static bool
+refers_to_immutable_p (FnCtx &fc, Expr *e)
+{
+  e = strip_parens (e);
+  if (!e || e->kind != E_PREFIX || e->op != T_AMP)
+    return false;
+  e = strip_parens (e->a);
+  while (e && e->kind == E_SELECTOR)
+    {
+      Expr *a = strip_parens (e->a);
+      if (a->kind == E_IDENT && !fc.lookup_var (a->name) && fc.file)
+	{
+	  FileScope &fs = file_scope (fc.file);
+	  auto it = fs.aliases.find (a->name);
+	  if (it != fs.aliases.end ())
+	    return find_const (it->second, e->name) != nullptr;
+	}
+      VType *t = expr_type_quiet (fc, a);
+      if (!t || unalias (t)->kind != TK_STRUCT)
+	return false;
+      e = a;
+    }
+  if (!e || e->kind != E_IDENT)
+    return false;
+  if (LocalVar *lv = fc.lookup_var (e->name))
+    return !lv->is_mut && !lv->is_mut_param && !lv->is_shared && !lv->elem_ref
+	   && !lv->captured && lv->type && unalias (lv->type)->kind != TK_PTR;
+  return fc.mod && find_const (fc.mod, e->name);
 }
 
 tree
@@ -1622,7 +1668,13 @@ to_iface (FnCtx &fc, Value v, VType *iface, location_t loc)
 	decl_t = base;
     }
   tree obj;
-  if (is_ptr)
+  /* What is immutable is as good as a copy of it, which the interface, or one
+     that is made of it, may change: the official compiler changes a variable,
+     and crashes for a constant.  */
+  if (is_ptr && !flag_v_issue_compatible && fc.unsafe_depth == 0
+      && refers_to_immutable_p (fc, v.src))
+    obj = fold_convert (ptr_type_node, heap_box (fc, deref (v)).t);
+  else if (is_ptr)
     obj = fold_convert (ptr_type_node, v.t);
   else if (iface_refers (v, ui, loc))
     obj = fold_convert (ptr_type_node, addr_of (fc, v));

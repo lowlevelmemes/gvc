@@ -29,7 +29,7 @@ fn on_item(item &Countable) {
 }
 
 fn main() {
-	stack := Stack{}
+	mut stack := Stack{}
 	action := Action{
 		actionable: &stack
 		action_fn:  on_item
