@@ -112,8 +112,7 @@ pub fn (mut b Builder) write_repeated_rune(r rune, count int) {
 // fits returns whether `n` more bytes fit in the builder without
 // allocating: in its capacity, and in storage of its own.
 fn (b &Builder) fits(n int) bool {
-	// The flags of a slice, F_SLICE of the run time.
-	return n <= b.cap - b.len && b.flags & 2 == 0
+	return n <= b.cap - b.len && !b.flags.has(.is_slice)
 }
 
 // try_write_string appends `s` and returns true if it fits in the spare

@@ -581,6 +581,23 @@ build_call_n (tree fn, int n, ...)
   return build_call_vec_v (fn, args);
 }
 
+/* Whether a value of type FROM may be taken for one of type TO, the same type
+   under another name: every other conversion is made before.  What gets here
+   otherwise was not checked, and would be read as what it is not.  */
+
+static bool
+laid_out_alike_p (tree from, tree to)
+{
+  tree a = TYPE_SIZE (from), b = TYPE_SIZE (to);
+  if (AGGREGATE_TYPE_P (from) == AGGREGATE_TYPE_P (to)
+      && (!a || !b || tree_int_cst_equal (a, b)))
+    return true;
+  if (!seen_error ())
+    error_at (input_location, "a value of another type is used as %qT here",
+	      to);
+  return false;
+}
+
 tree
 build_call_vec_v (tree fn, vec<tree, va_gc> *args)
 {
@@ -605,7 +622,11 @@ build_call_vec_v (tree fn, vec<tree, va_gc> *args)
 	  && TYPE_MAIN_VARIANT (TREE_TYPE (a)) != TYPE_MAIN_VARIANT (pt))
 	{
 	  if (AGGREGATE_TYPE_P (pt) || AGGREGATE_TYPE_P (TREE_TYPE (a)))
-	    (*args)[i] = fold_build1 (VIEW_CONVERT_EXPR, pt, a);
+	    {
+	      if (!laid_out_alike_p (TREE_TYPE (a), pt))
+		return error_mark_node;
+	      (*args)[i] = fold_build1 (VIEW_CONVERT_EXPR, pt, a);
+	    }
 	  else
 	    (*args)[i] = fold_convert (pt, a);
 	}
@@ -3877,8 +3898,12 @@ build_return (FnCtx &fc, tree val)
   if (TREE_TYPE (val) != rt_
       && TYPE_MAIN_VARIANT (TREE_TYPE (val)) != TYPE_MAIN_VARIANT (rt_))
     {
-      if (AGGREGATE_TYPE_P (rt_))
-	val = fold_build1 (VIEW_CONVERT_EXPR, rt_, val);
+      if (AGGREGATE_TYPE_P (rt_) || AGGREGATE_TYPE_P (TREE_TYPE (val)))
+	{
+	  if (!laid_out_alike_p (TREE_TYPE (val), rt_))
+	    return build_empty_stmt (input_location);
+	  val = fold_build1 (VIEW_CONVERT_EXPR, rt_, val);
+	}
       else
 	val = fold_convert (rt_, val);
     }

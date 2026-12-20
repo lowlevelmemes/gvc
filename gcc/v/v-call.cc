@@ -2292,6 +2292,22 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
       return error_mark_node;
     }
   VType *ut = unalias (r.type);
+  /* Whether a value of type T is a receiver of F.  */
+  auto fits = [&] (VType *t) {
+    if (alike_under_aliases (t, rt_) || type_has_generic (rt_))
+      return true;
+    VType *u = unalias (t), *ur = unalias (rt_);
+    /* The methods of every array.  */
+    return u->kind == TK_ARRAY
+	   && (ur == unalias (bt.array_struct)
+	       || (ur->kind == TK_ARRAY && ur->elem
+		   && unalias (ur->elem)->kind == TK_VOID));
+  };
+  auto refuse = [&] () -> tree {
+    error_at (loc, "cannot use %qs as the receiver of %qs, a method of %qs",
+	      r.type->name.c_str (), f->name.c_str (), rt_->name.c_str ());
+    return error_mark_node;
+  };
   if (f->recv_ptr)
     {
       if (ut->kind == TK_PTR && (unalias (ut->elem) == unalias (rt_)
@@ -2299,6 +2315,8 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	return fold_convert (build_pointer_type (gcc_type (rt_)), r.t);
       while (unalias (r.type)->kind == TK_PTR)
 	r = deref (r);
+      if (!fits (r.type))
+	return refuse ();
       /* As the official V compiler has it, a mut method needs a mutable
 	 receiver, which it does not require of an immutable field of a
 	 mutable struct, nor of one that a reflection loop calls, nor of what
@@ -2329,6 +2347,8 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
     }
   while (unalias (r.type)->kind == TK_PTR && unalias (rt_)->kind != TK_PTR)
     r = deref (r);
+  if (!fits (r.type))
+    return refuse ();
   tree t = r.t;
   if (TREE_TYPE (t) != gcc_type (rt_))
     {
@@ -3092,23 +3112,14 @@ call_fn (FnCtx &fc, FnInfo *f, Value *recv, std::vector<Expr *> &args,
     {
       if (!recv)
 	{
-	  /* Unbound method call: Type.method(recv, args).  */
-	  if (args.empty ())
-	    {
-	      error_at (loc, "missing receiver argument");
-	      return error_value ();
-	    }
-	  Value rv = f->recv_ptr ? lower_lvalue (fc, args[0])
-				 : lower_expr (fc, args[0], f->recv);
-	  std::vector<Expr *> rest (args.begin () + 1, args.end ());
-	  std::vector<std::string> none;
-	  tree ra = receiver_arg (fc, f, rv, loc, none);
-	  if (ra == error_mark_node)
-	    return error_value ();
-	  vec_safe_push (av, ra);
-	  if (!lower_args (fc, f, rest, loc, av))
-	    return error_value ();
-	  return finish_call (f, fndecl, av, loc);
+	  /* Type.method(recv, args): as with the official compiler, a type
+	     only gives its method as a value, which then is called.  */
+	  error_at (loc, "unknown function: %s.%s; %<%s.%s%> is a method, "
+		    "which is called on a value, or through %<f := %s.%s%>",
+		    f->recv->name.c_str (), f->name.c_str (),
+		    f->recv->name.c_str (), f->name.c_str (),
+		    f->recv->name.c_str (), f->name.c_str ());
+	  return error_value ();
 	}
       /* A mut method may replace what its receiver holds.  */
       if (f->recv_mut && call && call->a && call->a->kind == E_SELECTOR)

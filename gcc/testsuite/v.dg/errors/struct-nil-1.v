@@ -5,5 +5,5 @@ struct TS {
 
 fn main() {
 	t := TS{}
-	println(t == unsafe { nil }) // { dg-error "cannot compare 'TS' with 'nil'" }
+	println(t == unsafe { nil }) // { dg-error "cannot compare with 'nil' because 'TS' is not a pointer" }
 }

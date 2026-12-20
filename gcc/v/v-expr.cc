@@ -1778,7 +1778,12 @@ fn_types_compatible (VType *a, VType *b, bool *needs_unsafe, int *refs)
 		 || x->kind == TK_VOIDPTR;
 	};
 	if (rf->kind == TK_VOIDPTR && address (rt))
-	  return true;
+	  {
+	    /* One that changes it may leave any address there.  */
+	    if (from_mut)
+	      *needs_unsafe = true;
+	    return true;
+	  }
 	if (rt->kind == TK_VOIDPTR && address (rf))
 	  {
 	    *needs_unsafe = true;
@@ -1919,7 +1924,7 @@ fixed_borrows_array (VType *f, VType *a)
    of their arrays and fixed arrays: `[]Aa` and `[]Bb` of `type Aa = Bb`,
    which are laid out alike.  */
 
-static bool
+bool
 alike_under_aliases (VType *a, VType *b)
 {
   a = unalias (a);
@@ -6918,6 +6923,9 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
     case TK_PTR:
     case TK_BOOL: case TK_ENUM: case TK_VOIDPTR: case TK_FN:
     case TK_CHAN: case TK_THREAD:
+      if (AGGREGATE_TYPE_P (TREE_TYPE (b.t))
+	  || SCALAR_FLOAT_TYPE_P (TREE_TYPE (b.t)))
+	break;
       return Value (fold_build2 (ne ? NE_EXPR : EQ_EXPR, boolean_type_node,
 				 a.t, fold_convert (TREE_TYPE (a.t), b.t)),
 		    bt.bool_);
@@ -6951,9 +6959,63 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   return error_value ();
 }
 
+/* Whether A and B, of different types, may be compared with == and !=, as with
+   the official compiler: numbers with others, references and functions with
+   what they may be at run time, an interface with what it may hold.  */
+
+static bool compatible_pointees (VType *a, VType *b);
+
+static bool
+comparable_p (FnCtx &fc, const Value &a, const Value &b)
+{
+  VType *ta = unalias (a.type), *tb = unalias (b.type);
+  if (ta == tb || translated_code (fc))
+    return true;
+  auto either = [&] (TypeKind k) { return ta->kind == k || tb->kind == k; };
+  if (either (TK_NONE) || either (TK_NIL) || either (TK_IFACE)
+      || either (TK_SHARED) || either (TK_GENERIC))
+    return true;
+  /* A reference, and a value of what it refers to.  */
+  if ((ta->kind == TK_PTR && ta->elem && unalias (ta->elem) == tb)
+      || (tb->kind == TK_PTR && tb->elem && unalias (tb->elem) == ta))
+    return true;
+  if (either (TK_ENUM) || either (TK_SUM) || either (TK_OPTION)
+      || either (TK_RESULT) || either (TK_BOOL) || either (TK_MAP))
+    return ta->kind == tb->kind && (ta->kind == TK_OPTION
+				    || ta->kind == TK_MAP);
+  if (either (TK_CHAN))
+    return either (TK_VOIDPTR) && !fc.subst.empty ();
+  if ((ta->is_rune && is_float (tb)) || (tb->is_rune && is_float (ta)))
+    return false;
+  bool pa = is_ptr_like (ta), pb = is_ptr_like (tb);
+  if (pa && pb)
+    return either (TK_VOIDPTR)
+	   || (ta->kind == TK_PTR && tb->kind == TK_PTR
+	       && compatible_pointees (ta->elem, tb->elem));
+  if (!pa && !pb)
+    return true;
+  VType *p = pa ? ta : tb, *o = pa ? tb : ta;
+  const Value &n = pa ? b : a;
+  if (!is_numeric (o))
+    return false;
+  if (p->kind == TK_PTR && p->elem && is_numeric (unalias (p->elem)))
+    return true;
+  tree nt = tree_strip_nop_conversions (fold (n.t));
+  bool zero = TREE_CODE (nt) == INTEGER_CST && integer_zerop (nt);
+  return p->kind != TK_FN && (zero || (p->kind == TK_VOIDPTR
+				       && !fc.subst.empty ()));
+}
+
 Value
 build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 {
+  if ((op == T_EQ || op == T_NE) && a.ok () && b.ok ()
+      && !comparable_p (fc, a, b))
+    {
+      error_at (loc, "cannot compare %qs with %qs", a.type->name.c_str (),
+		b.type->name.c_str ());
+      return error_value ();
+    }
   if (op == T_EQ || op == T_NE)
     {
       /* The official compiler takes no operator of the left operand where
@@ -8458,6 +8520,11 @@ lower_cast (FnCtx &fc, VType *to, Expr *arg, location_t loc)
   return cast_value (fc, to, v, arg, loc);
 }
 
+/* Whether cast_value converts what an option of the type that the cast names
+   holds, as of `?bool(1)`.  */
+
+static bool casts_option_payload;
+
 /* The conversion of V to TO, which ARG at LOC wrote.  */
 
 static Value
@@ -8473,6 +8540,41 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
   if (translated_code (fc) && c_scalar (uf)
       && (ut == bt.int_ || ut->kind == TK_BOOL))
     return c_convert (fc, v, to);
+  /* As V's documentation has it, a map does not become a pointer, also in
+     unsafe code, where it would be one to what the run time keeps of it; nor
+     a number.  A function becomes no number by itself, and a number no bool,
+     as with the official compiler.  A channel becomes one only in unsafe
+     code.  */
+  if (!translated_code (fc))
+    {
+      bool pointer = ut->kind == TK_PTR || ut->kind == TK_VOIDPTR
+		     || ut->kind == TK_FN;
+      if ((uf->kind == TK_MAP
+	   && (pointer || ut->kind == TK_INT || ut->kind == TK_CHAN
+	       || ut->kind == TK_THREAD))
+	  || (uf->kind == TK_FN && ut->kind == TK_INT)
+	  || ((uf->kind == TK_CHAN || uf->kind == TK_THREAD)
+	      && (ut->kind == TK_FN || ut->kind == TK_MAP)))
+	{
+	  error_at (loc, "cannot cast %qs to %qs", v.type->name.c_str (),
+		    to->name.c_str ());
+	  return error_value ();
+	}
+      if (ut->kind == TK_BOOL && fc.unsafe_depth == 0
+	  && (uf->kind == TK_INT
+	      || (uf->kind == TK_INT_LIT && !casts_option_payload)))
+	{
+	  error_at (loc, "cannot cast to bool - use e.g. %<some_int != 0%> "
+		    "instead");
+	  return error_value ();
+	}
+      if ((uf->kind == TK_CHAN || uf->kind == TK_THREAD)
+	  && ut->kind == TK_PTR && fc.unsafe_depth == 0
+	  && unsafe_rule (fc, loc, Upstream::none, "cannot cast %qs to %qs "
+			  "outside %<unsafe%>", v.type->name.c_str (),
+			  to->name.c_str ()))
+	return error_value ();
+    }
   /* ?T(x) of a scalar: x cast to T, in the option, as with the official
      compiler: ?int(false) is 0.  */
   if (ut->kind == TK_OPTION && ut->elem)
@@ -8485,7 +8587,10 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
       };
       if (scalar (pe) && scalar (uf) && pe != uf)
 	{
+	  bool saved = casts_option_payload;
+	  casts_option_payload = true;
 	  Value c = cast_value (fc, ut->elem, v, arg, loc);
+	  casts_option_payload = saved;
 	  if (!c.ok ())
 	    return c;
 	  return wrap_option (fc, c, to, loc);
