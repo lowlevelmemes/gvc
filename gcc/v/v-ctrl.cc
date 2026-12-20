@@ -100,6 +100,10 @@ push_cast (FnCtx &fc, Expr *subject_expr, VType *from, VType *to,
   c.from = from;
   c.to = to;
   c.variant = variant;
+  /* As with the official compiler, only `x is T` of a variable needs it.  */
+  c.says_mut = strip_parens (subject_expr)->is_mut || subject_expr->is_mut;
+  c.is_mut = c.says_mut || fc.match_casts
+	     || strip_parens (subject_expr)->kind != E_IDENT;
   c.in_else_chain = fc.else_chain_casts;
   c.fallthrough = fc.fallthrough_casts;
   c.of_match = fc.match_casts;

@@ -3023,6 +3023,8 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       Value r (p, c.to);
       r.lvalue = true;
       r.is_mut = v.is_mut;
+      r.imm_field = v.imm_field;
+      r.imm_owner = v.imm_owner;
       r.sum_payload = v.is_mut && v.lvalue;
       if (v.lvalue)
 	r.held_in = tree_cons (build_int_cst (unsigned_type_node, c.variant),
@@ -3062,7 +3064,11 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
 						   (gcc_type (target)), obj)),
 	       target);
       r.lvalue = true;
-      r.is_mut = true;
+      /* As with the official compiler, `if mut x is T` lets code change it,
+	 where X may be changed.  */
+      r.is_mut = v.is_mut && c.is_mut;
+      r.imm_field = v.imm_field;
+      r.imm_owner = v.imm_owner;
       /* The object that the interface refers to.  */
       r.mut_ref = true;
       if (flag_v_issue_compatible && !fc.discard)

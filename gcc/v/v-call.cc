@@ -119,6 +119,34 @@ map_value_p (FnCtx &fc, Expr *x)
   return t && unalias (t)->kind == TK_MAP;
 }
 
+/* Whether the official compiler lets a function, or for METHOD, a method,
+   change the place X, V, though it is immutable, as a smart cast narrows it:
+   an immutable field of a mutable struct, or what a cast without `mut` of
+   other places than variables narrows, but a method only a field that holds
+   an interface, or what a reference parameter refers to.  */
+
+static bool
+unchecked_cast_p (FnCtx &fc, Expr *x, const Value &v, bool method)
+{
+  std::string path;
+  x = x ? strip_parens (x) : nullptr;
+  const SmartCast *c = x && expr_path (x, path) ? fc.find_cast (path)
+						: nullptr;
+  if (!c || !c->from)
+    return false;
+  if (v.imm_field)
+    return true;
+  if (c->says_mut)
+    return false;
+  if (x->kind == E_IDENT)
+    {
+      LocalVar *lv = fc.lookup_var (x->name);
+      return method && lv && lv->ref_param;
+    }
+  return !method || (x->kind == E_SELECTOR
+		     && unalias (c->from)->kind == TK_IFACE);
+}
+
 /* Report an error where the argument A, the place V, of a `mut` parameter is
    immutable.  As with the official compiler, unsafe code may let a function
    change an immutable field, as it may assign to it, and of references only
@@ -134,7 +162,8 @@ check_mut_arg (FnCtx &fc, Expr *a, const Value &v)
       ? x->kind != E_IDENT || translated_code (fc)
       : fc.unsafe_depth > 0 && x->kind == E_SELECTOR)
     return;
-  stricter_rule (a->loc, map_value_p (fc, a) ? Upstream::none
+  stricter_rule (a->loc, unchecked_cast_p (fc, a, v, false)
+			 || map_value_p (fc, a) ? Upstream::none
 		 : Upstream::error, "%qs is immutable, it cannot be passed as "
 		 "a %<mut%> argument", expr_to_string (a).c_str ());
 }
@@ -2229,7 +2258,9 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	}
       else if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
 	  && !fc.discard
-	  && unsafe_rule (fc, loc, r.imm_field || r.reflected ? Upstream::none
+	  && unsafe_rule (fc, loc, r.imm_field || r.reflected
+				   || unchecked_cast_p (fc, r.src, r, true)
+			  ? Upstream::none
 			  : Upstream::error, "the receiver of %qs is "
 			  "immutable, but the method needs a mutable one",
 			  f->name.c_str ()))

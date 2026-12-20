@@ -166,7 +166,10 @@ struct SmartCast
   VType *from = nullptr;
   VType *to = nullptr;
   int variant = -1;		/* Sum type variant index.  */
+  /* Lets code change what an interface holds, if that may be changed.  */
   bool is_mut = false;
+  /* Made with `mut`, `if mut x is T`.  */
+  bool says_mut = false;
   /* Made by the else part of an if chain for what a condition tests.  */
   bool in_else_chain = false;
   /* Made for the statements after an `if` whose body leaves, other than
