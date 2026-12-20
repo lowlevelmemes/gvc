@@ -4433,11 +4433,22 @@ changes_place_p (FnCtx &fc, Stmt *s)
   return t && unalias (t)->kind == TK_ARRAY;
 }
 
-/* Lower a block whose last expression statement is its value.  */
+/* Whether X has a block that gives its value.  */
+
+static bool
+has_value_block (Expr *x)
+{
+  return x->kind == E_OR || x->kind == E_LOCK || x->kind == E_UNSAFE;
+}
+
+/* Lower a block whose last expression statement is its value, which nothing
+   uses with UNUSED.  */
 
 Value
-lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
+lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope,
+		   bool unused)
 {
+  unused |= expected && expected->kind == TK_VOID;
   Value result;
   result.type = bt.void_;
   InnerCastEnds inner (fc);
@@ -4458,7 +4469,7 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
       has_defer = true;
   /* A block ending in a `$if` statement where a value is wanted has the
      value of the branch that it selects: lower it as a `$if` expression.  */
-  if (last->kind == S_COMPTIME_IF && !(expected && expected->kind == TK_VOID))
+  if (last->kind == S_COMPTIME_IF && !unused)
     {
       Expr *ce = new_expr (E_IF, last->loc);
       ce->is_comptime = true;
@@ -4493,15 +4504,14 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
 	}
       apply_ended_casts (fc);
       fc.unsafe_depth++;
-      Value v = lower_block_value (fc, last->body, expected, true);
+      Value v = lower_block_value (fc, last->body, expected, true, unused);
       fc.unsafe_depth--;
       if (push_scope)
 	fc.pop_scope ();
       return v;
     }
   /* Where no value is wanted, a final `if` or `match` is a statement.  */
-  bool stmt_if = last->kind == S_EXPR && expected
-		 && expected->kind == TK_VOID && last->expr
+  bool stmt_if = last->kind == S_EXPR && unused && last->expr
 		 && (last->expr->kind == E_IF || last->expr->kind == E_MATCH);
   /* A block with defers gives the value of its last expression, or
      unsafe block, which its defers run after, as with the official
@@ -4509,7 +4519,7 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   if (has_defer && !stmt_if
       && ((last->kind == S_EXPR && last->expr)
 	  || (last->kind == S_BLOCK && last->is_unsafe))
-      && !(expected && expected->kind == TK_VOID))
+      && !unused)
     {
       Stmt *saved_stmt = fc.value_stmt;
       Value *saved_out = fc.value_out;
@@ -4555,7 +4565,13 @@ lower_block_value (FnCtx &fc, Block *b, VType *expected, bool push_scope)
   else if (changes_place_p (fc, last) && lower_shared_map_stmt (fc, last))
     v = result;
   else
-    v = lower_expr (fc, e, expected);
+    {
+      Expr *saved = fc.unused_value;
+      if (unused && has_value_block (e))
+	fc.unused_value = e;
+      v = lower_expr (fc, e, expected);
+      fc.unused_value = saved;
+    }
   if (push_scope)
     fc.pop_scope ();
   if (v.noreturn || (v.type && v.type->kind == TK_VOID))
@@ -5880,6 +5896,9 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
 	  if (s->lhs[0]->kind == E_IDENT && s->lhs[0]->name == "_")
 	    {
 	      Value v = lower_expr (fc, s->rhs[0]);
+	      if (v.ok () && v.type->kind == TK_VOID && !v.noreturn)
+		error_at (s->rhs[0]->loc, "expression does not produce a "
+			  "value");
 	      if (v.ok ())
 		fc.add (v.t);
 	      return;
@@ -6437,9 +6456,7 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	      {
 		/* Statement $if is handled via S_COMPTIME_IF; an expression
 		   $if used as a statement is the same.  */
-		Value v = lower_expr (fc, e);
-		if (v.t && v.t != error_mark_node)
-		  fc.add (v.t);
+		lower_if (fc, e, nullptr, true);
 		break;
 	      }
 	    lower_if (fc, e, nullptr, true);
@@ -6456,7 +6473,11 @@ lower_stmt (FnCtx &fc, Stmt *s)
 	    lower_select (fc, e, true);
 	    break;
 	  }
+	Expr *saved_unused = fc.unused_value;
+	if (has_value_block (e))
+	  fc.unused_value = e;
 	Value v = lower_expr (fc, e);
+	fc.unused_value = saved_unused;
 	if (v.t && v.t != error_mark_node)
 	  {
 	    tree t = v.t;

@@ -417,6 +417,9 @@ public:
   location_t constructor_loc = UNKNOWN_LOCATION;
   /* The value of the return statement being lowered.  */
   Expr *return_value = nullptr;
+  /* The expression with a block whose value nothing uses, as it is a
+     statement.  */
+  Expr *unused_value = nullptr;
   int anon_counter = 0;
   /* Comptime $for bindings: name -> value description.  */
   struct ComptimeBinding
@@ -532,7 +535,9 @@ std::vector<tree> reflection_table_functions ();
 tree finish_fn_defers (FnCtx &fc, tree body);
 tree finish_recover (FnCtx &fc, tree body, VType *ret);
 Value lower_block_value (FnCtx &fc, Block *b, VType *expected,
-			 bool push_scope = true);
+			 bool push_scope = true, bool unused = false);
+void check_or_value (FnCtx &fc, Expr *e, const Value &bv, VType *t,
+		     bool unused, int errors);
 tree build_return (FnCtx &fc, tree val);
 tree build_panic (const std::string &msg, location_t loc);
 tree build_panic_str (tree str, location_t loc);

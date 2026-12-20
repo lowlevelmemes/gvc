@@ -862,7 +862,55 @@ struct IfResult
   /* The branches whose value never completes, as a nested if or match
      whose branches all exit.  */
   std::set<Block *> noreturn_bodies;
+  /* The branches that go on without giving a value.  */
+  std::vector<Block *> void_bodies;
 };
+
+/* Where the block B, at LOC, ends, for messages.  */
+
+static location_t
+block_end_loc (Block *b, location_t loc)
+{
+  if (!b || b->stmts.empty ())
+    return b && b->loc != UNKNOWN_LOCATION ? b->loc : loc;
+  Stmt *s = b->stmts.back ();
+  return s->loc != UNKNOWN_LOCATION ? s->loc : loc;
+}
+
+/* Report a branch of E, an `if' or a `match' as WHAT says, that gives no
+   value where RES has the values of others.  */
+
+static bool
+refuse_void_branches (const IfResult &res, Expr *e, const char *what)
+{
+  if (!res.var || res.void_bodies.empty ())
+    return false;
+  error_at (block_end_loc (res.void_bodies[0], e->loc), "%qs expression "
+	    "requires an expression with a value as the last statement of "
+	    "every branch", what);
+  return true;
+}
+
+/* Report the block of the `or' E, which gives BV, where the value of type T
+   that it is for is used and the code after it goes on without one.  ERRORS
+   is the number of errors before the block.  */
+
+void
+check_or_value (FnCtx &fc, Expr *e, const Value &bv, VType *t, bool unused,
+		int errors)
+{
+  if (unused || bv.noreturn || !bv.type || bv.type->kind != TK_VOID
+      || errorcount != errors || block_exits (e->block)
+      || leaves_function (fc, e->block))
+    return;
+  if (!e->block || e->block->stmts.empty ())
+    error_at (e->loc, "expression requires a non empty %<or {}%> block");
+  else
+    error_at (block_end_loc (e->block, e->loc), "%<or%> block must provide a "
+	      "value of type %qs, or leave it with %<return%>, %<continue%>, "
+	      "%<break%> or a function that does not return, as %<panic()%> "
+	      "or %<exit()%>", t->name.c_str ());
+}
 
 /* The option that an if or a match expression of the branches BODIES
    gives where EXPECTED does not say, as with the official compiler: a
@@ -1215,6 +1263,7 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
   if (tail)
     fc.branch_tuple = strip_parens (tail);
   Value v;
+  int errors = errorcount;
   {
     WholeValue whole (fc, !want && body && body->stmts.size () == 1
 			  ? tail : nullptr);
@@ -1232,6 +1281,9 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
     {
       if (v.t && v.t != error_mark_node)
 	fc.add (v.t);
+      if (v.type && v.type->kind == TK_VOID && errorcount == errors
+	  && !block_exits (body) && !leaves_function (fc, body))
+	res.void_bodies.push_back (body);
       return;
     }
   if (!res.var)
@@ -1764,6 +1816,8 @@ lower_if (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
     }
   if (e->ifs.back ().cond)
     error_at (e->loc, "%<if%> expression needs an %<else%> branch");
+  else if (refuse_void_branches (res, e, "if"))
+    return error_value ();
   Value r (res.var, res.type);
   return r;
 }
@@ -2524,6 +2578,8 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
       v.noreturn = all_exit;
       return v;
     }
+  if (refuse_void_branches (res, e, "match"))
+    return error_value ();
   return Value (res.var, res.type);
 }
 
@@ -2682,8 +2738,10 @@ or_option_value (FnCtx &fc, Expr *e, VType *ot, tree ok_cond, Value payload,
   fc.push_scope ();
   if (err)
     v_declare_err (fc, err, e->loc);
+  int errors = errorcount;
   Value bv = lower_block_value (fc, e->block, ot, false);
   fc.pop_scope ();
+  check_or_value (fc, e, bv, unalias (ot)->elem, false, errors);
   if (or_error_return (fc, bv, unalias (ot)->elem))
     ;
   else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
@@ -2701,6 +2759,9 @@ Value
 lower_or (FnCtx &fc, Expr *e, VType *expected)
 {
   Expr *x = e->a;
+  /* Whether it is a statement, whose block needs no value.  */
+  bool unused = fc.unused_value == e;
+  int errors = errorcount;
   /* As with the official compiler, `match x {...} or {...}` of an option
      or a result X is `match (x or {...}) {...}`.  */
   if (x->kind == E_MATCH && e->or_kind == OR_BLOCK && x->a)
@@ -2748,8 +2809,10 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       tree ok = fc.pop_stmts ();
       fc.push_stmts ();
       fc.push_scope ();
-      Value bv = lower_block_value (fc, e->block, pt, false);
+      errors = errorcount;
+      Value bv = lower_block_value (fc, e->block, pt, false, unused);
       fc.pop_scope ();
+      check_or_value (fc, e, bv, pt, unused, errors);
       if (or_error_return (fc, bv, pt))
 	;
       else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
@@ -2891,8 +2954,10 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
       fc.push_stmts ();
       fc.push_scope ();
       v_declare_err (fc, close_error (), e->loc);
-      Value bv = lower_block_value (fc, e->block, pt, false);
+      errors = errorcount;
+      Value bv = lower_block_value (fc, e->block, pt, false, unused);
       fc.pop_scope ();
+      check_or_value (fc, e, bv, pt, unused, errors);
       if (or_error_return (fc, bv, pt))
 	;
       else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
@@ -3061,8 +3126,11 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
   fc.push_scope ();
   if (t->kind == TK_RESULT)
     v_declare_err (fc, res_err (o), e->loc);
-  Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false);
+  errors = errorcount;
+  Value bv = lower_block_value (fc, e->block, is_void ? nullptr : et, false,
+				unused || is_void);
   fc.pop_scope ();
+  check_or_value (fc, e, bv, et, unused || is_void, errors);
   if (!is_void && or_error_return (fc, bv, et))
     ;
   else if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
@@ -3466,7 +3534,8 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
       s.ptr = save_to_tmp (fc, build_fold_addr_expr (val));
       s.read = l.read;
     }
-  Value v = lower_block_value (fc, e->block, expected, false);
+  Value v = lower_block_value (fc, e->block, expected, false,
+			       fc.unused_value == e);
   tree res = NULL_TREE;
   if (v.ok () && v.type->kind != TK_VOID && !v.noreturn)
     {

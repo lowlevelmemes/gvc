@@ -8926,8 +8926,10 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 							    2, m.t, kp))));
 		fc.push_stmts ();
 		fc.push_scope ();
+		int errors = errorcount;
 		Value bv = lower_block_value (fc, x->block, pt, false);
 		fc.pop_scope ();
+		check_or_value (fc, x, bv, pt, false, errors);
 		if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
 		  {
 		    bv = convert_to (fc, bv, pt, x->loc);
@@ -11093,8 +11095,9 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       break;
     case E_UNSAFE:
       {
+	bool unused = fc.unused_value == e;
 	fc.unsafe_depth++;
-	Value v = lower_block_value (fc, e->block, expected);
+	Value v = lower_block_value (fc, e->block, expected, true, unused);
 	fc.unsafe_depth--;
 	if (v.type && v.type->kind == TK_VOID)
 	  {
