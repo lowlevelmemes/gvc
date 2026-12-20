@@ -300,6 +300,10 @@ public:
   /* Lowering a call that the program does not write, as of str() in a
      string conversion.  */
   bool implicit_call = false;
+  /* The constant being resolved, of which the address of an element or of a
+     field is taken in its own value, which needs its type and not its
+     value.  */
+  ConstInfo *own_const = nullptr;
   /* The places that calls in the statement being lowered may replace, and
      whether that means themselves or what is in them: see
      invalidate_casts.  */
@@ -744,6 +748,9 @@ Value auto_deref_target (FnCtx &fc, Expr *lhs, Value lv, VType *rhs);
 VType *expr_type_quiet (FnCtx &fc, Expr *e);
 int type_indirections (VType *t);
 Expr *strip_parens (Expr *e);
+/* The constant that is being resolved whose element or field X is, if its type
+   shows from the literal that it is; it is then declared.  */
+ConstInfo *own_constant (FnCtx &fc, Expr *x);
 void infix_operands (FnCtx &fc, Expr *e, VType *expected, Value &a,
 		     Value &b);
 Value compare_narrowed_sum (FnCtx &fc, Expr *e, Value a, Value b);

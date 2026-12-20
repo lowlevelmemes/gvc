@@ -7781,6 +7781,50 @@ mutable_global (const std::string &name, tree type)
   return global_var_decl (name, type, false);
 }
 
+/* Declare the variable of the constant C of type T.  */
+
+static tree
+declare_const_var (ConstInfo *c, VType *t)
+{
+  std::string sym = (c->mod->cprefix.empty () ? std::string ("")
+		     : c->mod->cprefix + "__")
+		    + symbol_part (c->decl->name);
+  /* As V's documentation has it, `const value = value()` may name a function of
+     the constant's name; as with the official compiler, such a constant is
+     _const_mod__name.  */
+  if (c->mod->fns.count (c->decl->name))
+    sym = "_const_" + sym;
+  return global_var_decl (sym, gcc_type (t), !c->mod->is_current);
+}
+
+ConstInfo *
+own_constant (FnCtx &fc, Expr *x)
+{
+  x = strip_parens (x);
+  while (x && (x->kind == E_INDEX || x->kind == E_SELECTOR) && x->a)
+    x = strip_parens (x->a);
+  if (!x || x->kind != E_IDENT || fc.lookup_var (x->name))
+    return nullptr;
+  ConstInfo *c = find_const (fc.mod, x->name);
+  if (!c || !c->resolving || !c->decl || !c->decl->value)
+    return nullptr;
+  if (c->own_type)
+    return c;
+  /* A struct, or a fixed array of them.  */
+  Expr *v = strip_parens (c->decl->value);
+  Expr *el = v->kind == E_ARRAY_LIT && v->flag && !v->args.empty ()
+	     ? strip_parens (v->args[0]) : v;
+  if (el->kind != E_STRUCT_INIT || !el->type)
+    return nullptr;
+  VType *t = fc.resolve (el->type);
+  if (is_error (t) || unalias (t)->kind != TK_STRUCT
+      || unalias (t)->is_generic_template)
+    return nullptr;
+  c->own_type = el == v ? t : fixed_of (t, v->args.size ());
+  c->var = declare_const_var (c, c->own_type);
+  return c;
+}
+
 void
 resolve_const (ConstInfo *c)
 {
@@ -7844,16 +7888,17 @@ resolve_const (ConstInfo *c)
 	c->folded = t;
       else
 	{
-	  std::string sym = (c->mod->cprefix.empty () ? std::string ("")
-			     : c->mod->cprefix + "__")
-			    + symbol_part (c->decl->name);
-	  /* As V's documentation has it, `const value = value()` may name
-	     a function of the constant's name; as with the official
-	     compiler, such a constant is _const_mod__name.  */
-	  if (c->mod->fns.count (c->decl->name))
-	    sym = "_const_" + sym;
-	  c->var = global_var_decl (sym, gcc_type (c->type),
-				    !c->mod->is_current);
+	  if (!c->own_type)
+	    c->var = declare_const_var (c, c->type);
+	  else if (unalias (c->own_type) != unalias (c->type))
+	    {
+	      error_at (c->decl->loc, "constant %qs depends on itself",
+			c->decl->name.c_str ());
+	      c->type = bt.err;
+	      c->resolving = false;
+	      c->resolved = true;
+	      return;
+	    }
 	  /* A constant whose value is constant data, such as a fixed array
 	     or a struct, has it statically, in read-only memory; any other
 	     one gets it at run time, from the initialization of its

@@ -4015,6 +4015,12 @@ lower_ident (FnCtx &fc, Expr *e, VType *expected)
     }
   if (!c && comp.builtin && fc.mod != comp.builtin)
     c = find_const (comp.builtin, n);
+  if (c && c == fc.own_const && c->resolving)
+    {
+      Value v (c->var, c->own_type);
+      v.lvalue = true;
+      return v;
+    }
   if (c)
     {
       resolve_const (c);
@@ -11004,7 +11010,26 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
       r = lower_call (fc, e, expected);
       break;
     case E_PREFIX:
-      r = lower_prefix (fc, e, expected);
+      {
+	ConstInfo *saved_own = fc.own_const;
+	ConstInfo *own = e->op == T_AMP && e->a ? own_constant (fc, e->a)
+						: nullptr;
+	if (own)
+	  fc.own_const = own;
+	r = lower_prefix (fc, e, expected);
+	fc.own_const = saved_own;
+	if (own && r.ok ())
+	  {
+	    tree at = tree_strip_nop_conversions (r.t);
+	    if (TREE_CODE (at) != ADDR_EXPR
+		|| get_base_address (TREE_OPERAND (at, 0)) != own->var)
+	      {
+		error_at (e->loc, "constant %qs depends on itself",
+			  own->decl->name.c_str ());
+		r = error_value ();
+	      }
+	  }
+      }
       break;
     case E_POSTFIX:
       r = lower_postfix (fc, e);

@@ -283,6 +283,8 @@ tree result_err_field (tree res_type);
 
 struct ConstInfo
 {
+  /* The type of one whose value takes the address of a part of it.  */
+  VType *own_type = nullptr;
   ConstDecl *decl = nullptr;
   Module *mod = nullptr;
   VType *type = nullptr;
