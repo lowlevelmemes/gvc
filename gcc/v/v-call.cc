@@ -1742,10 +1742,10 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      if (vu->kind == TK_VOIDPTR && pu->kind != TK_PTR && !f->is_c)
 		{
 		  if (fc.unsafe_depth == 0 && !translated_code (fc)
-		      && stricter_rule (a->loc, Upstream::none, "cannot use "
-					"%qs as %<mut %s%> argument outside "
-					"%<unsafe%>", v.type->name.c_str (),
-					pt->name.c_str ()))
+		      && unsafe_rule (fc, a->loc, Upstream::none, "cannot use "
+				      "%qs as %<mut %s%> argument outside "
+				      "%<unsafe%>", v.type->name.c_str (),
+				      pt->name.c_str ()))
 		    {
 		      ok = false;
 		      continue;
@@ -2107,10 +2107,10 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	 mutable struct, nor of one that a reflection loop calls.  */
       if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
 	  && !fc.discard
-	  && stricter_rule (loc, r.imm_field || r.reflected ? Upstream::none
-			    : Upstream::error, "the receiver of %qs is "
-			    "immutable, but the method needs a mutable one",
-			    f->name.c_str ()))
+	  && unsafe_rule (fc, loc, r.imm_field || r.reflected ? Upstream::none
+			  : Upstream::error, "the receiver of %qs is "
+			  "immutable, but the method needs a mutable one",
+			  f->name.c_str ()))
 	return error_mark_node;
       r = lend_place (fc, r, v_fn_may_keep_param (f, -1), f->recv_mut, loc);
       if (!r.ok ())
@@ -2270,10 +2270,19 @@ finish_call (FnInfo *f, tree fndecl, vec<tree, va_gc> *av, location_t loc)
    is called only in unsafe code, which the official V compiler only warns
    about.  */
 
+/* Whether the code being lowered may call @[unsafe] functions.  */
+
+bool
+unsafe_calls_ok (FnCtx &fc)
+{
+  return fc.unsafe_depth > 0 || fc.unsafe_fn || fc.discard
+	 || translated_code (fc);
+}
+
 void
 check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 {
-  if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
+  if (unsafe_calls_ok (fc))
     return;
   /* V's documentation names free, strlen and strncmp, which the official
      compiler accepts anywhere.  */
@@ -2327,7 +2336,7 @@ check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc)
 bool
 unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc)
 {
-  if (fc.unsafe_depth > 0 || fc.discard || translated_code (fc))
+  if (unsafe_calls_ok (fc))
     return true;
   FnDecl *d = f->decl ? f->decl
 	      : f->generic_of ? f->generic_of->decl : nullptr;
@@ -4069,8 +4078,7 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 	      /* As V's documentation has it, a method that @[unsafe] marks is
 		 called only in unsafe code, also through an interface, which
 		 the official compiler warns about.  */
-	      if (im.is_unsafe && fc.unsafe_depth == 0 && !fc.discard
-		  && !translated_code (fc))
+	      if (im.is_unsafe && !unsafe_calls_ok (fc))
 		stricter_rule (loc, Upstream::warning,
 			       "method %qs must be called from an %<unsafe%> "
 			       "block", (u->name + "." + mname).c_str ());
@@ -4078,10 +4086,10 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 		 field of a mutable struct.  */
 	      if (im.is_mut && obj.lvalue && !obj.is_mut
 		  && fc.unsafe_depth == 0 && !fc.discard
-		  && stricter_rule (loc, obj.imm_field ? Upstream::none
-				    : Upstream::error, "the receiver of %qs is "
-				    "immutable, but the method needs a mutable "
-				    "one", mname.c_str ()))
+		  && unsafe_rule (fc, loc, obj.imm_field ? Upstream::none
+				  : Upstream::error, "the receiver of %qs is "
+				  "immutable, but the method needs a mutable "
+				  "one", mname.c_str ()))
 		return error_value ();
 	      size_t np = im.params.size ();
 	      size_t fixed = im.variadic && np ? np - 1 : np;
@@ -4752,10 +4760,10 @@ enum_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 			"receiver", name.c_str ());
 	      return error_value ();
 	    }
-	  if (stricter_rule (call->loc, Upstream::none, "%qs cannot be "
-			     "modified outside %<unsafe%>: the fields of an "
-			     "array are read-only",
-			     expr_to_string (call->a->a).c_str ()))
+	  if (unsafe_rule (fc, call->loc, Upstream::none, "%qs cannot be "
+			   "modified outside %<unsafe%>: the fields of an "
+			   "array are read-only",
+			   expr_to_string (call->a->a).c_str ()))
 	    return error_value ();
 	}
       tree nv;
@@ -5034,7 +5042,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	 storage of the map, which becomes empty.  */
       if (name == "free" && args.empty () && r.lvalue)
 	{
-	  if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	  if (!unsafe_calls_ok (fc))
 	    stricter_rule (loc, Upstream::warning, "method %<map.free%> must "
 			   "be called from an %<unsafe%> block");
 	  return Value (build_call_n (rt ("__v_map_free"), 1,
@@ -5753,7 +5761,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	 nested elements, 'a' for arrays and 's' for strings, say what the
 	 depth clones.  */
       auto unsafe_method = [&] () {
-	if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	if (!unsafe_calls_ok (fc))
 	  stricter_rule (loc, Upstream::warning, "method %<array.%s%> must "
 			 "be called from an %<unsafe%> block", name.c_str ());
       };
@@ -5808,7 +5816,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	{
 	  /* As the official builtin module's array.free, which is
 	     @[unsafe].  */
-	  if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	  if (!unsafe_calls_ok (fc))
 	    stricter_rule (loc, Upstream::warning, "method %<array.free%> "
 			   "must be called from an %<unsafe%> block");
 	  /* As V's documentation has it, references to the fixed arrays that
@@ -5899,7 +5907,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	     elements.  */
 	  if (name == "reset" && args.empty ())
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	      if (!unsafe_calls_ok (fc))
 		stricter_rule (loc, Upstream::warning, "method %<array.reset%> "
 			       "must be called from an %<unsafe%> block");
 	      tree a = need_mut ();
@@ -5910,7 +5918,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	    }
 	  if (name == "push_many" && args.size () == 2)
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	      if (!unsafe_calls_ok (fc))
 		stricter_rule (loc, Upstream::warning, "method "
 			       "%<array.push_many%> must be called from an "
 			       "%<unsafe%> block");
@@ -6150,7 +6158,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	     module's array.grow_len.  */
 	  if (name == "grow_len" && args.size () == 1)
 	    {
-	      if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc))
+	      if (!unsafe_calls_ok (fc))
 		stricter_rule (loc, Upstream::warning, "method "
 			       "%<array.grow_len%> must be called from an "
 			       "%<unsafe%> block");

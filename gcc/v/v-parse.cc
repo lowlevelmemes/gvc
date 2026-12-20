@@ -950,14 +950,9 @@ Parser::parse_fn (Attrs attrs, bool is_pub)
 
   if (at (T_LBRACE) && !(fd->is_c && cur ().nl_before))
     {
-      bool unsafe_fn = find_attr (attrs, "unsafe") != nullptr;
-      if (unsafe_fn)
-	in_unsafe_++;
       type_fn_ = fd->sig.ret && fd->sig.ret->kind == TR_TYPE;
       fd->body = parse_block ();
       type_fn_ = false;
-      if (unsafe_fn)
-	in_unsafe_--;
     }
   return fd;
 }

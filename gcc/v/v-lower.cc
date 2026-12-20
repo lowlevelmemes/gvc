@@ -47,8 +47,9 @@ error_value ()
    if anything.  Returns whether it reported an error, after which the
    caller gives up the construct.  */
 
-bool
-stricter_rule (location_t loc, Upstream upstream, const char *gmsgid, ...)
+static bool ATTRIBUTE_GCC_DIAG (3, 0)
+stricter_rule_va (location_t loc, Upstream upstream, const char *gmsgid,
+		  va_list *ap)
 {
   diagnostics::kind kind = diagnostics::kind::error;
   if (flag_v_issue_compatible)
@@ -66,11 +67,44 @@ stricter_rule (location_t loc, Upstream upstream, const char *gmsgid, ...)
 	return false;
       }
   auto_diagnostic_group d;
+  emit_diagnostic_valist (kind, loc, 0, gmsgid, ap);
+  return kind == diagnostics::kind::error;
+}
+
+bool
+stricter_rule (location_t loc, Upstream upstream, const char *gmsgid, ...)
+{
   va_list ap;
   va_start (ap, gmsgid);
-  emit_diagnostic_valist (kind, loc, 0, gmsgid, &ap);
+  bool r = stricter_rule_va (loc, upstream, gmsgid, &ap);
   va_end (ap);
-  return kind == diagnostics::kind::error;
+  return r;
+}
+
+/* As stricter_rule, for a rule about what only unsafe code may do, which the
+   body of an @[unsafe] function has to keep where the official compiler has
+   the rule too.  */
+
+bool
+unsafe_rule (const FnCtx &fc, location_t loc, Upstream upstream,
+	     const char *gmsgid, ...)
+{
+  if (fc.unsafe_fn && upstream == Upstream::none)
+    return false;
+  va_list ap;
+  va_start (ap, gmsgid);
+  bool r = stricter_rule_va (loc, upstream, gmsgid, &ap);
+  va_end (ap);
+  return r;
+}
+
+/* What the official compiler reports of a rule about what only unsafe code may
+   do, UPSTREAM, in the function being lowered: nothing in a generic one.  */
+
+Upstream
+unless_generic (const FnCtx &fc, Upstream upstream)
+{
+  return fc.subst.empty () ? upstream : Upstream::none;
 }
 
 /* ---------------------------------------------------------------------
@@ -3637,7 +3671,7 @@ emit_fn_body (FnInfo *f)
   fc.fndecl = fndecl;
   fc.ret = f->ret;
   if (find_attr (f->decl->attrs, "unsafe"))
-    fc.unsafe_depth++;
+    fc.unsafe_fn = true;
   if (fc.file && fc.file->is_translated)
     {
       fc.unsafe_depth++;
@@ -4814,10 +4848,10 @@ check_alias_write (FnCtx &fc, Expr *lhs, bool increment)
 	}
     }
   if (shared)
-    stricter_rule (x->a->loc, increment ? Upstream::none : Upstream::error,
-		   "%qs aliases mutable data from an immutable value, clone "
-		   "it first (or use %<unsafe%>)",
-		   expr_to_string (x->a).c_str ());
+    unsafe_rule (fc, x->a->loc, increment ? Upstream::none : Upstream::error,
+		 "%qs aliases mutable data from an immutable value, clone "
+		 "it first (or use %<unsafe%>)",
+		 expr_to_string (x->a).c_str ());
 }
 
 /* As for writes through it, refuse outside unsafe to modify in place the
@@ -4837,9 +4871,9 @@ check_alias_elements (FnCtx &fc, Expr *recv)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && lv->aliases_immutable)
-    stricter_rule (recv->loc, Upstream::none, "%qs aliases mutable data "
-		   "from an immutable value, clone it first (or use "
-		   "%<unsafe%>)", expr_to_string (recv).c_str ());
+    unsafe_rule (fc, recv->loc, Upstream::none, "%qs aliases mutable data "
+		 "from an immutable value, clone it first (or use "
+		 "%<unsafe%>)", expr_to_string (recv).c_str ());
 }
 
 /* As with the official compiler, a variable is not declared or assigned
@@ -4935,8 +4969,8 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
   LocalVar *lv = fc.lookup_var (root->name);
   if (lv && !lv->is_mut && !lv->is_shared
       && unalias (lv->type)->kind != TK_PTR)
-    stricter_rule (rhs->loc, up, "%qs is immutable, cannot have a mutable "
-		   "reference to it", root->name.c_str ());
+    unsafe_rule (fc, rhs->loc, up, "%qs is immutable, cannot have a mutable "
+		 "reference to it", root->name.c_str ());
 }
 
 /* As the official V compiler has it, refuse outside unsafe to copy into
@@ -5739,8 +5773,9 @@ lower_assign_stmt_1 (FnCtx &fc, Stmt *s)
       /* As the official V compiler has it.  */
       if (x->kind == E_PREFIX && x->op == T_STAR && fc.unsafe_depth == 0
 	  && !fc.discard && !translated_code (fc))
-	error_at (s->loc, "modifying variables via dereferencing can only "
-		  "be done in %<unsafe%> blocks");
+	unsafe_rule (fc, s->loc, unless_generic (fc, Upstream::error),
+		     "modifying variables via dereferencing can only be done "
+		     "in %<unsafe%> blocks");
     }
   /* A variable that is assigned an immutable value shares its arrays and
      maps from then on.  */
@@ -7096,10 +7131,10 @@ lower_for_in (FnCtx &fc, Stmt *s)
       bool is_const = sx->kind == E_IDENT && !fc.lookup_var (sx->name)
 		      && fc.mod && !find_global (fc.mod, sx->name);
       if (coll.lvalue && !coll.is_mut && !slice_copy)
-	stricter_rule (src->loc, is_const || coll.imm_field ? Upstream::none
-		       : Upstream::error,
-		       "%qs is immutable, it cannot be changed",
-		       expr_to_string (src).c_str ());
+	unsafe_rule (fc, src->loc, is_const || coll.imm_field ? Upstream::none
+		     : Upstream::error,
+		     "%qs is immutable, it cannot be changed",
+		     expr_to_string (src).c_str ());
       check_alias_elements (fc, src);
     }
   tree top, brk, cont;
@@ -7119,10 +7154,10 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	      && fc.unsafe_depth == 0)
 	    {
 	      if (s->val_mut)
-		stricter_rule (src->loc, Upstream::none, "the elements of a "
-			       "fixed array that a sum type or an option holds "
-			       "cannot be changed in a loop outside "
-			       "%<unsafe%>, which may replace it");
+		unsafe_rule (fc, src->loc, Upstream::none, "the elements of a "
+			     "fixed array that a sum type or an option holds "
+			     "cannot be changed in a loop outside "
+			     "%<unsafe%>, which may replace it");
 	      coll.lvalue = false;
 	      coll.t = save_to_tmp (fc, coll.t);
 	    }

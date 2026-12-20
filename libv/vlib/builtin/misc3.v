@@ -133,10 +133,12 @@ pub fn map_clone_sharing_keys(dest voidptr, src voidptr) {
 // it shares with it.
 @[unsafe]
 pub fn reuse_data_as_string(buffer []u8) string {
-	return string{
-		str:    buffer.data
-		len:    buffer.len
-		is_lit: 1
+	return unsafe {
+		string{
+			str:    buffer.data
+			len:    buffer.len
+			is_lit: 1
+		}
 	}
 }
 
@@ -151,10 +153,12 @@ pub fn reuse_string_as_data(s string) []u8 {
 // which it shares with them and never frees.
 @[unsafe]
 pub fn (bp &u8) vstring_literal() string {
-	return string{
-		str:    bp
-		len:    unsafe { vstrlen(bp) }
-		is_lit: 1
+	return unsafe {
+		string{
+			str:    bp
+			len:    vstrlen(bp)
+			is_lit: 1
+		}
 	}
 }
 
@@ -162,10 +166,12 @@ pub fn (bp &u8) vstring_literal() string {
 // which it shares with them and never frees.
 @[unsafe]
 pub fn (bp &u8) vstring_literal_with_len(len int) string {
-	return string{
-		str:    bp
-		len:    len
-		is_lit: 1
+	return unsafe {
+		string{
+			str:    bp
+			len:    len
+			is_lit: 1
+		}
 	}
 }
 
@@ -173,10 +179,12 @@ pub fn (bp &u8) vstring_literal_with_len(len int) string {
 // which it shares with them and never frees.
 @[unsafe]
 pub fn (cp &char) vstring_literal() string {
-	return string{
-		str:    &u8(cp)
-		len:    unsafe { vstrlen_char(cp) }
-		is_lit: 1
+	return unsafe {
+		string{
+			str:    &u8(cp)
+			len:    vstrlen_char(cp)
+			is_lit: 1
+		}
 	}
 }
 
@@ -184,10 +192,12 @@ pub fn (cp &char) vstring_literal() string {
 // which it shares with them and never frees.
 @[unsafe]
 pub fn (cp &char) vstring_literal_with_len(len int) string {
-	return string{
-		str:    &u8(cp)
-		len:    len
-		is_lit: 1
+	return unsafe {
+		string{
+			str:    &u8(cp)
+			len:    len
+			is_lit: 1
+		}
 	}
 }
 

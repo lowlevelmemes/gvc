@@ -259,6 +259,11 @@ public:
   std::vector<LoopInfo> loops;
   std::vector<tree> vars;	/* All locals.  */
   int unsafe_depth = 0;
+  /* In the body of an @[unsafe] function, or of a function literal in one,
+     which is checked outside its unsafe blocks too, as V's documentation has
+     it, but only as the official compiler checks it: it may call other
+     @[unsafe] functions, and modify what is immutable.  */
+  bool unsafe_fn = false;
   /* The variable that the closure being lowered is assigned to, which
      it captures as itself.  */
   std::string self_capture;
@@ -853,6 +858,10 @@ void check_section_name (const std::string &name, bool function,
 			 location_t loc);
 
 /* Functions that @[unsafe] marks (v-call.cc).  */
+bool unsafe_rule (const FnCtx &fc, location_t loc, Upstream upstream,
+		  const char *gmsgid, ...) ATTRIBUTE_GCC_DIAG (4, 5);
+Upstream unless_generic (const FnCtx &fc, Upstream upstream);
+bool unsafe_calls_ok (FnCtx &fc);
 void check_unsafe_call (FnCtx &fc, FnInfo *f, location_t loc);
 bool unsafe_fn_value_ok (FnCtx &fc, FnInfo *f, location_t loc);
 

@@ -1,0 +1,4 @@
+array.get: index out of range (i,a.len):3, 2
+fixed array index out of range (index: 4, len: 2)
+string index out of range(idx,s.len):5, 2
+array.slice: slice bounds out of range (6 >= 2)

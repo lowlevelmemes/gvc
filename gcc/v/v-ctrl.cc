@@ -4586,8 +4586,9 @@ static Value
 lower_untyped_array (FnCtx &fc, Expr *e)
 {
   if (fc.unsafe_depth == 0 && !fc.discard
-      && stricter_rule (e->loc, Upstream::none, "an array can only be made of "
-			"its fields in %<unsafe%> blocks"))
+      && unsafe_rule (fc, e->loc, Upstream::none,
+		      "an array can only be made of "
+		      "its fields in %<unsafe%> blocks"))
     return error_value ();
   std::map<std::string, tree> vals;
   for (size_t i = 0; i < e->args.size (); i++)
@@ -4762,9 +4763,9 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
     {
       /* string{str: p, len: n} in low level code.  */
       if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc)
-	  && stricter_rule (e->loc, Upstream::none, "a string made from its "
-			    "fields is only allowed in %<unsafe%> code, as "
-			    "nothing checks its length"))
+	  && unsafe_rule (fc, e->loc, Upstream::none, "a string made from its "
+			  "fields is only allowed in %<unsafe%> code, as "
+			  "nothing checks its length"))
 	return error_value ();
       tree gt = gcc_string_type ();
       vec<constructor_elt, va_gc> *ce = NULL;
@@ -5295,10 +5296,10 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 		{
 		  std::string in;
 		  if (const char *k = null_in_zero (f.type, &in, false))
-		    stricter_rule (e->loc, Upstream::none,
-				   "field %<%s.%s%> must be initialized: its "
-				   "zero value holds a null %s",
-				   t->name.c_str (), f.name.c_str (), k);
+		    unsafe_rule (fc, e->loc, Upstream::none,
+				 "field %<%s.%s%> must be initialized: its "
+				 "zero value holds a null %s",
+				 t->name.c_str (), f.name.c_str (), k);
 		}
 	    }
 	  if (ft->kind == TK_SHARED)
@@ -5583,21 +5584,21 @@ check_null_elements (FnCtx &fc, VType *et, bool fixed, location_t loc)
 		     : ue->kind == TK_FN ? "functions" : nullptr;
   Upstream up = ue->kind == TK_FN ? Upstream::none : Upstream::warning;
   if (what && fixed)
-    return !stricter_rule (loc, up, "fixed arrays of %s need to be "
-			   "initialized right away (unless inside "
-			   "%<unsafe%>)", what);
+    return !unsafe_rule (fc, loc, up, "fixed arrays of %s need to be "
+			 "initialized right away (unless inside "
+			 "%<unsafe%>)", what);
   if (what)
-    return !stricter_rule (loc, up, "arrays of %s need to be initialized "
-			   "right away, therefore %<len:%> cannot be used "
-			   "(unless inside %<unsafe%>, or if you also use "
-			   "%<init:%>)", what);
+    return !unsafe_rule (fc, loc, up, "arrays of %s need to be initialized "
+			 "right away, therefore %<len:%> cannot be used "
+			 "(unless inside %<unsafe%>, or if you also use "
+			 "%<init:%>)", what);
   std::string field;
   const char *kind;
   if (ue->kind == TK_SUM && (kind = null_in_zero (ue, &field, false)))
-    return !stricter_rule (loc, Upstream::none, "arrays of %qs need to be "
-			   "initialized right away, as its zero value holds a "
-			   "null %s (unless inside %<unsafe%>, or if you also "
-			   "use %<init:%>)", type_name (et).c_str (), kind);
+    return !unsafe_rule (fc, loc, Upstream::none, "arrays of %qs need to be "
+			 "initialized right away, as its zero value holds a "
+			 "null %s (unless inside %<unsafe%>, or if you also "
+			 "use %<init:%>)", type_name (et).c_str (), kind);
   if (!zero_struct_null_field (ue, &field, &kind))
     return true;
   return !stricter_rule (loc, Upstream::note, "%s field %qs must be "
@@ -6246,7 +6247,8 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
 		   std::vector<VType *> ptypes, VType *ret,
 		   std::vector<CaptureInfo> caps, tree env_type,
 		   std::vector<std::string> pnames, Expr *lambda_body,
-		   int unsafe_depth, std::map<std::string, LocalVar *> outer,
+		   int unsafe_depth, bool unsafe_fn,
+		   std::map<std::string, LocalVar *> outer,
 		   std::vector<bool> pmut, std::vector<bool> plocal_mut,
 		   std::map<std::string, FnCtx::ComptimeBinding> ct,
 		   std::map<std::string, VType *> local_types,
@@ -6262,6 +6264,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
   fc.fndecl = fndecl;
   fc.ret = ret;
   fc.unsafe_depth = unsafe_depth;
+  fc.unsafe_fn = unsafe_fn;
   fc.outer_locals = outer;
   fc.body = fd ? fd->body : nullptr;
   current_function_decl = fndecl;
@@ -6592,6 +6595,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
   FileUnit *file = fc.file;
   std::map<std::string, VType *> subst = fc.subst;
   int ud = fc.unsafe_depth;
+  bool uf = fc.unsafe_fn;
   std::map<std::string, LocalVar *> outer = visible_locals (fc);
   FnInfo *around = fc.fn ? fc.fn : fc.enclosing_fn;
   bool check_only = fc.check_only;
@@ -6599,7 +6603,7 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
     if (check_only)
       return;
     emit_closure_body (fd, decl, mod, file, subst, ptypes, ret, caps,
-		       env_type, pnames, lambda_body, ud, outer, pmut,
+		       env_type, pnames, lambda_body, ud, uf, outer, pmut,
 		       plocal_mut, cts, ct_types, around);
   });
   tree fnaddr = build_fold_addr_expr (decl);

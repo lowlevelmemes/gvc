@@ -2462,9 +2462,9 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     case TK_FN:
       if (f->kind == TK_VOIDPTR && fc.unsafe_depth == 0 && !fc.discard
 	  && !v.unsafe_value && !translated_code (fc)
-	  && stricter_rule (loc, Upstream::none, "%qs may be no function: "
-			    "using it as %qs is only allowed in %<unsafe%> "
-			    "code", v.type->name.c_str (), to->name.c_str ()))
+	  && unsafe_rule (fc, loc, Upstream::none, "%qs may be no function: "
+			  "using it as %qs is only allowed in %<unsafe%> "
+			  "code", v.type->name.c_str (), to->name.c_str ()))
 	return error_value ();
       if (f->kind == TK_NIL || f->kind == TK_VOIDPTR)
 	return Value (fold_convert (gt, v.t), to);
@@ -2475,11 +2475,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    {
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
 		  && !translated_code (fc)
-		  && stricter_rule (loc, Upstream::none,
-				    "using %qs as %qs reads a voidptr as a "
-				    "reference to a type, which is only "
-				    "allowed in %<unsafe%> code",
-				    v.type->name.c_str (), to->name.c_str ()))
+		  && unsafe_rule (fc, loc, Upstream::none,
+				  "using %qs as %qs reads a voidptr as a "
+				  "reference to a type, which is only "
+				  "allowed in %<unsafe%> code",
+				  v.type->name.c_str (), to->name.c_str ()))
 		return error_value ();
 	      return Value (fold_convert (gt, v.t), to);
 	    }
@@ -2573,11 +2573,11 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	    {
 	      if (needs_unsafe && fc.unsafe_depth == 0 && !v.unsafe_value
 		  && !translated_code (fc)
-		  && stricter_rule (loc, Upstream::none,
-				    "using %qs as %qs reads a voidptr as a "
-				    "reference to a type, which is only "
-				    "allowed in %<unsafe%> code",
-				    v.type->name.c_str (), to->name.c_str ()))
+		  && unsafe_rule (fc, loc, Upstream::none,
+				  "using %qs as %qs reads a voidptr as a "
+				  "reference to a type, which is only "
+				  "allowed in %<unsafe%> code",
+				  v.type->name.c_str (), to->name.c_str ()))
 		return error_value ();
 	      return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	    }
@@ -3061,7 +3061,7 @@ shared_use_ok (FnCtx &fc, const std::string &n, VType *t, location_t loc,
   VType *u = unalias (t);
   if (u->kind == TK_CHAN)
     return true;
-  if (!write && fc.unsafe_depth > 0)
+  if (!write && (fc.unsafe_depth > 0 || fc.unsafe_fn))
     return true;
   Upstream up = write && (u->kind == TK_STRUCT || u->kind == TK_ARRAY)
 		? Upstream::error : Upstream::none;
@@ -4504,8 +4504,9 @@ union_read_ok (FnCtx &fc, const Value &m, location_t loc)
       || translated_code (fc))
     return true;
   /* As V's documentation has it; the official V compiler only warns.  */
-  return !stricter_rule (loc, Upstream::warning, "reading a union field (or "
-			 "its address) requires %<unsafe%>");
+  return !unsafe_rule (fc, loc, unless_generic (fc, Upstream::warning),
+		       "reading a union field (or its address) requires "
+		       "%<unsafe%>");
 }
 
 /* The method NAME of OBJ as a value, obj.method, or null if OBJ has
@@ -4569,14 +4570,14 @@ bound_method_value (FnCtx &fc, Value obj, Expr *e, bool *found)
 	by_ref = false;
       else if (by_ref && fc.unsafe_depth == 0
 	       && !(ur && ur->kind == TK_STRUCT && ur->st && ur->st->is_heap)
-	       && stricter_rule (e->loc, generic_recv ? Upstream::none
-						      : Upstream::error,
-				 "method %<%s.%s%> cannot be used as a value "
-				 "outside %<unsafe%> blocks as its receiver "
-				 "might refer to an object stored on stack; "
-				 "consider declaring %qs as %<@[heap]%>",
-				 m->recv->name.c_str (), e->name.c_str (),
-				 m->recv->name.c_str ()))
+	       && unsafe_rule (fc, e->loc, generic_recv ? Upstream::none
+						    : Upstream::error,
+			       "method %<%s.%s%> cannot be used as a value "
+			       "outside %<unsafe%> blocks as its receiver "
+			       "might refer to an object stored on stack; "
+			       "consider declaring %qs as %<@[heap]%>",
+			       m->recv->name.c_str (), e->name.c_str (),
+			       m->recv->name.c_str ()))
 	return error_value ();
       /* A `mut` method of a variable, or of a field of one, given as an
 	 argument or that a local only calls, refers to it, as with the
@@ -5616,10 +5617,10 @@ pointer_map_read_ok (FnCtx &fc, VType *mt, location_t loc)
   VType *vt = unalias (mt->elem2);
   if (vt->kind != TK_PTR && vt->kind != TK_IFACE)
     return true;
-  return !stricter_rule (loc, vt->kind == TK_PTR ? Upstream::warning
-			 : Upstream::none, "accessing %s map value requires "
-			 "an %<or {}%> block outside %<unsafe%>",
-			 vt->kind == TK_PTR ? "a pointer" : "an interface");
+  return !unsafe_rule (fc, loc, vt->kind == TK_PTR ? Upstream::warning
+		       : Upstream::none, "accessing %s map value requires "
+		       "an %<or {}%> block outside %<unsafe%>",
+		       vt->kind == TK_PTR ? "a pointer" : "an interface");
 }
 
 /* For E, an index expression of a type that overloads `[]' or `[]=' with
@@ -5990,10 +5991,10 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 			    ? fc.lookup_var (px->name) : nullptr;
 	    bool missed = plv && plv->is_param && t->kind == TK_PTR
 			  && unalias (t->elem)->kind == TK_STRING;
-	    if (stricter_rule (e->loc, missed ? Upstream::none
-					      : Upstream::error,
-			       "pointer indexing is only allowed in "
-			       "%<unsafe%> blocks"))
+	    if (unsafe_rule (fc, e->loc, missed ? Upstream::none
+					 : unless_generic (fc, Upstream::error),
+			     "pointer indexing is only allowed in "
+			     "%<unsafe%> blocks"))
 	      return error_value ();
 	  }
 	VType *et = t->kind == TK_PTR ? t->elem : bt.u8;
@@ -6260,7 +6261,7 @@ bool
 writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 	     TokKind op)
 {
-  if (lv.is_mut || fc.unsafe_depth > 0)
+  if (lv.is_mut || fc.unsafe_depth > 0 || fc.unsafe_fn)
     return true;
   std::string n = expr_to_string (lhs);
   if (lhs->kind == E_IDENT)
@@ -7258,12 +7259,15 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     return build_binop (fc, op, b, a, loc);
   if (is_pointer (ta) && (op == T_PLUS || op == T_MINUS))
     {
-      if (fc.unsafe_depth == 0)
-	{
-	  error_at (loc, "pointer arithmetic is only allowed in %<unsafe%> "
-			 "blocks");
-	  return error_value ();
-	}
+      /* The official compiler warns about it, but has none of voidptrs.  */
+      if (fc.unsafe_depth == 0
+	  && unsafe_rule (fc, loc,
+			  unless_generic (fc, ta->kind == TK_PTR
+					      ? Upstream::warning
+					      : Upstream::error),
+			  "pointer arithmetic is only allowed in %<unsafe%> "
+			  "blocks"))
+	return error_value ();
       tree et = ta->kind == TK_PTR ? gcc_type (ta->elem)
 				   : unsigned_char_type_node;
       tree esz = (et == void_type_node) ? size_one_node : TYPE_SIZE_UNIT (et);
@@ -7531,9 +7535,11 @@ element_address_ok (FnCtx &fc, Expr *x)
       if (u->kind == TK_ARRAY
 	  && (field || (raw == unalias (raw) && base->kind == E_IDENT))
 	  && unalias (u->elem)->kind != TK_PTR && (depth > 0 || b.is_mut)
-	  && stricter_rule (p->loc, field ? Upstream::none : Upstream::error,
-			    "cannot take the address of mutable array "
-			    "elements outside unsafe blocks"))
+	  && unsafe_rule (fc, p->loc,
+			  field ? Upstream::none
+			  : unless_generic (fc, Upstream::error),
+			  "cannot take the address of mutable array "
+			  "elements outside unsafe blocks"))
 	return false;
     }
   return true;
@@ -7710,10 +7716,11 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
     {
     case TK_PTR:
       if (from_int)
-	return !stricter_rule (loc, amp || to->kind == TK_ALIAS
-			       ? Upstream::error : Upstream::none,
-			       "cannot cast a number to %qs outside "
-			       "%<unsafe%>", tn.c_str ());
+	return !unsafe_rule (fc, loc, amp || to->kind == TK_ALIAS
+			     ? unless_generic (fc, Upstream::error)
+			     : Upstream::none,
+			     "cannot cast a number to %qs outside "
+			     "%<unsafe%>", tn.c_str ());
       if (uf->kind == TK_STRING)
 	{
 	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
@@ -7724,19 +7731,25 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 	{
 	  VType *pt = unalias (ut->elem);
 	  bool named = op && (op->kind == E_IDENT || is_conversion (fc, op));
-	  return !stricter_rule (loc,
-				 pt->kind != TK_STRUCT && pt->kind != TK_IFACE
-				 && named && amp
-				 ? Upstream::warning : Upstream::none,
-				 "casting %qs to %qs is only allowed in "
-				 "%<unsafe%> code", fn.c_str (), tn.c_str ());
+	  return !unsafe_rule (fc, loc,
+			       pt->kind != TK_STRUCT && pt->kind != TK_IFACE
+			       && named && amp
+			       ? unless_generic (fc, Upstream::warning)
+			       : Upstream::none,
+			       "casting %qs to %qs is only allowed in "
+			       "%<unsafe%> code", fn.c_str (), tn.c_str ());
 	}
       if (uf->kind == TK_ARRAY || uf->kind == TK_FN
 	  || (uf->kind == TK_PTR && !compatible_pointees (uf->elem,
 							  ut->elem)))
-	return !stricter_rule (loc, Upstream::none,
-			       "cannot cast %qs to %qs outside %<unsafe%>",
-			       fn.c_str (), tn.c_str ());
+	return !unsafe_rule (fc, loc,
+			     amp && uf->kind == TK_PTR
+			     && unalias (uf->elem)->kind == TK_STRUCT
+			     && unalias (ut->elem)->kind == TK_STRUCT
+			     ? unless_generic (fc, Upstream::warning)
+			     : Upstream::none,
+			     "cannot cast %qs to %qs outside %<unsafe%>",
+			     fn.c_str (), tn.c_str ());
       return true;
     case TK_FN:
       if (from_int)
@@ -7744,9 +7757,9 @@ conversion_ok (FnCtx &fc, VType *to, const Value &v, Expr *arg,
 			       "casting a number to the function type %qs is "
 			       "only allowed in %<unsafe%> code", tn.c_str ());
       if (uf->kind == TK_VOIDPTR || uf->kind == TK_PTR)
-	return !stricter_rule (loc, Upstream::none,
-			       "cannot cast %qs to %qs outside %<unsafe%>",
-			       fn.c_str (), tn.c_str ());
+	return !unsafe_rule (fc, loc, Upstream::none,
+			     "cannot cast %qs to %qs outside %<unsafe%>",
+			     fn.c_str (), tn.c_str ());
       if (uf->kind != TK_FN && uf->kind != TK_NIL)
 	{
 	  error_at (loc, "cannot cast %qs to %qs outside %<unsafe%>",
@@ -7795,30 +7808,39 @@ pointer_cast_ok (FnCtx &fc, VType *t, Value v, Expr *arg, location_t loc)
   std::string tn = type_name (ptr_to (t));
   VType *ub = unalias (t), *uv = unalias (v.type);
   if (op->kind == E_NIL)
-    {
-      error_at (op->loc, "%<nil%> is only allowed in %<unsafe%> code");
-      return false;
-    }
+    return !unsafe_rule (fc, op->loc, unless_generic (fc, Upstream::error),
+			 "%<nil%> is only allowed in %<unsafe%> code");
   bool is_struct = ub->kind == TK_STRUCT;
   if (is_integer (uv) || is_float (uv) || uv->kind == TK_INT_LIT
       || uv->kind == TK_FLOAT_LIT)
     {
       if (op->kind == E_INT && TREE_CODE (v.t) == INTEGER_CST
 	  && integer_zerop (v.t))
-	error_at (loc, "cannot null cast %s, use %<%s(unsafe { nil })%>",
-		  is_struct ? "a struct pointer" : "a pointer", tn.c_str ());
+	return !unsafe_rule (fc, loc, unless_generic (fc, Upstream::error),
+			     "cannot null cast %s, use %<%s(unsafe { nil })%>",
+			     is_struct ? "a struct pointer" : "a pointer",
+			     tn.c_str ());
       else if (is_struct)
 	/* The official V compiler lets a computed address, such as
 	   &Entry(u64(buffer) + offset), become a reference to a struct.  */
-	return !stricter_rule (loc,
-			       op->kind == E_INT || op->kind == E_IDENT
-			       ? Upstream::error : Upstream::none,
-			       "cannot cast %qs to a struct pointer outside "
-			       "%<unsafe%>", type_name (v.type).c_str ());
+	return !unsafe_rule (fc, loc,
+			     (op->kind == E_INT || op->kind == E_IDENT)
+			     && !c_interop_code (fc)
+			     ? unless_generic (fc, Upstream::error)
+			     : Upstream::none,
+			     "cannot cast %qs to a struct pointer outside "
+			     "%<unsafe%>", type_name (v.type).c_str ());
       else
-	error_at (loc, "cannot cast a number to %qs outside %<unsafe%>",
-		  tn.c_str ());
-      return false;
+	/* The official compiler does not know what a C constant is, such as
+	   C.EOF, and lets .c.v files cast any number.  */
+	return !unsafe_rule (fc, loc, c_interop_code (fc)
+				      || (op->kind == E_SELECTOR && op->a
+					  && op->a->kind == E_IDENT
+					  && op->a->name == "C")
+			     ? Upstream::none
+			     : unless_generic (fc, Upstream::error),
+			     "cannot cast a number to %qs outside %<unsafe%>",
+			     tn.c_str ());
     }
   return conversion_ok (fc, ptr_to (t), v, arg, loc, true);
 }
@@ -8355,11 +8377,11 @@ cast_value (FnCtx &fc, VType *to, Value v, Expr *arg, location_t loc)
 	    }
 	  if (reads_refs && fc.unsafe_depth == 0 && !v.unsafe_value
 	      && !translated_code (fc)
-	      && stricter_rule (loc, Upstream::none,
-				"casting %qs to %qs reads its elements as "
-				"references to another type, which is only "
-				"allowed in %<unsafe%> code",
-				v.type->name.c_str (), to->name.c_str ()))
+	      && unsafe_rule (fc, loc, Upstream::none,
+			      "casting %qs to %qs reads its elements as "
+			      "references to another type, which is only "
+			      "allowed in %<unsafe%> code",
+			      v.type->name.c_str (), to->name.c_str ()))
 	    return error_value ();
 	  return Value (fold_build1 (VIEW_CONVERT_EXPR, gt, v.t), to);
 	}
@@ -8842,11 +8864,11 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		  {
 		    if (fc.unsafe_depth == 0 && !v.unsafe_value
 			&& !translated_code (fc) && !fc.discard
-			&& stricter_rule (e->loc, Upstream::none,
-					  "reading the interface value as a "
-					  "%qs, which it may not hold, is only "
-					  "allowed in %<unsafe%> code",
-					  t->name.c_str ()))
+			&& unsafe_rule (fc, e->loc, Upstream::none,
+					"reading the interface value as a "
+					"%qs, which it may not hold, is only "
+					"allowed in %<unsafe%> code",
+					t->name.c_str ()))
 		      return error_value ();
 		    tree o = save_to_tmp (fc, v.t);
 		    return Value (fold_convert (gcc_type (pt),
@@ -9024,18 +9046,18 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 	   V compiler leaves to the programmer.  */
 	if (v.sum_payload && fc.unsafe_depth == 0 && !fc.discard
 	    && !translated_code (fc)
-	    && stricter_rule (e->loc, Upstream::none,
-			      "cannot take the address of the payload of a "
-			      "mutable sum type outside %<unsafe%>, as a "
-			      "variant assigned to the sum would replace it"))
+	    && unsafe_rule (fc, e->loc, Upstream::none,
+			    "cannot take the address of the payload of a "
+			    "mutable sum type outside %<unsafe%>, as a "
+			    "variant assigned to the sum would replace it"))
 	  return error_value ();
 	if (!flag_v_issue_compatible && fc.unsafe_depth == 0 && !fc.discard)
 	  {
 	    if (unaligned_place_p (v.t)
-		&& stricter_rule (e->loc, Upstream::none, "cannot take the "
-				  "address of %qs outside %<unsafe%>, as it is "
-				  "not aligned in its packed struct",
-				  expr_to_string (x).c_str ()))
+		&& unsafe_rule (fc, e->loc, Upstream::none, "cannot take the "
+				"address of %qs outside %<unsafe%>, as it is "
+				"not aligned in its packed struct",
+				expr_to_string (x).c_str ()))
 	      return error_value ();
 	    /* Of what an immutable place holds, which another reference to
 	       it may still replace, it is that of a copy.  */
@@ -9231,8 +9253,9 @@ lower_postfix (FnCtx &fc, Expr *e)
       /* Pointer arithmetic, which the official compiler warns about
 	 outside unsafe code.  */
       if (fc.unsafe_depth == 0 && !fc.discard && !translated_code (fc)
-	  && stricter_rule (e->loc, Upstream::warning, "pointer arithmetic is "
-			    "only allowed in %<unsafe%> blocks"))
+	  && unsafe_rule (fc, e->loc, unless_generic (fc, Upstream::warning),
+			  "pointer arithmetic is only allowed in %<unsafe%> "
+			  "blocks"))
 	return error_value ();
       tree esz = t->kind == TK_PTR && gcc_type (t->elem) != void_type_node
 		 ? TYPE_SIZE_UNIT (gcc_type (t->elem)) : size_one_node;
@@ -10120,9 +10143,10 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	 voidptr, or compared, or passed to a C function, but no null
 	 reference.  */
       if (expected && unalias (expected)->kind == TK_PTR
-	  && !null_allowed (fc, e))
+	  && !null_allowed (fc, e)
+	  && unsafe_rule (fc, e->loc, unless_generic (fc, Upstream::error),
+			  "%<nil%> is only allowed in %<unsafe%> code"))
 	{
-	  error_at (e->loc, "%<nil%> is only allowed in %<unsafe%> code");
 	  r = error_value ();
 	  break;
 	}
@@ -10535,7 +10559,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  }
 		while (unalias (arr.type)->kind == TK_PTR)
 		  arr = deref (arr);
-		if (!arr.is_mut && fc.unsafe_depth == 0)
+		if (!arr.is_mut && fc.unsafe_depth == 0 && !fc.unsafe_fn)
 		  {
 		    error_at (e->loc, "%qs is immutable, declare it with "
 				      "%<mut%> to append to it",

@@ -29,10 +29,12 @@ pub fn (s &string) free() {
 // tos creates a V string from a pointer and a length, without copying.
 @[unsafe]
 pub fn tos(s &u8, len int) string {
-	return string{
-		str:    s
-		len:    len
-		is_lit: 0
+	return unsafe {
+		string{
+			str:    s
+			len:    len
+			is_lit: 0
+		}
 	}
 }
 
@@ -86,12 +88,12 @@ pub fn (s &char) vstring_with_len(len int) string {
 // isize, to which more integer types convert implicitly than to int.
 @[unsafe]
 pub fn malloc(n isize) &u8 {
-	return &u8(C.__v_alloc(n))
+	return unsafe { &u8(C.__v_alloc(n)) }
 }
 
 @[unsafe]
 pub fn malloc_noscan(n int) &u8 {
-	return &u8(C.__v_alloc_noscan(n))
+	return unsafe { &u8(C.__v_alloc_noscan(n)) }
 }
 
 pub fn vcalloc(n int) &u8 {
@@ -104,12 +106,12 @@ pub fn vcalloc_noscan(n int) &u8 {
 
 @[unsafe]
 pub fn realloc_data(old &u8, old_size int, new_size int) &u8 {
-	return &u8(C.__v_realloc(old, old_size, new_size))
+	return unsafe { &u8(C.__v_realloc(old, old_size, new_size)) }
 }
 
 @[unsafe]
 pub fn v_realloc(b &u8, n int) &u8 {
-	return &u8(C.__v_realloc(b, 0, n))
+	return unsafe { &u8(C.__v_realloc(b, 0, n)) }
 }
 
 // free frees memory allocated with malloc.
