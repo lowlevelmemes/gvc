@@ -6354,6 +6354,17 @@ lower_shared_map_stmt (FnCtx &fc, Stmt *s)
     }
   if (maps.empty () || !self_locking_write (fc, s, &blk, &name))
     return false;
+  /* In a lock block, that would be one in another, which the official compiler
+     refuses but for increments.  */
+  if (!s->expr || s->expr->kind != E_POSTFIX)
+    for (auto &sc : fc.scopes)
+      if (!sc.locked.empty ())
+	{
+	  error_at (s->loc, "%qs is %<shared%> and cannot be locked "
+		    "automatically in a %<lock%> or %<rlock%> block, which "
+		    "needs to lock it too", name.c_str ());
+	  return true;
+	}
   with_shared_locked (fc, blk, name, false, [&] () {
     lower_stmt (fc, s);
     return Value (build_empty_stmt (s->loc), bt.void_);

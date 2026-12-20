@@ -95,7 +95,8 @@ class Parser
 public:
   Parser (const char *path, std::vector<Token> &toks, static_cond_fn ev)
     : path_ (path), toks_ (toks), pos_ (0), eval_cond_ (ev),
-      no_struct_init_ (0), errors_ (0), fu_ (nullptr), in_unsafe_ (0)
+      no_struct_init_ (0), errors_ (0), fu_ (nullptr), in_unsafe_ (0),
+      in_lock_ (0)
   {}
 
   FileUnit *parse_file_unit ();
@@ -110,6 +111,7 @@ private:
   int errors_;
   FileUnit *fu_;
   int in_unsafe_;
+  int in_lock_;
   bool range_ok_ = false;
   /* The depth of array literals whose elements are being parsed.  */
   int array_lit_ = 0;
@@ -148,7 +150,8 @@ private:
     return false;
   }
   bool expect (TokKind k);
-  void error (location_t l, const char *msg, const char *arg = nullptr);
+  void error (location_t l, const char *msg, const char *arg = nullptr)
+    ATTRIBUTE_GCC_DIAG (3, 0);
   void sync_to_line ();
   bool name_like () const
   {
@@ -241,7 +244,7 @@ Parser::error (location_t l, const char *msg, const char *arg)
   if (arg)
     error_at (l, msg, arg);
   else
-    error_at (l, "%s", msg);
+    error_at (l, msg);
   errors_++;
 }
 
@@ -2749,6 +2752,11 @@ Parser::parse_lock_stmt ()
 {
   location_t l = loc ();
   Expr *e = new_expr (E_LOCK, l);
+  /* As with the official compiler: threads that lock the same values in
+     different orders wait for each other for ever.  */
+  if (in_lock_)
+    error (l, "nested %<lock%> and %<rlock%> blocks are not allowed, lock all "
+	   "values in one");
   /* lock a, b; rlock c { } - also `lock a { }`.  */
   while (at (K_LOCK) || at (K_RLOCK))
     {
@@ -2768,7 +2776,9 @@ Parser::parse_lock_stmt ()
 	}
       accept (T_SEMI);
     }
+  in_lock_++;
   e->block = parse_block ();
+  in_lock_--;
   Stmt *s = new_stmt (S_EXPR, l);
   s->expr = e;
   return s;
