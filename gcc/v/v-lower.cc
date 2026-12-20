@@ -6810,6 +6810,21 @@ loop_var (FnCtx &fc, Stmt *s, bool key, VType *t)
   return l != UNKNOWN_LOCATION ? l : s->loc;
 }
 
+/* The array or string V, as a loop over its elements reads it each time: as
+   with the official compiler, the loop goes on over the elements that its
+   body appends, and stops where the body removes them.  What is in a sum or
+   an option, whose value the body may replace by one of another type, is
+   copied before the loop.  */
+
+static tree
+looped_place (FnCtx &fc, Value v)
+{
+  if (!v.lvalue || DECL_P (v.t) || v.held_in || v.sum_payload || v.mut_opt
+      || unaligned_place_p (v.t) || fc.discard)
+    return save_to_tmp (fc, v.t);
+  return build_simple_mem_ref (save_to_tmp (fc, addr_of (fc, v)));
+}
+
 static void
 lower_for_in (FnCtx &fc, Stmt *s)
 {
@@ -7029,7 +7044,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
       else if (ct->kind == TK_STRING)
 	{
 	  elem = bt.u8;
-	  base = save_to_tmp (fc, coll.t);
+	  base = looped_place (fc, coll);
 	  len = str_field (base, "len");
 	}
       else
@@ -7037,7 +7052,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  elem = ct->elem;
 	  /* That of an option is read each time (see above).  */
 	  bool again = src->kind == E_IDENT && src->name[0] == '\x01';
-	  base = again ? coll.t : save_to_tmp (fc, coll.t);
+	  base = again ? coll.t : looped_place (fc, coll);
 	  len = arr_field (base, "len");
 	}
       for_loop_frame (fc, s, top, brk, cont);
