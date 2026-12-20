@@ -66,7 +66,7 @@ fn early(p &My, mut bytes Bytes) int {
 	y := read(m)
 	z := copy_out(mut m)
 	w := m.copy()
-	q := p
+	q := unsafe { p }
 	keep(q)
 	return x + y + z.n + w.n + m.get() + bytes.first()
 }

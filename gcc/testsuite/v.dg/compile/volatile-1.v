@@ -24,7 +24,7 @@ fn wait_flag() {
 }
 
 fn wait_local(p &Regs) {
-	mut volatile r := p
+	mut volatile r := unsafe { p }
 	for r.status == 0 {
 	}
 }

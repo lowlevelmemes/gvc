@@ -119,6 +119,26 @@ map_value_p (FnCtx &fc, Expr *x)
   return t && unalias (t)->kind == TK_MAP;
 }
 
+/* Report an error where the argument A, the place V, of a `mut` parameter is
+   immutable.  As with the official compiler, unsafe code may let a function
+   change an immutable field, as it may assign to it, and of references only
+   the variables are checked, also in unsafe code.  */
+
+static void
+check_mut_arg (FnCtx &fc, Expr *a, const Value &v)
+{
+  if (!v.lvalue || v.is_mut)
+    return;
+  Expr *x = strip_parens (a);
+  if (unalias (v.type)->kind == TK_PTR
+      ? x->kind != E_IDENT || translated_code (fc)
+      : fc.unsafe_depth > 0 && x->kind == E_SELECTOR)
+    return;
+  stricter_rule (a->loc, map_value_p (fc, a) ? Upstream::none
+		 : Upstream::error, "%qs is immutable, it cannot be passed as "
+		 "a %<mut%> argument", expr_to_string (a).c_str ());
+}
+
 /* Whether the method NAME of the type T changes its receiver.  */
 
 static bool
@@ -1748,6 +1768,8 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  if (unalias (v.type)->kind == TK_PTR
 	      && unalias (unalias (v.type)->elem) == unalias (pt))
 	    {
+	      if (!f->is_c)
+		check_mut_arg (fc, a, v);
 	      vec_safe_push (av, v.t);
 	      continue;
 	    }
@@ -1757,17 +1779,9 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	      ok = false;
 	      continue;
 	    }
-	  /* Unsafe code may let a function change an immutable field, as with
-	     the official compiler, as it may assign to it.  */
-	  if (!v.is_mut && !f->is_c
-	      && !(fc.unsafe_depth > 0
-		   && strip_parens (a)->kind == E_SELECTOR))
-	    stricter_rule (a->loc, map_value_p (fc, a) ? Upstream::none
-			   : Upstream::error, "%qs is immutable, it cannot be "
-			   "passed as a %<mut%> argument",
-			   expr_to_string (a).c_str ());
 	  if (!f->is_c)
 	    {
+	      check_mut_arg (fc, a, v);
 	      v = lend_place (fc, v, v_fn_may_keep_param (f, (int) i)
 				     || unalias (pt)->kind == TK_IFACE, true,
 			      a->loc);
@@ -4244,7 +4258,11 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 		      v.mut_opt = d;
 		    }
 		  else if (i < im.param_mut.size () && im.param_mut[i])
-		    v = lower_lvalue (fc, e->args[i]);
+		    {
+		      v = lower_lvalue (fc, e->args[i]);
+		      if (v.ok ())
+			check_mut_arg (fc, e->args[i], v);
+		    }
 		  else
 		    v = lower_expr (fc, e->args[i], pt);
 		  if (!v.ok ())

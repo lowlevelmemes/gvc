@@ -40,6 +40,7 @@ fn C.__v_thread_id() u64
 fn C.__v_thread_yield()
 
 // Mutex is a mutual exclusion lock.
+@[heap]
 pub struct Mutex {
 mut:
 	h voidptr
@@ -90,6 +91,7 @@ fn unlock_ref(m &Mutex) {
 }
 
 // RwMutex is a lock that can be held by many readers or one writer.
+@[heap]
 pub struct RwMutex {
 mut:
 	h voidptr
@@ -146,6 +148,7 @@ pub fn (m &RwMutex) str() string {
 }
 
 // Semaphore is a counting semaphore.
+@[heap]
 pub struct Semaphore {
 mut:
 	h voidptr
@@ -195,6 +198,7 @@ pub fn (mut s Semaphore) destroy() {
 }
 
 // WaitGroup waits for a collection of tasks to finish.
+@[heap]
 pub struct WaitGroup {
 mut:
 	h voidptr

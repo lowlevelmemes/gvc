@@ -5139,6 +5139,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
 			      "field, call %<clone%> method (or use a "
 			      "reference)");
 		}
+	      /* Not of the literal that the last arguments of a call make, nor
+		 of a @[heap] struct.  */
+	      if (e->type && unalias (f.type)->kind == TK_PTR
+		  && !(u->st && u->st->is_heap))
+		check_ref_param_given (fc, it->second);
 	      v = lower_expr (fc, it->second, f.type);
 	      v = implicit_slice_clone (fc, strip_parens (it->second), v,
 					f.is_mut);

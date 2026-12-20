@@ -4896,6 +4896,37 @@ check_ref_of_const (FnCtx &fc, Expr *rhs)
 	      x->name.c_str ());
 }
 
+/* As with the official compiler, outside unsafe code a variable is not
+   declared with the value X, nor a field of a struct literal given it, that is
+   the name of a parameter that refers to a struct, unless that is a @[heap]
+   one: what it refers to may be immutable.  */
+
+void
+check_ref_param_given (FnCtx &fc, Expr *x)
+{
+  if (!x || x->kind != E_IDENT || fc.unsafe_depth > 0 || fc.discard
+      || translated_code (fc) || !fc.subst.empty ())
+    return;
+  LocalVar *lv = fc.lookup_var (x->name);
+  if (!lv || !lv->ref_param || lv->type->kind != TK_PTR)
+    return;
+  /* Not the receiver, nor a parameter of a function literal.  */
+  FnInfo *f = fc.fn ? fc.fn : fc.enclosing_fn;
+  bool param = false;
+  if (f && f->decl && (fc.fn || lv->captured))
+    for (const Param &p : f->decl->sig.params)
+      param |= p.name == x->name;
+  VType *u = unalias (lv->type->elem);
+  if (!param || u->kind != TK_STRUCT)
+    return;
+  resolve_struct (u);
+  if (u->st && !u->st->is_heap)
+    error_at (x->loc, "%qs cannot be assigned outside %<unsafe%> blocks as it "
+	      "might refer to an object stored on stack; consider declaring "
+	      "%qs as %<@[heap]%>", x->name.c_str (),
+	      type_name (lv->type->elem).c_str ());
+}
+
 /* As with the official compiler, a mutable variable is not declared or
    assigned outside unsafe code a struct literal, RHS, of which a mutable
    field refers to an immutable variable.  */
@@ -5309,7 +5340,10 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	}
       check_collection_copy (fc, s, i, v.type, nullptr);
       if (i < s->rhs.size ())
-	check_ref_of_const (fc, s->rhs[i]);
+	{
+	  check_ref_of_const (fc, s->rhs[i]);
+	  check_ref_param_given (fc, s->rhs[i]);
+	}
       LocalVar *dl = declare_local (fc, l->name, v.type, v.t,
 				    s->lhs_mut[i], l->loc);
       if (dl && s->lhs_mut[i] && i < s->rhs.size ())
