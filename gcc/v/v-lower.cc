@@ -3688,8 +3688,11 @@ emit_fn_body (FnInfo *f)
   fc.fn_body_stmts = &f->decl->body->stmts;
   fc.has_fn_defers = registers_fn_defers (f->decl->body);
   begin_before_vinit (fc, f);
+  if (f->noreturn)
+    check_noreturn_body (fc, f->decl);
   begin_recover (fc, f->decl->body);
   lower_stmts (fc, f->decl->body->stmts, 0);
+  check_missing_return (fc, f->decl, f->ret, false);
   fc.pop_scope ();
 
   tree body = fc.pop_stmts ();
@@ -4013,8 +4016,11 @@ finish_recover (FnCtx &fc, tree body, VType *ret)
 		   "value, which holds a null %s; return an option instead",
 		   type_name (ret).c_str (), kind);
   if (fc.fn && fc.fn->noreturn)
-    stricter_rule (loc, Upstream::none, "a %<@[noreturn]%> function cannot "
-		   "recover from panics, as it then returns");
+    {
+      stricter_rule (loc, Upstream::none, "a %<@[noreturn]%> function cannot "
+		     "recover from panics, as it then returns");
+      TREE_THIS_VOLATILE (fc.fndecl) = 0;
+    }
   if (ret && unalias (ret)->kind != TK_VOID)
     zero = build_zero_cst (gcc_type (ret));
   append_to_statement_list_force (build_return (fc, zero), &handler);

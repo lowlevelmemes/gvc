@@ -286,54 +286,143 @@ match_covers_all (FnCtx &fc, Expr *x)
   return true;
 }
 
-static bool
-has_break (Block *b)
-{
-  std::function<bool (Expr *)> ex;
-  std::function<bool (Block *)> bl = [&] (Block *x) {
-    if (x)
-      for (Stmt *s : x->stmts)
-	{
-	  if (s->kind == S_BREAK || bl (s->body) || ex (s->expr))
-	    return true;
-	  if (s->else_stmt
-	      && (bl (s->else_stmt->body) || ex (s->else_stmt->expr)))
-	    return true;
-	}
-    return false;
-  };
-  ex = [&] (Expr *x) {
-    if (!x)
-      return false;
-    for (auto &br : x->ifs)
-      if (bl (br.body))
-	return true;
-    for (auto &br : x->matches)
-      if (bl (br.body))
-	return true;
-    return bl (x->block);
-  };
-  return bl (b);
-}
+/* Whether the block B has a statement of the kind KIND, but for those of the
+   function literals in it.  */
 
 static bool
-leaves_function (FnCtx &fc, Block *b)
+block_has (Block *b, StmtKind kind)
 {
-  if (!b || b->stmts.empty ())
+  std::function<bool (Expr *)> ex;
+  std::function<bool (Stmt *)> st = [&] (Stmt *s) -> bool {
+    if (!s)
+      return false;
+    if (s->kind == kind || block_has (s->body, kind) || ex (s->expr)
+	|| ex (s->msg) || st (s->init) || st (s->post) || st (s->else_stmt))
+      return true;
+    for (Expr *x : s->lhs)
+      if (ex (x))
+	return true;
+    for (Expr *x : s->rhs)
+      if (ex (x))
+	return true;
     return false;
-  Stmt *s = b->stmts.back ();
+  };
+  ex = [&] (Expr *e) -> bool {
+    if (!e || e->kind == E_FN_LIT || e->kind == E_LAMBDA)
+      return false;
+    if (ex (e->a) || ex (e->b) || ex (e->c) || block_has (e->block, kind))
+      return true;
+    for (Expr *a : e->args)
+      if (ex (a))
+	return true;
+    for (auto &br : e->ifs)
+      if (ex (br.cond) || block_has (br.body, kind))
+	return true;
+    for (auto &br : e->matches)
+      if (block_has (br.body, kind))
+	return true;
+    for (auto &br : e->selects)
+      if (st (br.stmt) || block_has (br.body, kind))
+	return true;
+    return false;
+  };
+  if (b)
+    for (Stmt *s : b->stmts)
+      if (st (s))
+	return true;
+  return false;
+}
+
+/* Whether the call X is of a function that does not return.  */
+
+static bool
+call_never_returns (FnCtx &fc, Expr *x)
+{
+  Expr *c = x->a ? strip_parens (x->a) : nullptr;
+  if (!c)
+    return false;
+  auto marked = [] (FnInfo *f) {
+    FnDecl *d = !f ? nullptr : f->decl ? f->decl
+		: f->generic_of ? f->generic_of->decl : nullptr;
+    return d && find_attr (d->attrs, "noreturn");
+  };
+  if (c->kind == E_IDENT)
+    {
+      if (fc.lookup_var (c->name))
+	return false;
+      return c->name == "panic" || c->name == "exit"
+	     || marked (find_fn_named (fc, c->name));
+    }
+  if (c->kind != E_SELECTOR || !c->a)
+    return false;
+  Expr *q = strip_parens (c->a);
+  if (q->kind == E_IDENT && !fc.lookup_var (q->name))
+    {
+      if (q->name == "C")
+	return c->name == "exit" || c->name == "abort"
+	       || marked (find_c_fn (fc.mod, c->name));
+      if (fc.file)
+	{
+	  FileScope &fs = file_scope (fc.file);
+	  auto it = fs.aliases.find (q->name);
+	  if (it != fs.aliases.end ())
+	    {
+	      auto f = it->second->fns.find (c->name);
+	      return f != it->second->fns.end () && marked (f->second);
+	    }
+	}
+    }
+  VType *t = expr_type_quiet (fc, q);
+  while (t && !is_error (t) && unalias (t)->kind == TK_PTR
+	 && unalias (t)->elem)
+    t = unalias (t)->elem;
+  return t && !is_error (t) && marked (find_method (t, c->name, nullptr));
+}
+
+static bool leaves_function (FnCtx &fc, Block *b);
+
+/* Whether nothing is executed after the statement S in its function.  */
+
+static bool
+stmt_leaves (FnCtx &fc, Stmt *s)
+{
   if (s->kind == S_RETURN)
     return true;
   if (s->kind == S_BLOCK || s->kind == S_LOCK)
     return leaves_function (fc, s->body);
   if (s->kind == S_FOR)
-    return !has_break (s->body);
+    return !block_has (s->body, S_BREAK);
   if (s->kind == S_ASSERT)
     return flag_v_issue_compatible && s->expr && s->expr->kind == E_BOOL
 	   && !s->expr->flag;
+  if (s->kind == S_COMPTIME_IF)
+    {
+      /* All of its branches, or in an instance of a generic function, the
+	 one that it takes.  */
+      bool all = true;
+      for (Stmt *c = s; c; c = c->else_stmt)
+	{
+	  all = all && leaves_function (fc, c->body);
+	  if (c->kind == S_COMPTIME_IF && !c->else_stmt)
+	    all = false;
+	  if (c->kind != S_COMPTIME_IF)
+	    break;
+	}
+      if (all)
+	return true;
+      if (fc.subst.empty ())
+	return s->expr && s->expr->kind == E_BOOL && s->expr->flag
+	       && leaves_function (fc, s->body);
+      for (Stmt *c = s; c; c = c->else_stmt)
+	if (c->kind != S_COMPTIME_IF || eval_comptime_cond (fc, c->expr))
+	  return leaves_function (fc, c->body);
+      return false;
+    }
   if (s->kind != S_EXPR || !s->expr)
     return false;
   Expr *x = strip_parens (s->expr);
+  if (x->kind == E_UNSAFE || x->kind == E_LOCK)
+    return leaves_function (fc, x->block);
   if (x->kind == E_IF && !x->ifs.empty () && !x->ifs.back ().cond)
     {
       for (auto &br : x->ifs)
@@ -348,13 +437,82 @@ leaves_function (FnCtx &fc, Block *b)
 	all = all && leaves_function (fc, br.body);
       return all;
     }
-  if (x->kind != E_CALL || !x->a || x->a->kind != E_IDENT
-      || fc.lookup_var (x->a->name))
-    return false;
-  if (x->a->name == "panic" || x->a->name == "exit")
-    return true;
-  FnInfo *f = find_fn_named (fc, x->a->name);
-  return f && f->decl && find_attr (f->decl->attrs, "noreturn");
+  if (x->kind == E_COMPTIME_CALL)
+    return x->name == "compile_error";
+  return x->kind == E_CALL && call_never_returns (fc, x);
+}
+
+static bool
+leaves_function (FnCtx &fc, Block *b)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      if (stmt_leaves (fc, s))
+	return true;
+  return false;
+}
+
+/* Report the function or the function literal D, which returns a RET, where
+   its end is reached without a return statement.  The official compiler does
+   too, but for where a statement of it has an `or' block that leaves the
+   function, which it does only sometimes.  */
+
+void
+check_missing_return (FnCtx &fc, FnDecl *d, VType *ret, bool literal)
+{
+  VType *u = ret ? unalias (ret) : nullptr;
+  if (!u || is_error (u) || u->kind == TK_VOID || translated_code (fc)
+      || ((u->kind == TK_OPTION || u->kind == TK_RESULT)
+	  && (!u->elem || unalias (u->elem)->kind == TK_VOID))
+      || find_attr (d->attrs, "naked") || find_attr (d->attrs, "_naked")
+      || leaves_function (fc, d->body))
+    return;
+  Upstream up = Upstream::error;
+  /* Nor does it look into what ends a generic function by propagating the
+     failure of a call.  */
+  Stmt *last = d->body->stmts.empty () ? nullptr : d->body->stmts.back ();
+  if (!fc.subst.empty () && last && last->kind == S_EXPR && last->expr)
+    {
+      Expr *x = strip_parens (last->expr);
+      if (x->kind == E_OR && (x->or_kind == OR_PROPAGATE_OPT
+			      || x->or_kind == OR_PROPAGATE_RES))
+	up = Upstream::none;
+    }
+  for (Stmt *s : d->body->stmts)
+    {
+      std::vector<Expr *> xs (s->rhs);
+      xs.push_back (s->expr);
+      for (Expr *x : xs)
+	if (x && strip_parens (x)->kind == E_OR
+	    && leaves_function (fc, strip_parens (x)->block))
+	  up = Upstream::none;
+    }
+  if (literal)
+    stricter_rule (d->loc, up, "missing return at the end of an anonymous "
+		   "function");
+  else
+    stricter_rule (d->loc, up, "missing return at end of function %qs",
+		   d->name.c_str ());
+}
+
+/* As the official compiler, refuse the function D, which @[noreturn] marks,
+   where it may return after all.  */
+
+void
+check_noreturn_body (FnCtx &fc, FnDecl *d)
+{
+  bool returns = block_has (d->body, S_RETURN);
+  if (!returns && leaves_function (fc, d->body))
+    return;
+  /* GCC need not warn about it too.  */
+  TREE_THIS_VOLATILE (fc.fndecl) = 0;
+  if (returns)
+    error_at (d->loc, "%<@[noreturn]%> functions cannot use return "
+	      "statements");
+  else
+    error_at (d->loc, "%<@[noreturn]%> functions should end with a call to "
+	      "another %<@[noreturn]%> function, or with an infinite "
+	      "%<for {}%> loop");
 }
 
 /* Whether a statement of the block B may replace what PATH is, or what it
@@ -6161,6 +6319,7 @@ emit_closure_body (FnDecl *fd, tree fndecl, Module *mod, FileUnit *file,
       fc.has_fn_defers = registers_fn_defers (fd->body);
       begin_recover (fc, fd->body);
       lower_stmts (fc, fd->body->stmts, 0);
+      check_missing_return (fc, fd, ret, true);
       /* `fn () ! { ... }` may fall off its end: success.  */
       VType *ur = ret ? unalias (ret) : nullptr;
       if (ur && (ur->kind == TK_OPTION || ur->kind == TK_RESULT)
