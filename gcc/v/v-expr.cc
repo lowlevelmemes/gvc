@@ -962,6 +962,8 @@ wrap_option (FnCtx &fc, Value v, VType *opt, location_t loc)
   VType *et = unalias (ot)->elem;
   if (unalias (et)->kind != TK_VOID)
     {
+      if (refuse_int_as_float (fc, v, et, loc, nullptr))
+	return error_value ();
       Value c = convert_to (fc, v, et, loc);
       if (!c.ok ())
 	return error_value ();
@@ -2162,6 +2164,43 @@ c_conversion (FnCtx &fc, Value v, VType *to, Value &out)
   return false;
 }
 
+/* Report V, an integer that would become a float of type TO by itself as
+   CTX, or where there is no name for it, if the official compiler has it
+   converted there only explicitly.  */
+
+bool
+refuse_int_as_float (FnCtx &fc, const Value &v, VType *to, location_t loc,
+		     const char *ctx)
+{
+  if (!v.ok () || is_error (to) || !fc.subst.empty () || translated_code (fc))
+    return false;
+  VType *f = unalias (v.type), *t = unalias (to);
+  if (t->kind != TK_FLOAT)
+    return false;
+  auto is = [&] (const char *s) { return ctx && strcmp (ctx, s) == 0; };
+  bool no = false;
+  if (f->kind == TK_FLOAT)
+    no = is ("argument") && f->bits > t->bits && !TREE_CONSTANT (v.t);
+  else if (f->kind == TK_INT && f->is_char)
+    no = true;
+  else if (f->kind == TK_INT)
+    {
+      bool wide = f == bt.i64 || f == bt.u64;
+      bool constant = f == bt.int_ && TREE_CODE (v.t) == INTEGER_CST;
+      no = is ("assignment") ? f != bt.int_ || (t != bt.f64 && !constant)
+	   : is ("`or` block value") ? !constant
+	   : is ("argument") ? wide || f->is_rune || f == bt.uint
+	   : is ("return value") ? wide
+	   : is ("branch value") ? f->is_rune
+	   : f->is_rune || f == bt.uint;
+    }
+  if (no)
+    error_at (loc, "cannot use %qs as %qs%s%s; convert it explicitly",
+	      v.type->name.c_str (), to->name.c_str (), ctx ? " in " : "",
+	      ctx ? ctx : "");
+  return no;
+}
+
 Value
 convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 {
@@ -2169,6 +2208,10 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
     return error_value ();
   if (v.type == to)
     return v;
+  if (ctx && strcmp (ctx, "conversion") != 0 && strcmp (ctx, "C argument") != 0
+      && strcmp (ctx, "`as` cast") != 0
+      && refuse_int_as_float (fc, v, to, loc, ctx))
+    return error_value ();
   VType *f = unalias (v.type);
   VType *t = unalias (to);
   tree gt = gcc_type (to);
@@ -2334,9 +2377,9 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	     take integer arguments of other types only where those promote
 	     to the parameter's type; values otherwise convert to any
 	     integer type.  */
-	  if (f->is_char != t->is_char)
+	  if (f->is_char != t->is_char && !(f == bt.u8 && t->is_char))
 	    break;
-	  if (ctx && strcmp (ctx, "argument") == 0
+	  if (f != bt.u8 && ctx && strcmp (ctx, "argument") == 0
 	      && !int_argument_promotes (f, t))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
@@ -2344,7 +2387,8 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
       break;
     case TK_FLOAT:
       if (f->kind == TK_INT_LIT || f->kind == TK_FLOAT_LIT
-	  || f->kind == TK_FLOAT || f->kind == TK_INT)
+	  || f->kind == TK_FLOAT
+	  || (f->kind == TK_INT && (!f->is_char || !fc.subst.empty ())))
 	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_BOOL:
@@ -6162,7 +6206,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	  key = lower_expr (fc, e->b, t->elem);
 	}
 	fc.field_write = field_write;
-	key = convert_to (fc, key, t->elem, e->b->loc);
+	key = map_key_value (fc, key, t->elem, e->b->loc);
 	if (!key.ok ())
 	  return error_value ();
 	/* As with the official compiler, a write to a field of a value in
@@ -6571,7 +6615,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
 	  if (!writable_ok (fc, place, lhs, loc, T_ASSIGN))
 	    return error_value ();
 	  Value key = lower_expr (fc, lhs->b, bt_->elem);
-	  key = convert_to (fc, key, bt_->elem, lhs->b->loc);
+	  key = map_key_value (fc, key, bt_->elem, lhs->b->loc);
 	  Value val = convert_to (fc, rhs, bt_->elem2, loc, "assignment");
 	  if (!key.ok () || !val.ok ())
 	    return error_value ();
@@ -6724,6 +6768,86 @@ mixed_sign_compare (FnCtx &fc, tree_code code, Value a, Value b)
   return Value (r, bt.bool_);
 }
 
+/* The comparison CODE of the integers A and B of any two types, by their
+   values: neither is cut to the type of the other.  */
+
+static Value
+compare_integers (FnCtx &fc, tree_code code, Value a, Value b)
+{
+  tree ta = TREE_TYPE (a.t), tb = TREE_TYPE (b.t);
+  if (TYPE_UNSIGNED (ta) != TYPE_UNSIGNED (tb))
+    {
+      tree s = TYPE_UNSIGNED (ta) ? tb : ta, u = TYPE_UNSIGNED (ta) ? ta : tb;
+      if (TYPE_PRECISION (s) <= TYPE_PRECISION (u))
+	return mixed_sign_compare (fc, code, a, b);
+      ta = s;
+    }
+  else if (TYPE_PRECISION (tb) > TYPE_PRECISION (ta))
+    ta = tb;
+  return Value (fold_build2 (code, boolean_type_node, fold_convert (ta, a.t),
+			     fold_convert (ta, b.t)), bt.bool_);
+}
+
+/* Whether T is the type of integers, not of literals, which compare by
+   their values.  */
+
+static bool
+typed_integer_p (VType *t)
+{
+  return unalias (t)->kind == TK_INT;
+}
+
+/* The comparison of I with the bound END of a range, which is at or after
+   it: the bound keeps its type, and so its value.  */
+
+tree
+range_ended (FnCtx &fc, Value i, Value end)
+{
+  return compare_integers (fc, GE_EXPR, i, end).t;
+}
+
+/* X as it is looked for among elements of type ET: an integer stays as it
+   is, as it may be one that no element can be.  */
+
+Value
+searched_value (FnCtx &fc, Value x, VType *et, location_t loc)
+{
+  if (x.ok () && typed_integer_p (x.type) && typed_integer_p (et)
+      && unalias (x.type)->is_char == unalias (et)->is_char)
+    return x;
+  if (refuse_int_as_float (fc, x, et, loc, nullptr))
+    return error_value ();
+  return convert_to (fc, x, et, loc);
+}
+
+/* The value V converted to the type ET of what it is stored in: an integer
+   becomes a float only where the official compiler has it as CTX, or where
+   there is no name for it.  */
+
+Value
+stored_value (FnCtx &fc, Value v, VType *et, location_t loc, const char *ctx)
+{
+  if (refuse_int_as_float (fc, v, et, loc, ctx))
+    return error_value ();
+  return convert_to (fc, v, et, loc);
+}
+
+/* The key K of a map with keys of type KT: a rune is none for a map of other
+   integers, as with the official compiler.  */
+
+Value
+map_key_value (FnCtx &fc, Value k, VType *kt, location_t loc)
+{
+  if (k.ok () && unalias (k.type)->is_rune && typed_integer_p (kt)
+      && !unalias (kt)->is_rune && fc.subst.empty () && !translated_code (fc))
+    {
+      error_at (loc, "cannot use %qs as %qs in map key; convert it explicitly",
+		k.type->name.c_str (), kt->name.c_str ());
+      return error_value ();
+    }
+  return stored_value (fc, k, kt, loc);
+}
+
 Value
 build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
 {
@@ -6859,10 +6983,9 @@ build_eq (FnCtx &fc, Value a, Value b, location_t loc, bool ne)
   }
   if (is_numeric (ta) && is_numeric (tb))
     {
+      if (typed_integer_p (ta) && typed_integer_p (tb))
+	return compare_integers (fc, ne ? NE_EXPR : EQ_EXPR, a, b);
       VType *ct = common_type (a.type, b.type);
-      if (!ct && is_integer (ta) && is_integer (tb)
-	  && ta->kind != TK_INT_LIT && tb->kind != TK_INT_LIT)
-	return mixed_sign_compare (fc, ne ? NE_EXPR : EQ_EXPR, a, b);
       if (!ct)
 	{
 	  error_at (loc, "cannot compare %qs and %qs", a.type->name.c_str (),
@@ -6985,8 +7108,33 @@ comparable_p (FnCtx &fc, const Value &a, const Value &b)
 				    || ta->kind == TK_MAP);
   if (either (TK_CHAN))
     return either (TK_VOIDPTR) && !fc.subst.empty ();
-  if ((ta->is_rune && is_float (tb)) || (tb->is_rune && is_float (ta)))
-    return false;
+  if (is_numeric (ta) && is_numeric (tb))
+    {
+      /* A char is equal to bytes and literals alone, and a rune or a uint
+	 to no float.  */
+      if (ta->is_char || tb->is_char)
+	{
+	  VType *o = ta->is_char ? tb : ta;
+	  const Value &ov = ta->is_char ? b : a;
+	  return o == bt.u8 || o->kind == TK_INT_LIT
+		 || (o->is_rune && !fc.subst.empty ()
+		     && TREE_CODE (ov.t) == INTEGER_CST);
+	}
+      if (((ta->is_rune || ta == bt.uint) && is_float (tb))
+	  || ((tb->is_rune || tb == bt.uint) && is_float (ta)))
+	return false;
+      /* Nor is a signed integer to an unsigned one that is wider, unless
+	 its value is known.  */
+      if (!fc.subst.empty () || ta->kind != TK_INT || tb->kind != TK_INT
+	  || ta->is_rune || tb->is_rune || ta->is_signed == tb->is_signed)
+	return true;
+      const Value &s = ta->is_signed ? a : b, &u = ta->is_signed ? b : a;
+      Expr *ux = strip_parens (u.src);
+      return unalias (s.type)->bits >= unalias (u.type)->bits
+	     || TREE_CODE (s.t) == INTEGER_CST
+	     || TREE_CODE (u.t) == INTEGER_CST
+	     || (ux && (ux->kind == E_SIZEOF || ux->kind == E_OFFSETOF));
+    }
   bool pa = is_ptr_like (ta), pb = is_ptr_like (tb);
   if (pa && pb)
     return either (TK_VOIDPTR)
@@ -7145,6 +7293,13 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     }
   tree_code code = op == T_LT ? LT_EXPR : op == T_LE ? LE_EXPR
 		   : op == T_GT ? GT_EXPR : GE_EXPR;
+  /* As with the official compiler, a char is ordered as the number that it
+     is.  */
+  for (Value *v : { &a, &b })
+    if (unalias (v->type)->is_char && is_numeric (ta) && is_numeric (tb))
+      *v = Value (fold_convert (gcc_type (bt.int_), v->t), bt.int_);
+  ta = unalias (a.type);
+  tb = unalias (b.type);
   if (ta->kind == TK_STRING && tb->kind == TK_STRING)
     {
       tree c = build_call_n (rt ("__v_string_cmp"), 2, a.t, b.t);
@@ -7153,19 +7308,14 @@ build_compare (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
     }
   if (is_numeric (ta) && is_numeric (tb))
     {
+      if (typed_integer_p (ta) && typed_integer_p (tb))
+	return compare_integers (fc, code, a, b);
       VType *ct = common_type (a.type, b.type);
       if (!ct)
 	{
-	  /* Mixed signedness: compare the values.  */
-	  if (is_integer (ta) && is_integer (tb)
-	      && ta->kind != TK_INT_LIT && tb->kind != TK_INT_LIT)
-	    return mixed_sign_compare (fc, code, a, b);
-	  else
-	    {
-	      error_at (loc, "cannot compare %qs and %qs",
-			a.type->name.c_str (), b.type->name.c_str ());
-	      return error_value ();
-	    }
+	  error_at (loc, "cannot compare %qs and %qs", a.type->name.c_str (),
+		    b.type->name.c_str ());
+	  return error_value ();
 	}
       if (ct->kind == TK_INT_LIT)
 	ct = bt.int_;
@@ -7608,7 +7758,9 @@ build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc)
 				 fold_convert (gcc_type (ta), b.t)), a.type);
     }
   (void) is_flag_enum;
-  if (!is_numeric (ta) || !is_numeric (tb))
+  bool bits = op == T_AMP || op == T_PIPE || op == T_CARET;
+  if (!is_numeric (ta) || !is_numeric (tb) || ta->is_char || tb->is_char
+      || (bits && (is_float (ta) || is_float (tb))))
     {
       error_at (loc, "invalid operands to %qs: %qs and %qs",
 		tok_kind_name (op), a.type->name.c_str (),
@@ -9051,7 +9203,7 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 		while (unalias (m.type)->kind == TK_PTR)
 		  m = deref (m);
 		Value key = lower_expr (fc, ix->b, cu->elem);
-		key = convert_to (fc, key, cu->elem, ix->b->loc);
+		key = map_key_value (fc, key, cu->elem, ix->b->loc);
 		if (!key.ok ())
 		  return key;
 		tree kp = map_key_ptr (fc, key, cu->elem);
@@ -9623,6 +9775,12 @@ lower_postfix (FnCtx &fc, Expr *e)
   if (!writable_ok (fc, v, e->a, e->loc, e->op))
     return error_value ();
   VType *t = unalias (v.type);
+  if (t->is_char && !translated_code (fc))
+    {
+      error_at (e->loc, "%qs needs a number, not %qs",
+		tok_kind_name (e->op), v.type->name.c_str ());
+      return error_value ();
+    }
   tree gt = TREE_TYPE (v.t);
   bool atomic = atomic_ref_p (v.t);
   tree addr = save_to_tmp (fc, addr_of (fc, v));
@@ -10643,7 +10801,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  }
 	      }
 	    Value v = lower_expr (fc, val, ct->elem);
-	    v = convert_to (fc, v, ct->elem, val->loc);
+	    v = stored_value (fc, v, ct->elem, val->loc);
 	    if (!v.ok ())
 	      {
 		r = v;
@@ -10798,6 +10956,13 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    if (e->b->args[i]->kind == E_ENUM_VAL && i == 0)
 		      y = lower_enum_shorthand (fc, e->b->args[i]->name,
 						x.type, e->b->args[i]->loc);
+		    if (y.ok () && !comparable_p (fc, x, y))
+		      {
+			error_at (e->b->args[i]->loc, "cannot compare %qs "
+				  "with %qs", x.type->name.c_str (),
+				  y.type->name.c_str ());
+			continue;
+		      }
 		    Value eq = build_eq (fc, x, y, e->loc, false);
 		    if (!eq.ok ())
 		      continue;
@@ -10853,7 +11018,10 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		     || su->kind == TK_FIXED) && su->elem)
 		  {
 		    pre = lower_expr (fc, e->a, su->elem);
-		    pre = convert_to (fc, pre, su->elem, e->a->loc);
+		    if (su->kind == TK_MAP)
+		      pre = map_key_value (fc, pre, su->elem, e->a->loc);
+		    else
+		      pre = searched_value (fc, pre, su->elem, e->a->loc);
 		    if (!pre.ok ())
 		      {
 			r = pre;
@@ -10876,7 +11044,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    if (ct->kind == TK_MAP)
 	      {
 		Value k = have_pre ? pre : lower_expr (fc, e->a, ct->elem);
-		k = convert_to (fc, k, ct->elem, e->a->loc);
+		k = map_key_value (fc, k, ct->elem, e->a->loc);
 		if (!k.ok ())
 		  {
 		    r = k;
@@ -10894,7 +11062,8 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    if (ct->kind == TK_ARRAY || ct->kind == TK_FIXED)
 	      {
 		Value x = have_pre ? pre : lower_expr (fc, e->a, ct->elem);
-		x = convert_to (fc, x, ct->elem, e->a->loc);
+		if (!have_pre)
+		  x = searched_value (fc, x, ct->elem, e->a->loc);
 		if (!x.ok ())
 		  {
 		    r = x;

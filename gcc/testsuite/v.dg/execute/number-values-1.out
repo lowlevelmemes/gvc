@@ -1,0 +1,15 @@
+false -1 -1 false
+false true true
+false -1 false true
+false -1
+false true true false
+false false true
+0
+6
+i64 284579480130
+i64 -300
+i64 65
+f64 2.5
+f64 0.1
+[]u8 a_b
+true true false 65

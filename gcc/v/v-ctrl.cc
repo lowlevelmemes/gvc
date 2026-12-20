@@ -864,7 +864,67 @@ struct IfResult
   std::set<Block *> noreturn_bodies;
   /* The branches that go on without giving a value.  */
   std::vector<Block *> void_bodies;
+  /* Whether the widest number type that the branches give is that of them
+     all, as in a match.  */
+  bool promotes = false;
+  /* Whether the first branch that gives a value gives an integer literal,
+     and whether all so far give character literals that are bytes.  */
+  bool first_lit = false, byte_runes = false;
+  /* The assignments of the values.  */
+  std::vector<tree> sets;
 };
+
+/* Make the value of RES one of type T, a number type, also in the branches
+   that were lowered already.  */
+
+static void
+retype_branches (FnCtx &fc, IfResult &res, VType *t)
+{
+  res.type = t;
+  res.var = fc.tmp_for (t);
+  tree gt = TREE_TYPE (res.var);
+  for (tree m : res.sets)
+    {
+      TREE_TYPE (m) = gt;
+      TREE_OPERAND (m, 0) = res.var;
+      TREE_OPERAND (m, 1) = fold_convert (gt, TREE_OPERAND (m, 1));
+    }
+}
+
+/* How wide the number type T is among those of the branches of a match, as
+   with the official compiler; 0 for other types.  */
+
+static int
+branch_number_rank (VType *t)
+{
+  VType *u = unalias (t);
+  if (u->kind == TK_FLOAT)
+    return u->bits > 32 ? 11 : 10;
+  if (u->kind != TK_INT || u->is_char)
+    return 0;
+  return u == bt.int_ || u == bt.isize ? 3 : u->bits == 8 ? 1
+	 : u->bits == 16 ? 2 : u->bits == 32 ? 4 : u->bits == 64 ? 5 : 6;
+}
+
+/* Give RES, of a match that nothing else gives a type, the type of the
+   value V of a later branch if that is the wider one.  */
+
+static void
+promote_branches (FnCtx &fc, IfResult &res, const Value &v)
+{
+  VType *rt_ = unalias (res.type), *vt = unalias (v.type);
+  int r = branch_number_rank (rt_), n = branch_number_rank (vt);
+  if (vt->kind == TK_FLOAT_LIT && r && r != 11 && !rt_->is_rune
+      && !res.first_lit)
+    retype_branches (fc, res, bt.f64);
+  else if (r && n && rt_ != vt && (r >= 10) == (n >= 10))
+    {
+      if (n > r)
+	retype_branches (fc, res, vt);
+      else if (res.type != rt_)
+	res.type = rt_;
+    }
+}
 
 /* Where the block B, at LOC, ends, for messages.  */
 
@@ -1147,7 +1207,51 @@ literal_first_match_type (FnCtx &fc, Expr *e)
 	  && b->stmts.back ()->expr)
 	tails.push_back (strip_parens (b->stmts.back ()->expr));
     }
-  if (tails.size () < 2 || tails[0]->kind != E_INT)
+  if (tails.size () < 2)
+    return nullptr;
+  /* As with the official compiler, a number that the first branch converts
+     to a type takes no other type that another one converts to, and no
+     literal that does not fit.  */
+  VType *first = nullptr;
+  if (tails[0]->kind == E_CALL && tails[0]->a && fc.subst.empty ()
+      && (tails[0]->a->kind == E_TYPE || is_type_expr (fc, tails[0]->a, &first)))
+    {
+      first = expr_type_quiet (fc, tails[0]);
+      VType *fu = first ? unalias (first) : nullptr;
+      if (!fu || (fu->kind != TK_INT && fu->kind != TK_FLOAT) || fu->is_char)
+	return nullptr;
+      for (size_t i = 1; i < tails.size (); i++)
+	{
+	  Expr *x = tails[i];
+	  VType *ct = nullptr;
+	  if (x->kind == E_INT && fu->kind == TK_INT)
+	    {
+	      Value v = lower_expr (fc, x);
+	      if (v.ok () && TREE_CODE (v.t) == INTEGER_CST
+		  && !int_fits_type_p (v.t, gcc_type (fu)))
+		{
+		  error_at (x->loc, "%E does not fit the range of %qs", v.t,
+			    first->name.c_str ());
+		  break;
+		}
+	      continue;
+	    }
+	  if (x->kind != E_CALL || !x->a
+	      || (x->a->kind != E_TYPE && !is_type_expr (fc, x->a, &ct)))
+	    continue;
+	  VType *t = expr_type_quiet (fc, x);
+	  if (t && t != first
+	      && (unalias (t)->kind == TK_INT || unalias (t)->kind == TK_FLOAT))
+	    {
+	      error_at (x->loc, "the type of the last expression in the first "
+			"match branch was an explicit %qs, not %qs",
+			first->name.c_str (), t->name.c_str ());
+	      break;
+	    }
+	}
+      return nullptr;
+    }
+  if (tails[0]->kind != E_INT)
     return nullptr;
   for (size_t i = 1; i < tails.size (); i++)
     {
@@ -1157,8 +1261,7 @@ literal_first_match_type (FnCtx &fc, Expr *e)
 	  || (x->a->kind != E_TYPE && !is_type_expr (fc, x->a, &ct)))
 	continue;
       VType *t = expr_type_quiet (fc, x);
-      if (t && t->kind != TK_ALIAS
-	  && (t->kind == TK_INT || t->kind == TK_FLOAT)
+      if (t && (unalias (t)->kind == TK_INT || unalias (t)->kind == TK_FLOAT)
 	  && t != bt.int_ && t != bt.i32)
 	error_at (x->loc, "the type of the last expression of the first "
 		  "match branch was %<int literal%>, which is not compatible "
@@ -1286,8 +1389,15 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 	res.void_bodies.push_back (body);
       return;
     }
+  /* Whether the value is a character literal that is a byte.  */
+  Expr *rx = tail ? strip_parens (tail) : nullptr;
+  bool byte_rune = rx && rx->kind == E_CHAR && v.type->is_rune
+		   && TREE_CODE (v.t) == INTEGER_CST
+		   && compare_tree_int (v.t, 256) < 0;
   if (!res.var)
     {
+      res.first_lit = v.type->kind == TK_INT_LIT;
+      res.byte_runes = byte_rune;
       VType *t = res.type ? res.type : expected;
       if (!t || unalias (t)->kind == TK_INT_LIT
 	  || unalias (t)->kind == TK_FLOAT_LIT)
@@ -1304,6 +1414,26 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
 	t = option_of (t);
       res.type = t;
       res.var = fc.tmp_for (t);
+    }
+  else if (!expected || unalias (expected)->kind == TK_VOID)
+    {
+      if (res.promotes)
+	promote_branches (fc, res, v);
+      /* As V's documentation has it, a byte with such literals in the other
+	 branches of an if is a byte.  */
+      else if (res.byte_runes && v.type == bt.u8)
+	retype_branches (fc, res, bt.u8);
+      res.byte_runes &= byte_rune;
+    }
+  /* The official compiler has no uint as a float among the branches of a
+     match.  */
+  if (res.promotes && unalias (v.type) == bt.uint
+      && unalias (res.type)->kind == TK_FLOAT && fc.subst.empty ())
+    {
+      error_at (body ? body->loc : UNKNOWN_LOCATION, "cannot use %qs as %qs "
+		"in branch value; convert it explicitly",
+		v.type->name.c_str (), res.type->name.c_str ());
+      return;
     }
   /* Typed integers too, in an expression of numbers for a sum with an
      f64 (see promoted_arms), also in the ones nested in its branches.  */
@@ -1337,7 +1467,9 @@ branch_value (FnCtx &fc, Block *body, IfResult &res, bool as_stmt,
   if (!v.ok ())
     return;
   res.any_value = true;
-  fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res.var), res.var, v.t));
+  tree set = build2 (MODIFY_EXPR, TREE_TYPE (res.var), res.var, v.t);
+  fc.add (set);
+  res.sets.push_back (set);
 }
 
 static tree guard_condition (FnCtx &fc, IfBranch &br, Value *payload,
@@ -1863,7 +1995,7 @@ guard_condition (FnCtx &fc, IfBranch &br, Value *payload, tree *err_out,
 	  if (map_lookup)
 	    *map_lookup = true;
 	  Value key = lower_expr (fc, x->b, t->elem);
-	  key = convert_to (fc, key, t->elem, x->b->loc);
+	  key = map_key_value (fc, key, t->elem, x->b->loc);
 	  if (!key.ok ())
 	    return error_mark_node;
 	  tree kp = map_key_ptr (fc, key, t->elem);
@@ -2297,7 +2429,10 @@ lower_match (FnCtx &fc, Expr *e, VType *expected, bool as_stmt)
 	bodies.push_back (br.body);
       res.type = none_branch_option (fc, bodies, expected, res);
       if (!res.type && (!expected || unalias (expected)->kind == TK_VOID))
-	res.type = literal_first_match_type (fc, e);
+	{
+	  res.type = literal_first_match_type (fc, e);
+	  res.promotes = !res.type;
+	}
     }
   /* Exhaustive matches without else: the last branch needs no test.  */
   bool has_else = false;
@@ -2817,7 +2952,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	;
       else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
 	{
-	  bv = convert_to (fc, bv, pt, e->loc);
+	  bv = stored_value (fc, bv, pt, e->loc, "`or` block value");
 	  if (bv.ok ())
 	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, bv.t));
 	}
@@ -2962,7 +3097,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
 	;
       else if (!bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
 	{
-	  bv = convert_to (fc, bv, pt, e->loc);
+	  bv = stored_value (fc, bv, pt, e->loc, "`or` block value");
 	  if (bv.ok ())
 	    fc.add (build2 (MODIFY_EXPR, TREE_TYPE (payload.t), payload.t,
 			    bv.t));
@@ -3135,7 +3270,7 @@ lower_or (FnCtx &fc, Expr *e, VType *expected)
     ;
   else if (!is_void && !bv.noreturn && bv.ok () && bv.type->kind != TK_VOID)
     {
-      bv = convert_to (fc, bv, et, e->loc);
+      bv = stored_value (fc, bv, et, e->loc, "`or` block value");
       if (bv.ok ())
 	fc.add (build2 (MODIFY_EXPR, TREE_TYPE (res), res, bv.t));
     }
@@ -4330,7 +4465,7 @@ lower_string_interp (FnCtx &fc, Expr *e)
 	  Value v = lower_print_operand (fc, e->args[i]);
 	  if (!v.ok ())
 	    return error_value ();
-	  if (unalias (v.type) == unalias (bt.char_))
+	  if (unalias (v.type) == unalias (bt.char_) && fc.subst.empty ())
 	    {
 	      error_at (e->args[i]->loc, "expression returning type %<char%> "
 			"cannot be used in string interpolation directly, "
@@ -5929,7 +6064,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
       Value v = init_e ? lower_expr (fc, init_e, et)
 			: element_default (fc, et, e->loc);
       fc.pop_scope ();
-      v = convert_to (fc, v, et, init_e ? init_e->loc : e->loc);
+      v = stored_value (fc, v, et, init_e ? init_e->loc : e->loc);
       if (!v.ok ())
 	return error_value ();
       tree p = fold_build_pointer_plus (array_data_ptr (arr, et),
@@ -5971,7 +6106,7 @@ lower_array_init (FnCtx &fc, Expr *e, VType *expected)
     }
   if (init.t)
     {
-      init = convert_to (fc, init, et, e->loc);
+      init = stored_value (fc, init, et, e->loc);
       if (!init.ok ())
 	return error_value ();
       tree tmp = fc.tmp (egt);

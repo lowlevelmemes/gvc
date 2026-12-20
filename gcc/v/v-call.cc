@@ -4577,7 +4577,8 @@ lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
 	  return error_value ();
 	}
       vec<tree, va_gc> *av = NULL;
-      Value c = convert_to (fc, elem, uf->params[0], arg->loc);
+      Value c = stored_value (fc, elem, uf->params[0], arg->loc,
+			      "assignment");
       if (!c.ok ())
 	return error_value ();
       vec_safe_push (av, c.t);
@@ -5255,7 +5256,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  if (name == "try_push")
 	    {
 	      Value v = lower_expr (fc, args[0], et);
-	      v = convert_to (fc, v, et, loc);
+	      v = stored_value (fc, v, et, loc);
 	      if (!v.ok ())
 		return error_value ();
 	      p = build_fold_addr_expr (addressable_tmp (fc, v.t));
@@ -5661,7 +5662,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  if (TREE_SIDE_EFFECTS (r.t))
 	    r = stable_array (fc, r);
 	  Value x = lower_expr (fc, args[0], et);
-	  x = convert_to (fc, x, et, args[0]->loc);
+	  x = searched_value (fc, x, et, args[0]->loc);
 	  if (!x.ok ())
 	    return error_value ();
 	  if (name == "contains")
@@ -5669,7 +5670,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 	  Value a = stable_array (fc, r);
 	  tree res = fc.tmp (v_int_type ());
 	  fc.add (build2 (MODIFY_EXPR, v_int_type (), res, isize_cst (-1)));
-	  Value xv (save_to_tmp (fc, x.t), et);
+	  Value xv (save_to_tmp (fc, x.t), x.type);
 	  bool last = name == "last_index";
 	  for_each (fc, a, loc, [&] (Value el, tree idx, tree brk) {
 	    Value eq = build_eq (fc, el, xv, loc, false);

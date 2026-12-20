@@ -5809,7 +5809,7 @@ pre_evaluate_indexes (FnCtx &fc, Expr *l)
       if (k.ok () && k.t)
 	{
 	  if (kt)
-	    k = convert_to (fc, k, kt, x->b->loc);
+	    k = map_key_value (fc, k, kt, x->b->loc);
 	  else
 	    k = default_literal (k);
 	  if (!k.ok ())
@@ -6218,6 +6218,8 @@ lower_compound_assign (FnCtx &fc, Stmt *s, Expr *le, Value *pre,
       atomic_update (fc, addr, lv.type, op, rhs, s->loc);
       return;
     }
+  if (refuse_int_as_float (fc, rhs, lv.type, s->loc, nullptr))
+    return;
   Value res = build_binop (fc, op, left ? *left : cur, rhs, s->loc);
   if (!res.ok ())
     return;
@@ -7158,7 +7160,8 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	  return;
 	}
       lo = convert_to (fc, lo, t, it->loc);
-      hi = convert_to (fc, hi, t, it->loc);
+      if (hi.type->kind == TK_INT_LIT)
+	hi = convert_to (fc, hi, t, it->loc);
       if (!lo.ok () || !hi.ok ())
 	{
 	  fc.pop_scope ();
@@ -7167,12 +7170,12 @@ lower_for_in (FnCtx &fc, Stmt *s)
       tree gt = gcc_type (t);
       tree idx = fc.tmp (gt);
       fc.add (build2 (MODIFY_EXPR, gt, idx, lo.t));
-      tree end = save_to_tmp (fc, hi.t);
+      Value end (save_to_tmp (fc, hi.t), hi.type);
       tree top, brk, cont;
       for_loop_frame (fc, s, top, brk, cont);
       fc.add (label_stmt (top));
       fc.add (build3 (COND_EXPR, void_type_node,
-		      build2 (GE_EXPR, boolean_type_node, idx, end),
+		      range_ended (fc, Value (idx, t), end),
 		      goto_label (brk), build_empty_stmt (s->loc)));
       fc.push_scope ();
       if (!s->val_var.empty () && s->val_var != "_")

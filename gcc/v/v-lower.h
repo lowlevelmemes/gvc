@@ -759,6 +759,13 @@ Value with_shared_locked (FnCtx &fc, tree blk, const std::string &name,
 			  bool read, const std::function<Value ()> &lower);
 Value smartcast_value (FnCtx &fc, Value v, const SmartCast &c);
 VType *common_type (VType *a, VType *b);
+tree range_ended (FnCtx &fc, Value i, Value end);
+Value searched_value (FnCtx &fc, Value x, VType *et, location_t loc);
+Value map_key_value (FnCtx &fc, Value k, VType *kt, location_t loc);
+Value stored_value (FnCtx &fc, Value v, VType *et, location_t loc,
+		    const char *ctx = nullptr);
+bool refuse_int_as_float (FnCtx &fc, const Value &v, VType *to,
+			  location_t loc, const char *ctx);
 Value build_compare (FnCtx &fc, TokKind op, Value a, Value b,
 		     location_t loc);
 tree build_bool (bool b);
