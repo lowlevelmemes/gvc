@@ -972,6 +972,21 @@ wrap_option (FnCtx &fc, Value v, VType *opt, location_t loc)
   return Value (build_constructor (gt, ce), opt);
 }
 
+/* Whether V, given as CTX, is no value for OPT, an option or a result
+   without a payload, as with the official compiler: it would be taken for a
+   success, with whatever it says lost.  In a generic function, that compiler
+   does not look.  */
+
+static bool
+no_payload_for_p (FnCtx &fc, VType *opt, const Value &v, const char *ctx)
+{
+  if (unalias (unalias (opt)->elem)->kind != TK_VOID || v.noreturn || !v.t)
+    return false;
+  if (unalias (v.type)->kind == TK_VOID)
+    return fc.subst.empty () && ctx && strcmp (ctx, "return value") == 0;
+  return fc.subst.empty () || !flag_v_issue_compatible;
+}
+
 Value
 option_none (VType *opt)
 {
@@ -2741,7 +2756,22 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	       && sum_variant_index (unalias (t->elem), f) >= 0)
 	  && !(unalias (t->elem)->kind == TK_IFACE
 	       && type_implements (f, unalias (t->elem))))
-	return result_error (fc, v, to, loc);
+	{
+	  /* But an option has no error to say, as V's documentation has it:
+	     the official compiler refuses it, but in generic functions.  */
+	  if (!translated_code (fc)
+	      && stricter_rule (loc, fc.subst.empty () ? Upstream::error
+						       : Upstream::none,
+				"cannot use an error as %qs, which holds none: "
+				"return %<none%>, or a result, %<!%s%>",
+				to->name.c_str (),
+				unalias (t->elem)->kind == TK_VOID
+				? "" : t->elem->name.c_str ()))
+	    return error_value ();
+	  return result_error (fc, v, to, loc);
+	}
+      if (no_payload_for_p (fc, to, v, ctx))
+	break;
       return wrap_option (fc, v, to, loc);
     case TK_RESULT:
       if (f->kind == TK_RESULT && f->elem && t->elem
@@ -2788,6 +2818,8 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 		  && !(f->kind == TK_PTR
 		       && unalias (t->elem)->kind == TK_VOIDPTR))))
 	return result_error (fc, v, to, loc);
+      if (no_payload_for_p (fc, to, v, ctx))
+	break;
       return wrap_option (fc, v, to, loc);
     case TK_IFACE:
       {
