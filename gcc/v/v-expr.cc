@@ -2354,6 +2354,12 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	return Value (fold_convert (gt, v.t), to);
       break;
     case TK_FN:
+      if (f->kind == TK_VOIDPTR && fc.unsafe_depth == 0 && !fc.discard
+	  && !v.unsafe_value && !c_interop_code (fc)
+	  && stricter_rule (loc, Upstream::none, "%qs may be no function: "
+			    "using it as %qs is only allowed in %<unsafe%> "
+			    "code", v.type->name.c_str (), to->name.c_str ()))
+	return error_value ();
       if (f->kind == TK_NIL || f->kind == TK_VOIDPTR)
 	return Value (fold_convert (gt, v.t), to);
       if (f->kind == TK_FN)

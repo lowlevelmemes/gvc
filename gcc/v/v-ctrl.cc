@@ -4560,6 +4560,11 @@ lower_struct_init (FnCtx &fc, Expr *e, VType *expected)
   if (u->kind == TK_STRING && !e->positional)
     {
       /* string{str: p, len: n} in low level code.  */
+      if (fc.unsafe_depth == 0 && !fc.discard && !c_interop_code (fc)
+	  && stricter_rule (e->loc, Upstream::none, "a string made from its "
+			    "fields is only allowed in %<unsafe%> code, as "
+			    "nothing checks its length"))
+	return error_value ();
       tree gt = gcc_string_type ();
       vec<constructor_elt, va_gc> *ce = NULL;
       for (size_t i = 0; i < e->names.size (); i++)
