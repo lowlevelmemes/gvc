@@ -764,6 +764,8 @@ void v_declare_err (FnCtx &fc, tree err, location_t loc);
 
 /* v-gen.cc */
 tree typeinfo_decl (VType *t);
+unsigned HOST_WIDE_INT wanted_align (tree type);
+void align_decl (tree decl);
 tree typeinfo_base (tree ti);
 VType *deep_unalias (VType *t);
 /* A read-only variable NAME of TYPE, one in the whole program.  */

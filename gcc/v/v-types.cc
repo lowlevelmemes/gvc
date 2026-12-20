@@ -461,9 +461,55 @@ make_field (const char *name, tree type, tree context)
   return f;
 }
 
-static void
-finish_record (tree rec, std::vector<tree> &fields, const std::string &name)
+/* Allocations are aligned to 16 bytes, and so are the elements of arrays,
+   maps and channels, the arguments of threads and what closures capture.
+   Where @[aligned] asks for more, variables, fields and objects on the heap of
+   their own get it, but code must not rely on it, as a reference may be one
+   to any of the others: the GCC type of such a struct has that alignment at
+   most, and its size is a multiple of what it asks for.  This is what each
+   asks for, in bytes.  */
+
+static const unsigned max_assumed_align = 128;
+static std::map<tree, unsigned HOST_WIDE_INT> wanted_aligns;
+
+/* The alignment in bytes that values of TYPE should have.  */
+
+unsigned HOST_WIDE_INT
+wanted_align (tree type)
 {
+  tree t = type;
+  while (TREE_CODE (t) == ARRAY_TYPE)
+    t = TREE_TYPE (t);
+  auto it = wanted_aligns.find (TYPE_MAIN_VARIANT (t));
+  unsigned HOST_WIDE_INT a = TYPE_ALIGN_UNIT (type);
+  return it != wanted_aligns.end () && it->second > a ? it->second : a;
+}
+
+/* Give the variable or field DECL the alignment that its type asks for.  */
+
+void
+align_decl (tree decl)
+{
+  unsigned HOST_WIDE_INT a = wanted_align (TREE_TYPE (decl));
+  if (a > TYPE_ALIGN_UNIT (TREE_TYPE (decl)))
+    {
+      SET_DECL_ALIGN (decl, a * BITS_PER_UNIT);
+      DECL_USER_ALIGN (decl) = 1;
+    }
+}
+
+/* Lay out the record or union REC, named NAME, of FIELDS, each aligned as its
+   type asks for unless REC is packed.  C_ABI says that REC is a struct of C
+   code, which goes by the alignment of its own structs (see
+   wanted_align).  */
+
+static void
+finish_record (tree rec, std::vector<tree> &fields, const std::string &name,
+	       bool c_abi = false)
+{
+  if (!TYPE_PACKED (rec))
+    for (tree f : fields)
+      align_decl (f);
   tree chain = NULL_TREE;
   for (auto it = fields.rbegin (); it != fields.rend (); ++it)
     {
@@ -481,6 +527,13 @@ finish_record (tree rec, std::vector<tree> &fields, const std::string &name)
       DECL_CONTEXT (td) = translation_unit_decl ();
     }
   layout_type (rec);
+  if (!c_abi && TYPE_ALIGN (rec) > max_assumed_align)
+    {
+      tree v = TYPE_MAIN_VARIANT (rec);
+      wanted_aligns[v] = TYPE_ALIGN_UNIT (rec);
+      for (; v; v = TYPE_NEXT_VARIANT (v))
+	SET_TYPE_ALIGN (v, max_assumed_align);
+    }
 }
 
 static tree
@@ -1146,7 +1199,7 @@ complete_struct (VType *t)
 	if (!is_union && COMPLETE_TYPE_P (ft)
 	    && tree_fits_uhwi_p (TYPE_SIZE_UNIT (ft)))
 	  {
-	    unsigned HOST_WIDE_INT al = packed ? 1 : TYPE_ALIGN_UNIT (ft);
+	    unsigned HOST_WIDE_INT al = packed ? 1 : wanted_align (ft);
 	    if (al > max_align)
 	      max_align = al;
 	    unsigned HOST_WIDE_INT at = (cur + al - 1) / al * al;
@@ -1206,7 +1259,7 @@ complete_struct (VType *t)
 	  }
       }
   (void) max_align;
-  finish_record (rec, fields, t->cname);
+  finish_record (rec, fields, t->cname, t->is_c);
   if (packed && !is_union && !t->is_c)
     check_packed_refs (t, rec);
   t->laying_out = false;

@@ -161,6 +161,8 @@ FnCtx::make_var (tree type, const char *name)
 		       name ? get_identifier (name) : NULL_TREE, type);
   DECL_CONTEXT (v) = fndecl;
   TREE_USED (v) = 1;
+  if (type != error_mark_node && COMPLETE_TYPE_P (type))
+    align_decl (v);
   if (!name)
     {
       DECL_ARTIFICIAL (v) = 1;
@@ -585,7 +587,7 @@ build_alloc (tree size, bool noscan, tree type)
   /* An object of a TYPE aligned beyond what allocations are, as by
      @[aligned], gets a block big enough to align it in, as with the
      official compiler; the collector keeps it by the pointer into it.  */
-  unsigned HOST_WIDE_INT a = type ? TYPE_ALIGN_UNIT (type) : 0;
+  unsigned HOST_WIDE_INT a = type ? wanted_align (type) : 0;
   if (a > 16)
     {
       tree raw = build_call_n (rt (noscan ? "__v_alloc_noscan"
@@ -7412,6 +7414,8 @@ global_var_decl (const std::string &symbol, tree type, bool external)
   DECL_EXTERNAL (v) = external;
   TREE_USED (v) = 1;
   DECL_CONTEXT (v) = translation_unit_decl ();
+  if (type != error_mark_node && COMPLETE_TYPE_P (type))
+    align_decl (v);
   if (!external)
     add_global_decl (v);
   return v;
