@@ -186,6 +186,15 @@ struct SmartCast
   bool of_match = false;
 };
 
+/* A shared value that a lock block has locked: the pointer to it, and whether
+   it is locked only for reading.  */
+
+struct LockedShared
+{
+  tree ptr = NULL_TREE;
+  bool read = false;
+};
+
 struct Scope
 {
   /* The scope of a block of statements, and of the body of a loop.  The
@@ -195,8 +204,8 @@ struct Scope
   bool is_loop = false;
   std::map<std::string, LocalVar *> vars;
   std::vector<SmartCast> casts;
-  /* Locked shared variables: name -> pointer to the value.  */
-  std::map<std::string, tree> locked;
+  /* Locked shared variables, by name.  */
+  std::map<std::string, LockedShared> locked;
   /* The variants of a sum that a match branch of several narrows its
      subject to, by the subject's path.  */
   std::map<std::string, std::vector<int> > variant_sets;
@@ -691,6 +700,7 @@ LocalVar *v_declare_local (FnCtx &fc, const std::string &name, VType *t,
 Value lower_ident (FnCtx &fc, Expr *e, VType *expected);
 Value lower_selector (FnCtx &fc, Expr *e, VType *expected);
 Value lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc);
+std::string read_locked_part (FnCtx &fc, Expr *x);
 bool writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 		  TokKind op);
 bool expr_path (Expr *e, std::string &out);

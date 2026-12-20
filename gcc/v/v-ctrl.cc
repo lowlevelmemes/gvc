@@ -3358,8 +3358,9 @@ with_shared_locked (FnCtx &fc, tree blk, const std::string &name, bool read,
   fc.push_stmts ();
   fc.push_scope ();
   tree val = component (build_simple_mem_ref (blk), "val");
-  fc.scopes.back ().locked[name] = save_to_tmp (fc,
-						build_fold_addr_expr (val));
+  LockedShared &l = fc.scopes.back ().locked[name];
+  l.ptr = save_to_tmp (fc, build_fold_addr_expr (val));
+  l.read = read;
   Value v = lower ();
   tree res = NULL_TREE;
   if (v.ok () && v.t && v.type->kind != TK_VOID && !v.noreturn)
@@ -3456,8 +3457,9 @@ lower_lock (FnCtx &fc, Expr *e, VType *expected)
     {
       tree val = component (build_simple_mem_ref (l.blk), "val");
       v_mark_addressable (l.blk);
-      fc.scopes.back ().locked[l.name] = save_to_tmp
-	(fc, build_fold_addr_expr (val));
+      LockedShared &s = fc.scopes.back ().locked[l.name];
+      s.ptr = save_to_tmp (fc, build_fold_addr_expr (val));
+      s.read = l.read;
     }
   Value v = lower_block_value (fc, e->block, expected, false);
   tree res = NULL_TREE;

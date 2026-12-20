@@ -4969,8 +4969,8 @@ check_mut_ref_of_immutable (FnCtx &fc, Expr *rhs)
   if (!root || root->kind != E_IDENT)
     return;
   LocalVar *lv = fc.lookup_var (root->name);
-  if (lv && !lv->is_mut && !lv->is_shared
-      && unalias (lv->type)->kind != TK_PTR)
+  if (lv && lv->is_shared ? !read_locked_part (fc, rhs->a).empty ()
+      : lv && !lv->is_mut && unalias (lv->type)->kind != TK_PTR)
     unsafe_rule (fc, rhs->loc, up, "%qs is immutable, cannot have a mutable "
 		 "reference to it", root->name.c_str ());
 }

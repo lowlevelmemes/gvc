@@ -2181,8 +2181,18 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 	r = deref (r);
       /* As the official V compiler has it, a mut method needs a mutable
 	 receiver, which it does not require of an immutable field of a
-	 mutable struct, nor of one that a reflection loop calls.  */
-      if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
+	 mutable struct, nor of one that a reflection loop calls, nor of what
+	 a rlock block locks.  */
+      std::string locked;
+      if (f->recv_mut && !r.is_mut && r.lvalue && r.src)
+	locked = read_locked_part (fc, r.src);
+      if (!locked.empty ())
+	{
+	  if (stricter_rule (loc, Upstream::none, "%qs has an %<rlock%> but "
+			     "needs a %<lock%>", locked.c_str ()))
+	    return error_mark_node;
+	}
+      else if (f->recv_mut && !r.is_mut && r.lvalue && fc.unsafe_depth == 0
 	  && !fc.discard
 	  && unsafe_rule (fc, loc, r.imm_field || r.reflected ? Upstream::none
 			  : Upstream::error, "the receiver of %qs is "
@@ -4166,8 +4176,18 @@ lower_call_1 (FnCtx &fc, Expr *e, VType *expected)
 			       "method %qs must be called from an %<unsafe%> "
 			       "block", (u->name + "." + mname).c_str ());
 	      /* As the official V compiler has it, but for an immutable
-		 field of a mutable struct.  */
-	      if (im.is_mut && obj.lvalue && !obj.is_mut
+		 field of a mutable struct, and what a rlock block locks.  */
+	      std::string locked;
+	      if (im.is_mut && obj.lvalue && !obj.is_mut && obj.src)
+		locked = read_locked_part (fc, obj.src);
+	      if (!locked.empty ())
+		{
+		  if (stricter_rule (loc, Upstream::none, "%qs has an "
+				     "%<rlock%> but needs a %<lock%>",
+				     locked.c_str ()))
+		    return error_value ();
+		}
+	      else if (im.is_mut && obj.lvalue && !obj.is_mut
 		  && fc.unsafe_depth == 0 && !fc.discard
 		  && unsafe_rule (fc, loc, obj.imm_field ? Upstream::none
 				  : Upstream::error, "the receiver of %qs is "

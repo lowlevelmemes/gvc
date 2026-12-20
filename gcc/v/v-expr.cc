@@ -3041,19 +3041,51 @@ apply_smartcast (FnCtx &fc, Expr *e, Value v)
   return v;
 }
 
-/* The pointer to the value of the shared NAME, if a lock block, or an
-   operation on a shared map that locks it by itself, has locked it.  */
+/* The shared NAME, if a lock block, or an operation on a shared map that
+   locks it by itself, has locked it, or null.  */
 
-tree
-locked_shared (FnCtx &fc, const std::string &name)
+static const LockedShared *
+find_locked (FnCtx &fc, const std::string &name)
 {
   for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
     {
       auto f = it->locked.find (name);
       if (f != it->locked.end ())
-	return f->second;
+	return &f->second;
     }
-  return NULL_TREE;
+  return nullptr;
+}
+
+/* The pointer to its value.  */
+
+tree
+locked_shared (FnCtx &fc, const std::string &name)
+{
+  const LockedShared *l = find_locked (fc, name);
+  return l ? l->ptr : NULL_TREE;
+}
+
+/* The name of the shared value that the place X is in, or is, where a rlock
+   block has locked it, which other threads may read then, or else an empty
+   string.  */
+
+std::string
+read_locked_part (FnCtx &fc, Expr *x)
+{
+  for (x = strip_parens (x); x; x = strip_parens (x->a))
+    {
+      std::string name, plain;
+      const LockedShared *l = shared_path (fc, x, name)
+			      ? find_locked (fc, name) : nullptr;
+      if (!l && expr_path (x, plain) && (l = find_locked (fc, plain)))
+	name = plain;
+      if (l)
+	return l->read ? name : std::string ();
+      if (x->kind != E_SELECTOR && x->kind != E_INDEX && x->kind != E_OR
+	  && x->kind != E_CALL)
+	break;
+    }
+  return std::string ();
 }
 
 /* As V's documentation has it, a shared struct, array or map, named N, is
@@ -3248,11 +3280,11 @@ shared_field_value (FnCtx &fc, Expr *e, Value f, bool write)
   std::string path;
   if (!shared_path (fc, e, path))
     path = e->kind == E_INDEX ? expr_to_string (e) : e->name;
-  if (tree p = locked_shared (fc, path))
+  if (const LockedShared *l = find_locked (fc, path))
     {
-      Value r (build_simple_mem_ref (p), et);
+      Value r (build_simple_mem_ref (l->ptr), et);
       r.lvalue = true;
-      r.is_mut = true;
+      r.is_mut = !l->read;
       return r;
     }
   if (!shared_use_ok (fc, path, et, e->loc, write))
@@ -3422,16 +3454,12 @@ local_value (FnCtx &fc, LocalVar *lv)
   if (lv->is_shared)
     {
       /* Inside lock blocks, shared variables refer to their value.  */
-      for (auto it = fc.scopes.rbegin (); it != fc.scopes.rend (); ++it)
+      if (const LockedShared *l = find_locked (fc, lv->name))
 	{
-	  auto f = it->locked.find (lv->name);
-	  if (f != it->locked.end ())
-	    {
-	      Value r (build_simple_mem_ref (f->second), lv->type);
-	      r.lvalue = true;
-	      r.is_mut = true;
-	      return r;
-	    }
+	  Value r (build_simple_mem_ref (l->ptr), lv->type);
+	  r.lvalue = true;
+	  r.is_mut = !l->read;
+	  return r;
 	}
       /* Outside a lock: access the value (V requires locks; maps and
 	 channels operations lock by themselves).  */
@@ -6291,7 +6319,21 @@ bool
 writable_ok (FnCtx &fc, const Value &lv, Expr *lhs, location_t loc,
 	     TokKind op)
 {
-  if (lv.is_mut || fc.unsafe_depth > 0 || fc.unsafe_fn)
+  if (lv.is_mut)
+    return true;
+  std::string locked = read_locked_part (fc, lhs);
+  if (!locked.empty ())
+    {
+      /* The official compiler misses the increments of the elements of a
+	 locked array or map.  */
+      Expr *x = strip_parens (lhs);
+      bool missed = (op == T_INC || op == T_DEC) && x->kind == E_INDEX
+		    && strip_parens (x->a)->kind == E_IDENT;
+      return !stricter_rule (loc, missed ? Upstream::none : Upstream::error,
+			     "%qs has an %<rlock%> but needs a %<lock%>",
+			     locked.c_str ());
+    }
+  if (fc.unsafe_depth > 0 || fc.unsafe_fn)
     return true;
   std::string n = expr_to_string (lhs);
   if (lhs->kind == E_IDENT)
@@ -10593,7 +10635,23 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  }
 		while (unalias (arr.type)->kind == TK_PTR)
 		  arr = deref_place (arr);
-		if (!arr.is_mut && fc.unsafe_depth == 0 && !fc.unsafe_fn)
+		std::string locked;
+		if (!arr.is_mut)
+		  locked = read_locked_part (fc, e->a);
+		if (!locked.empty ())
+		  {
+		    /* The official compiler misses the variables.  */
+		    if (stricter_rule (e->loc,
+				       locked.find ('.') == std::string::npos
+				       ? Upstream::none : Upstream::error,
+				       "%qs has an %<rlock%> but needs a "
+				       "%<lock%>", locked.c_str ()))
+		      {
+			r = error_value ();
+			break;
+		      }
+		  }
+		else if (!arr.is_mut && fc.unsafe_depth == 0 && !fc.unsafe_fn)
 		  {
 		    error_at (e->loc, "%qs is immutable, declare it with "
 				      "%<mut%> to append to it",
