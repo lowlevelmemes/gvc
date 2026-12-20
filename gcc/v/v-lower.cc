@@ -5061,7 +5061,15 @@ lower_decl_stmt (FnCtx &fc, Stmt *s)
 	}
       if (s->is_static)
 	{
-	  /* mut static x := value: a function-local static.  */
+	  /* mut static x := value: a function-local static, in unsafe code
+	     and functions alone, as with the official compiler.  */
+	  if (fc.unsafe_depth == 0
+	      && !(fc.file && fc.file->is_translated)
+	      && !(fc.fn && fc.fn->decl
+		   && find_attr (fc.fn->decl->attrs, "unsafe")))
+	    error_at (l->loc, "static variables are supported only in "
+		      "translated code, %<unsafe{}%> blocks, or in "
+		      "%<@[unsafe] fn%>");
 	  tree gt = gcc_type (v.type);
 	  tree var = build_decl (l->loc, VAR_DECL,
 				 get_identifier (symbol_part (l->name)
