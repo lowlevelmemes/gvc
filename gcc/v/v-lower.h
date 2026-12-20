@@ -549,6 +549,7 @@ tree read_now (FnCtx &fc, tree t);
 bool later_changes (const std::vector<Expr *> &list, size_t i);
 tree addr_of (FnCtx &fc, Value v);
 Value deref (Value v);
+Value deref_place (Value v);
 Value build_binop (FnCtx &fc, TokKind op, Value a, Value b, location_t loc);
 bool slice_index_arg (FnCtx &fc, FnInfo *ov, Expr *e, Value &out);
 Value atomic_update (FnCtx &fc, tree addr, VType *vt, TokKind op, Value rhs,

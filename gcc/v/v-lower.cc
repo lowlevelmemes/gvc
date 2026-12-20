@@ -7114,7 +7114,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
 					  : nullptr;
       if (!(lv && lv->is_mut_param && lv->is_param))
 	by_ref = true;
-      coll = deref (coll);
+      coll = deref_place (coll);
       ct = unalias (coll.type);
       need_lvalue = true;
     }

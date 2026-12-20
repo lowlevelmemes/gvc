@@ -317,6 +317,19 @@ deref (Value v)
   return r;
 }
 
+/* What the reference V refers to, as a place that may be modified if the
+   reference may be, or is the result of a call.  */
+
+Value
+deref_place (Value v)
+{
+  Value r = deref (v);
+  r.is_mut = v.is_mut || !v.lvalue || v.mut_ref;
+  r.imm_field = v.imm_field;
+  r.imm_owner = v.imm_owner;
+  return r;
+}
+
 bool
 type_contains_pointers (VType *t)
 {
@@ -2895,7 +2908,7 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
   VType *ut = unalias (v.type);
   if (ut->kind == TK_PTR && unalias (ut->elem)->kind != TK_STRUCT)
     {
-      v = deref (v);
+      v = deref_place (v);
       ut = unalias (v.type);
     }
   if (ut->kind == TK_SUM && c.variant >= 0)
@@ -4026,8 +4039,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 	break;
       Value d (build_simple_mem_ref (obj.t), unalias (obj.type)->elem);
       d.lvalue = true;
-      /* What a reference points to may be modified through it if the
-	 reference may be, or is the result of a call.  */
+      /* As deref_place has it.  */
       d.is_mut = obj.is_mut || !obj.lvalue || obj.mut_ref;
       obj = d;
     }
@@ -5768,7 +5780,7 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	{
 	  if (pe->kind == TK_PTR && fc.unsafe_depth)
 	    break;
-	  base = deref (base);
+	  base = deref_place (base);
 	}
       else
 	break;
@@ -6317,7 +6329,7 @@ lower_assign_value (FnCtx &fc, Expr *lhs, Value rhs, location_t loc)
       while (unalias (base.type)->kind == TK_PTR
 	     && (unalias (unalias (base.type)->elem)->kind == TK_MAP
 		 || unalias (unalias (base.type)->elem)->kind == TK_ARRAY))
-	base = deref (base);
+	base = deref_place (base);
       VType *bt_ = unalias (base.type);
       if (bt_->kind == TK_MAP)
 	{
@@ -10562,7 +10574,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    break;
 		  }
 		while (unalias (arr.type)->kind == TK_PTR)
-		  arr = deref (arr);
+		  arr = deref_place (arr);
 		if (!arr.is_mut && fc.unsafe_depth == 0 && !fc.unsafe_fn)
 		  {
 		    error_at (e->loc, "%qs is immutable, declare it with "
