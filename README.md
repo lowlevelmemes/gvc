@@ -77,29 +77,85 @@ them:
   to a reference or a function where they would be given a reference to
   a `voidptr`), and functions comparing references to another type than
   the elements given to `sort_with_compare`;
-- arrays whose elements would be null references, functions or
-  interfaces, function and interface fields left out of struct literals,
-  map values of references or interfaces read without `or {}`, and
-  globals that would start out null;
-- `asm` blocks, union reads, calls of `@[unsafe]` functions, arrays made
-  of their fields, `array{data: p, len: n}`, and `++` and `--` of pointers
-  outside `unsafe`;
+- zero values that are null references, functions or interfaces, or that
+  hold them: of the elements of arrays, of fields left out of struct
+  literals, of globals, of `$zero`, and of the result of a function that
+  recovers from panics; and map values of references or interfaces read
+  without `or {}`. What only the run shows panics: a missing key of a map
+  whose values hold references, read or changed in place, a receive from
+  a closed channel of such values without `or {}`, a wait for a thread of
+  such a result that was not started, and a call of a null function;
+- `nil` outside `unsafe` for a function, for an interface, and for a
+  reference in an option or a sum type, or that an `if` gives, and a
+  constant that is `nil` for a reference;
+- what another module keeps private, where the official compiler looks
+  only at names: the fields that a literal gives by place, or that are
+  reached through an alias, an embedded struct or a type parameter, those
+  that reflection writes, the functions and methods that reflection calls
+  or that are taken as values, and the methods and fields that an
+  interface of a module that theirs does not know of has, also for `is`
+  and `as`;
+- `asm` blocks, union reads, also by an interface, reflection, a struct
+  update or an embedded struct, calls of `@[unsafe]` functions, also by
+  `spawn` or through a function value, calls of C functions that access
+  the memory they are given (`C.free`, `C.strlen`, `C.memcpy`...), arrays
+  and strings made of their fields, `array{data: p, len: n}`, and `++` and
+  `--` of pointers outside `unsafe`. A `.c.v` file keeps C's rules for null
+  constants, and needs `unsafe` for the rest;
+- functions whose end may be reached although they have a result, where
+  the official compiler takes a `return` in an `or` block for enough, and
+  `@[noreturn]` functions that recover from panics;
+- exported names of the C library, of the run time or of the functions of
+  other modules, which they would replace, or of functions of different
+  types, and sections that the loader runs or that are not for what is
+  put there, but for `@[unsafe]` functions, globals initialised in
+  `unsafe`, and freestanding programs;
+- `@[_constructor]` functions that need the V run time or what it
+  initialises, as they run before it;
+- references in `@[packed]` structs where they are not aligned, which the
+  garbage collector would not see, and the addresses of unaligned fields;
 - the methods with a reference receiver of instances of generic structs
   that can change, taken as values outside `unsafe`, which the official
   compiler refuses for other structs;
-- the addresses of the payloads of mutable sum types and of the fields of
-  the elements of mutable arrays, which move;
+- the addresses of the payloads of mutable sum types, also of the fields
+  that all their variants have, and of the fields of the elements of
+  mutable arrays, which move;
+- a struct update from another struct whose field is a number of a type
+  that does not hold all its values, which the official compiler cuts;
 - writes to the fields of arrays, increments and in-place changes through
-  variables that share the arrays or maps of an immutable value, and
-  `mut` methods on immutable fields;
+  variables that share the arrays or maps of an immutable value,
+  increments through ones declared as a reference that an immutable
+  variable holds, and `mut` methods on immutable fields;
 - shared values used outside `lock` and `rlock` blocks, but for the
   single operations on a shared map or array, which lock it by
-  themselves, and for what `unsafe` code reads;
-- smart casts read after the value may have been replaced: they end where
-  the compiler sees it, and are checked at run time elsewhere;
+  themselves, and for what `unsafe` code reads; and those that `<<`, `++`,
+  `--` or a `mut` method changes in an `rlock` block;
+- methods that change what an immutable reference parameter refers to,
+  which may be a constant;
+- interfaces converted to ones that may change fields, or have `mut`
+  methods, which they have only to be read;
+- functions and methods that take `mut` what they are given as a reference
+  only to read, `fn (mut T)` for `fn (&T)`;
+- `@[naked]` functions with anything but `asm` blocks, or without one, as
+  nothing else returns from them;
+- smart casts of values that were replaced: they end where those of the
+  official compiler do, and each read through one is checked at run time;
 - `atomic` values of what cannot be atomic, and shared variables captured
   in closures without `shared`, which the closure then reads and writes
   without locking them.
+
+The body of an `@[unsafe]` function is checked outside its `unsafe` blocks
+too, as V's documentation has it, but only for what the official compiler
+refuses or warns about there.
+
+A call that gets a reference to what a sum type or an option holds, or to
+an unaligned field, gets one to a copy, which is stored after the call
+unless the sum holds something else by then, and a thread gets none to the
+former. A stack overflow hits the guard page of the stack, also from a
+function with large variables (`-fstack-clash-protection` is on), a write
+through a reference to a constant that no rule above refuses hits the
+read-only memory that the constant is in, and a signal handler that
+interrupts an allocation runs after it.
 
 The stores, increments and compound assignments of `atomic` variables,
 fields and globals are atomic operations, where the official compiler
@@ -108,19 +164,41 @@ makes only the increments and decrements of fields atomic.
 Locals that a callee may keep a reference to live on the heap, where the
 official compiler leaves some of those references dangling.
 
+Safe code relies on what nothing checks: that the declarations of C
+functions, types and globals are right, and what those do; that threads
+use `shared`, `atomic`, channels or locks for what they change together,
+as data races are not refused; that the files that `@[translated]` marks,
+which keep the rules of C as V's documentation has it, are right; and that
+the glue functions of a freestanding program do what they are for.
+
 ### Other deliberate differences
 
+- An index, a slice bound or a length of a 128-bit type that does not fit
+  an `int` is out of range, rather than cut off, and bounds are also
+  checked in `@[direct_array_access]` functions.
+- A global is initialised before the constants and globals whose
+  initialisers read it, also in the functions that they call, where the
+  official compiler goes by the order of declaration and reads zeros.
 - A global is scoped to its module, like any other symbol, and named
   `mod.name` elsewhere, rather than visible by its bare name in every
   module, where it silently takes over locals of the same name.
 - With `-fv-gc=none`, a growing array leaves its old storage, rather than
-  freeing what copies of the array still use.
+  freeing what copies of the array still use, as does a `strings.Builder`,
+  also with the garbage collector.
+- The symbols of functions and tables that are made for a type have the
+  names of the official compiler only where no other type has the same
+  one: those for `[][3]int` and `[3][]int`, say, end in a hash.
+- `os.signal_opt` returns a function that does nothing for a signal that
+  was ignored, rather than C's `SIG_IGN`, which cannot be called.
 - A global that `@[_linker_section]` places needs a constant initialiser,
   as the program's loader reads it before the program runs.
 - A method bound to an element of an array or a value of a map,
   `a[i].method`, which may move, has its own copy of a value receiver,
   which a `mut` method changes, where the official compiler refers to
   the element.
+- A method that changes its receiver adds the key to a map that lacks it,
+  `m[k].insert(0, x)` say, as `m[k] << x` does, where the official compiler
+  changes a value that it then drops.
 - An anonymous function may not redeclare what it captures, nor `select`
   receive into a new variable of the name of one around it, as V's
   documentation has no exception to its ban on shadowing for them.
@@ -139,6 +217,11 @@ official compiler leaves some of those references dangling.
 - An `os.File` reads and writes its file descriptor, without the C
   library's buffering, so `setvbuf`, `set_buffer` and the like change
   nothing; `os.vfopen` gives a C `FILE` for C functions that want one.
+- The methods of `os.File` that read a value of any type refuse types
+  that hold references, the methods of `strings.Builder` check their
+  indexes, and functions that trust raw pointers, such as `wide_to_ansi`
+  and `sync.Channel.push`, need `unsafe`, as does `sync.Map.load` where it
+  would return a null reference.
 - `time.load_location` reads the time zones of `ZONEINFO`, of the
   system's database and of the registered loaders, but has no
   `zoneinfo.zip` of a V installation to fall back on.
@@ -172,6 +255,12 @@ official compiler leaves some of those references dangling.
 - A closure that captures a fixed array with `mut` changes its own copy,
   as V's documentation has it, where the official compiler shares the
   array.
+- A generic function too returns no error for an option, which has none,
+  and no value for a result or an option of nothing, where the official
+  compiler looks at other functions only.
+- An interface made of a reference to an immutable variable or a constant,
+  `Iface(&x)`, holds a copy of it, where the official compiler changes the
+  variable through it, and crashes for a constant.
 - An element of `...args` that does not fit the parameter that it is
   given to panics, where the official compiler passes a zero value.
 - What a condition or a cast takes out of an interface prints alike

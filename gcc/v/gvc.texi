@@ -181,8 +181,9 @@ the functions of the @code{os} module can be used for all signals that
 @opindex fno-bounds-check
 @item -fno-bounds-check
 Do not check array, string and slice indexes at run time.  Indexes are
-checked by default; functions marked @code{@@[direct_array_access]} are
-never checked.
+checked by default, also in functions marked
+@code{@@[direct_array_access]}, where the official compiler does not check
+them, but not in @code{unsafe} code.
 
 @opindex fassert
 @opindex fno-assert
@@ -769,26 +770,85 @@ warns about @code{voidptr} variables that become references to other
 types than structs and interfaces, and about numbers that become
 functions.  Anything may become a @code{voidptr}, as with the official V compiler,
 since nothing is read or written through one without such a conversion.
-Files with the @file{.c.v} extension and translated files keep the
-rules of C.
+Translated files keep the rules of C, and files with the @file{.c.v}
+extension those for null constants and for conversions between structs of
+V and of C: what else is unsafe needs @code{unsafe} in them too.
 @item
 Making an array whose elements would be null references, functions or
 interfaces: an array of references, functions or interfaces, or of
-structs with such fields that have no default value, with @code{len:}
+structs with such fields that have no default value, or of sum types
+whose first variant is one, with @code{len:}
 but without @code{init:}, or a fixed array of them.  The official
 compiler warns about references and interfaces, and notes structs.
 @item
 Leaving a function or interface field that has no default value out of a
-struct literal, which the official compiler notes; reading a value of a
+struct literal, which the official compiler notes, or a field that is a
+fixed array or a sum type that would hold a null one; reading a value of a
 map of interfaces without @code{or @{@}}, and of a map of references,
 which it warns about; and a global without an initializer that would
 start out as a null reference, function or interface, or with such a
 field or element (@code{= unsafe @{ nil @}} makes a null one).
 @item
-An @code{asm} block, as inline assembly does what it will with memory.
+Taking the zero value of a type that is or holds a null reference,
+function or interface with @code{$zero} or @code{$new}, and returning
+such a type from a function that calls @code{recover}, as it returns the
+zero value of its result after a panic: return an option instead.
+@item
+An @code{asm} block, as inline assembly does what it will with memory;
+any other statement in a @code{@@[naked]} function, which has no stack
+frame; and such a function without an @code{asm} block, as it does not
+return by itself.
 @item
 Making an array of its fields, @code{array@{data: p, len: n@}}, which may
-be any memory, and taking such an array for one of some type.
+be any memory, and taking such an array for one of some type; and making
+a string of its fields.
+@item
+Giving @code{nil}, outside @code{unsafe}, for a function, for an interface,
+or for a reference in an option or a sum type, also as the value of an
+@code{if}, and a constant that is @code{nil} for a reference.  The
+official compiler refuses it only where a reference is expected.
+@item
+Using what another module keeps private, also where the official compiler
+does not see it: the fields that a struct literal gives by place, those
+reached through an alias, an embedded struct or a type parameter, and
+those that reflection writes; the functions and methods that reflection
+calls, and those taken as values; a literal of a private generic struct;
+and the methods and fields of a type for an interface of a module that the
+module of the type does not use, also at run time, for @code{is} and
+@code{as}.  A module may rely on no other code changing what it keeps to
+itself.
+@item
+Calling a function of the C library that accesses the memory that it is
+given as far as its other arguments say, or to a zero byte, such as
+@code{C.free}, @code{C.memcpy} and @code{C.strlen}, which V's
+documentation lists among the operations that need @code{unsafe}.
+@item
+Exporting a function or a global by the name of one of the C library, of
+the run time, or of another module, which it replaces in the whole
+program, unless @code{@@[unsafe]} marks the function or the program is
+freestanding; and exporting functions of different types by one name.
+@item
+Putting a function or a global in a section that the loader or the linker
+gives a meaning, such as @code{.init_array}, whose contents run before the
+program, or in one for other contents, such as a global in @code{.text},
+unless @code{@@[unsafe]} marks the function, the initializer of the global
+is an @code{unsafe} block, or the program is freestanding.
+@item
+Using the V run time, or the globals and constants that the program
+initializes as it starts, in a @code{@@[_constructor]} function, which runs
+before that; it is checked as a @code{@@[before_vinit]} function is.
+@item
+A function with a result whose end may be reached.  The official compiler
+refuses it too, but for where a statement has an @code{or} block that
+leaves the function, which is not always run.  A function that
+@code{@@[noreturn]} marks cannot call @code{recover}, after which it would
+return.
+@item
+A field of a @code{@@[packed]} struct that holds references where they are
+not aligned, or a size of such a struct that does not align them in
+arrays, as the garbage collector does not see them there, unless
+@option{-fv-gc=none} is given; and taking the address of a field that is
+not aligned.
 @item
 Incrementing or decrementing a pointer with @code{++} or @code{--}, which
 is pointer arithmetic, as @code{+} and @code{-} of pointers are, outside
@@ -799,9 +859,13 @@ of a part of it, which a variant assigned to the sum would replace, and
 that of a field of an element of a mutable array, which moves when the
 array grows.
 @item
-Reading a member of a union, and calling a function that
+Reading a member of a union, also by a name that an interface, a loop over
+the fields, a struct update or an embedded struct gives it, where the
+official compiler is silent, and calling a function that
 @code{@@[unsafe]} marks, which V's documentation only allows in
-@code{unsafe} code and the official compiler warns about.
+@code{unsafe} code and the official compiler warns about; and starting a
+thread with such a function or taking it as a value, which any code could
+call.
 @item
 Taking as a value, outside @code{unsafe}, the method with a reference
 receiver of an instance of a generic struct that can change, which then
@@ -817,6 +881,10 @@ shares them with an immutable value, or changing them in place with a
 method or @code{for mut}: the official compiler refuses only assignments
 to them.
 @item
+Incrementing what a mutable variable refers to that was declared as the
+reference that an immutable variable holds, or as what a function returns
+of it: the official compiler refuses only assignments.
+@item
 Calling a @code{mut} method on an immutable field of a mutable struct.
 @item
 Using a shared value outside a @code{lock} or @code{rlock} block, as V's
@@ -829,10 +897,28 @@ function, printed or the receiver of a method, also in an @code{unsafe}
 block, and refuses a statement that uses two shared maps only if it
 changes one of them.
 @item
+Changing a shared value in an @code{rlock} block that locks it, with
+@code{<<} or a @code{mut} method, or with @code{++} or @code{--} of an
+element, while other threads may read it: the official compiler refuses
+only assignments, some methods, and @code{mut} arguments there.
+@item
+Calling a method with a @code{mut} receiver on a reference parameter that is
+not declared @code{mut}, which V's documentation has unchangeable, and which
+may refer to a constant.
+@item
+Converting an interface to one whose @code{mut:} section has a field or a
+method that is not in that of the former, which would make what may only be
+read changeable.
+@item
+Using a function that takes a @code{mut} parameter as one that is given a
+reference there, or a method that does as one of an interface that gives a
+reference, outside @code{unsafe}: it may change what the reference is given
+for only to read.
+@item
 Reading a value through a smart cast, or through an option narrowed by
-@code{!= none}, after the value itself is passed as a @code{mut}
-argument, after a reference to what holds it is, or after what holds it
-is assigned to: the official compiler keeps the cast there.
+@code{!= none}, after a reference to what holds it, or the option itself, is
+passed as a @code{mut} argument: the official compiler keeps the cast
+there.
 @item
 An @code{atomic} variable, field or global of anything but a number, a
 @code{bool}, an enum, a pointer or a function of at most 8 bytes, which
@@ -840,6 +926,12 @@ cannot be atomic; and capturing a shared variable in a closure without
 @code{shared}, which the official compiler takes for a reference to its
 object that the closure reads and writes without locking it.
 @end itemize
+
+In the body of a function that @code{@@[unsafe]} marks, but outside its
+@code{unsafe} blocks, only what the official compiler refuses or warns
+about there is refused: calls of other such functions are not, nor is what
+the official compiler accepts in safe code, nor assignments to what is
+immutable.  Indexes are checked there as everywhere.
 
 The accesses of @code{atomic} variables, fields and globals are
 volatile, and their stores, increments, decrements and compound
@@ -886,20 +978,80 @@ official compiler runs without locking it: the single reads of one,
 insert, remove or sort the elements of a shared field.
 
 A smart cast of a sum type or an interface, and the narrowing of an
-option by @code{!= none}, end where the compiler sees that the value may
-be replaced: after a @code{mut} method of what holds it, or a call that
-takes that, or the value itself as a whole, as a @code{mut} argument, or
-an assignment to what holds it.  Since the value may also be replaced
-where the compiler cannot see it, through another reference or later in
-a loop, each read through a smart cast or narrowing checks that the
-value still is what it relies on, and panics if not, but with
+option by @code{!= none}, end as with the official compiler: after a
+statement that calls a @code{mut} method of what holds the value, or gives
+that, or the sum itself, to a @code{mut} parameter, or captures it with
+@code{mut}, if the statement is one of the block that the cast is made for,
+or of a loop in it, and after an assignment to the value or to what holds
+it.  A call or an assignment in a block inside that one ends the cast there
+at most, and no call ends that of a branch of a @code{match}.  Since the
+value may be replaced there, through another reference or later in a loop,
+each read through a smart cast or narrowing checks that the value still is
+what it relies on, and panics if not, but with
 @option{-fv-issue-compatible}.
+
+A struct that @code{@@[aligned]} aligns beyond 16 bytes has that alignment
+as a variable, as a field, and as an object of its own on the heap, and its
+size is a multiple of it.  The elements of arrays, maps and channels, the
+arguments of threads and what closures capture are aligned to 16 bytes, as
+all allocations are, so @command{gvc} never relies on more where it reads
+such a struct.
+
+The values that a @code{return}, a branch or the literal of an array, a map
+or a struct lists are evaluated in that order, and one is read before a
+later one changes the variables that it is in.  The default values of the
+fields that a struct literal leaves out come after those that it gives.
+
+A call that gets a reference to the payload of a sum type, to a field that
+all its variants have, to the value
+of an option, or to a part of these, as a @code{mut} argument, a receiver
+or an argument for a reference parameter, gets a reference to a copy.
+What another reference to the sum assigns to it meanwhile may be a value
+of another type.  For @code{mut}, the copy is stored after the call, unless
+the sum holds another variant, or the option none, by then.  Fields of
+@code{@@[packed]} structs that are not aligned are lent in the same way.  A
+thread cannot get a reference to what a sum or an option holds, nor can a
+@code{for mut} loop refer to the elements of a fixed array in one.  The
+value of an assignment is evaluated before the place in a sum that it goes
+to is looked up.
+
+A local that a thread gets a reference to, as a @code{mut} argument or a
+receiver, lives on the heap.
+
+What only a run of the program shows panics in safe code, but with
+@option{-fv-issue-compatible}: reading the value of a key that a map does
+not have, if the zero value of its type holds a null reference, function or
+interface; receiving such a value from a closed channel without @code{or
+@{@}}, also with @code{select}; waiting for a thread that was not started,
+in an array of threads, and that would give one; and calling a null
+function, which a map of functions gives for a missing key; and changing a
+part of such a value of a missing key, as @code{m[k].f = 1} and
+@code{m[k].method()} do, which make it.  An index, a slice bound or a length
+that an @code{int} cannot hold, as of a 128-bit type, is out of range; the
+official compiler cuts it off.
+
+Hosted programs are compiled with @option{-fstack-clash-protection} by
+default, so that a stack overflow always reaches the guard page of the
+stack, also in functions with large variables.
+
+Nothing checks the declarations of C functions, types and globals, or what
+these do with what they are given.  Nor are data races refused: what
+several threads use and one changes has to be @code{shared} or
+@code{atomic}, go through channels, or be protected by the locks of the
+module @code{sync}.
 
 @code{T@{@}} of a generic @code{T} that is a reference allocates what it
 refers to, as with the official V compiler for structs, sums, arrays and
 maps, and for references to them; for a reference to a number or a
 string, where the official compiler makes a null reference, it allocates
 a zero value, but with @option{-fv-issue-compatible}.
+
+Globals are initialized, after the constants of their module, in the
+order of their declarations, but a global that the initializer of a
+constant or of another global needs, itself or in the functions of the
+module that it calls, goes before it.  The official compiler has no such
+order, and reads zeros.  Initializers that need each other are refused
+where one would read a null reference.
 
 @section Library
 @cindex standard library
