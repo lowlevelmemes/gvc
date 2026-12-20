@@ -723,6 +723,7 @@ extern std::set<Expr *> bound_mut_ref_sites;
 /* Whether the block B ends by leaving it: return, break, continue, goto,
    panic or exit.  */
 bool block_exits (Block *b);
+bool only_asm_p (FnCtx &fc, Block *b, bool *some = nullptr);
 void check_noreturn_body (FnCtx &fc, FnDecl *d);
 void check_missing_return (FnCtx &fc, FnDecl *d, VType *ret, bool literal);
 

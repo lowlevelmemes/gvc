@@ -1169,7 +1169,7 @@ get_fn_decl (FnInfo *f)
 	DECL_STATIC_CONSTRUCTOR (decl) = 1;
       if (find_attr (a, "_destructor"))
 	DECL_STATIC_DESTRUCTOR (decl) = 1;
-      if (find_attr (a, "_naked"))
+      if (find_attr (a, "_naked") || find_attr (a, "naked"))
 	DECL_ATTRIBUTES (decl)
 	  = tree_cons (get_identifier ("naked"), NULL_TREE,
 		       DECL_ATTRIBUTES (decl));
@@ -3743,6 +3743,17 @@ emit_fn_body (FnInfo *f)
   begin_before_vinit (fc, f);
   if (f->noreturn)
     check_noreturn_body (fc, f->decl);
+  if (find_attr (f->decl->attrs, "_naked")
+      || find_attr (f->decl->attrs, "naked"))
+    {
+      bool some = false;
+      if (!only_asm_p (fc, f->decl->body, &some))
+	stricter_rule (f->decl->loc, Upstream::none, "a naked function can "
+		       "only have %<asm%> blocks, as it has no stack frame");
+      else if (!some && !find_attr (f->decl->attrs, "unsafe"))
+	stricter_rule (f->decl->loc, Upstream::none, "a naked function needs "
+		       "an %<asm%> block, as it does not return by itself");
+    }
   begin_recover (fc, f->decl->body);
   lower_stmts (fc, f->decl->body->stmts, 0);
   check_missing_return (fc, f->decl, f->ret, false);

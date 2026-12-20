@@ -495,6 +495,37 @@ check_missing_return (FnCtx &fc, FnDecl *d, VType *ret, bool literal)
 		   d->name.c_str ());
 }
 
+/* Whether the block B has nothing but asm blocks.  Sets *SOME if it has
+   one.  */
+
+bool
+only_asm_p (FnCtx &fc, Block *b, bool *some)
+{
+  if (b)
+    for (Stmt *s : b->stmts)
+      {
+	if (s->kind == S_ASM && some)
+	  *some = true;
+	if (s->kind == S_ASM
+	    || (s->kind == S_BLOCK && only_asm_p (fc, s->body, some)))
+	  continue;
+	if (s->kind == S_COMPTIME_IF)
+	  {
+	    Stmt *c = s;
+	    while (c && c->kind == S_COMPTIME_IF
+		   && !eval_comptime_cond (fc, c->expr))
+	      c = c->else_stmt;
+	    if (!c || only_asm_p (fc, c->body, some))
+	      continue;
+	    return false;
+	  }
+	Expr *x = s->kind == S_EXPR ? strip_parens (s->expr) : nullptr;
+	if (!x || x->kind != E_UNSAFE || !only_asm_p (fc, x->block, some))
+	  return false;
+      }
+  return true;
+}
+
 /* As the official compiler, refuse the function D, which @[noreturn] marks,
    where it may return after all.  */
 
