@@ -57,6 +57,10 @@ struct Value
   /* The payload of a sum type that may be modified, or a part of it,
      which a variant assigned to the sum would replace.  */
   bool sum_payload = false;
+  /* What says that a sum or an option still holds the value that this place
+     is in: a list of the places of their tags, and what these are then, the
+     innermost first.  */
+  tree held_in = NULL_TREE;
   /* The expression that lower_expr lowered to this value.  */
   Expr *src = nullptr;
   /* For the option that a `mut a ?T` parameter is, the address of what it
@@ -686,6 +690,9 @@ bool is_type_expr (FnCtx &fc, Expr *e, VType **out);
 Value lower_lambda_as_fn (FnCtx &fc, Expr *e, VType *fn_t);
 Value lower_fn_lit (FnCtx &fc, Expr *e, VType *expected);
 Value heap_box (FnCtx &fc, Value v);
+bool unaligned_place_p (tree t);
+Value lend_place (FnCtx &fc, Value v, bool kept, bool write_back,
+		  location_t loc);
 
 /* v-call.cc */
 Value lower_call (FnCtx &fc, Expr *e, VType *expected);

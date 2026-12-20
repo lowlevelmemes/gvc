@@ -1468,11 +1468,16 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	  Expr *ax = a;
 	  while (ax->kind == E_PAREN && ax->a)
 	    ax = ax->a;
+	  std::string npath;
+	  const SmartCast *nsc = expr_path (ax, npath) ? fc.find_cast (npath)
+				 : nullptr;
+	  bool from_sum = nsc && nsc->from
+			  && unalias (nsc->from)->kind == TK_SUM;
 	  if (!flag_v_issue_compatible
 	      || !(ax->kind == E_PREFIX && ax->op == T_AMP))
 	    invalidate_casts (fc, a, !flag_v_issue_compatible
 				     && (upt->kind == TK_SUM
-					 || upt->kind == TK_IFACE
+					 || (upt->kind == TK_IFACE && !from_sum)
 					 || upt->kind == TK_OPTION)
 				     && !narrowed_from_other (fc, a, pt));
 	  /* Also in unsafe code, as with the official V compiler.  */
@@ -1673,6 +1678,17 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 		   && strip_parens (a)->kind == E_SELECTOR))
 	    error_at (a->loc, "%qs is immutable, it cannot be passed as a "
 			      "%<mut%> argument", expr_to_string (a).c_str ());
+	  if (!f->is_c)
+	    {
+	      v = lend_place (fc, v, v_fn_may_keep_param (f, (int) i)
+				     || unalias (pt)->kind == TK_IFACE, true,
+			      a->loc);
+	      if (!v.ok ())
+		{
+		  ok = false;
+		  continue;
+		}
+	    }
 	  if (unalias (v.type) != unalias (pt) && !type_has_generic (pt))
 	    {
 	      if (unalias (pt)->kind == TK_IFACE)
@@ -1942,6 +1958,11 @@ lower_args (FnCtx &fc, FnInfo *f, std::vector<Expr *> &args, location_t loc,
 	}
       bool saved_kept = fc.arg_kept;
       fc.arg_kept = v_fn_may_keep_param (f, (int) i);
+      VType *ref = unalias (pt);
+      if (ref->kind == TK_OPTION && ref->elem)
+	ref = unalias (ref->elem);
+      if (!f->is_c && ref->kind == TK_PTR && !is_ptr_like (unalias (v.type)))
+	v = lend_place (fc, v, fc.arg_kept, false, a->loc);
       Value c = convert_to (fc, v, pt, a->loc,
 			    f->is_c ? "C argument" : "argument");
       fc.arg_kept = saved_kept;
@@ -2096,6 +2117,9 @@ receiver_arg (FnCtx &fc, FnInfo *f, Value recv, location_t loc,
 			    : Upstream::error, "the receiver of %qs is "
 			    "immutable, but the method needs a mutable one",
 			    f->name.c_str ()))
+	return error_mark_node;
+      r = lend_place (fc, r, v_fn_may_keep_param (f, -1), f->recv_mut, loc);
+      if (!r.ok ())
 	return error_mark_node;
       tree a = addr_of (fc, r);
       return fold_convert (build_pointer_type (gcc_type (rt_)), a);
@@ -6605,7 +6629,10 @@ lower_spawn (FnCtx &fc, Expr *e)
 	      FnInfo *probe = find_method (recv.type, f->name, nullptr, &path);
 	      if (probe != f)
 		path.clear ();
+	      bool saved_recv = fc.spawn_args;
+	      fc.spawn_args = true;
 	      tree ra = receiver_arg (fc, f, recv, c->loc, path);
+	      fc.spawn_args = saved_recv;
 	      if (ra == error_mark_node)
 		return error_value ();
 	      vec_safe_push (av, ra);

@@ -6568,6 +6568,9 @@ bound_method_closure (FnCtx &fc, Value obj, const std::string &name,
   static int counter;
   std::string recv = "$bound" + std::to_string (++counter);
   Value v = obj;
+  /* Not to what may be replaced by a value of another type.  */
+  if (obj.held_in && !flag_v_issue_compatible && fc.unsafe_depth == 0)
+    by_ref = false;
   if (by_ref && unalias (obj.type)->kind != TK_PTR)
     v = Value (addr_of (fc, obj), ptr_to (obj.type));
   tree var = fc.make_var (gcc_type (v.type), nullptr);

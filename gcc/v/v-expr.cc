@@ -463,6 +463,85 @@ heap_box (FnCtx &fc, Value v)
   return Value (p, ptr_to (v.type));
 }
 
+/* Whether the place T, a field of a packed struct say, is not aligned as
+   what refers to one of its type takes it to be.  */
+
+bool
+unaligned_place_p (tree t)
+{
+  if (!handled_component_p (t) || TREE_CODE (t) == VIEW_CONVERT_EXPR)
+    return false;
+  tree type = TREE_TYPE (t);
+  return TYPE_ALIGN (type) > BITS_PER_UNIT
+	 && get_object_alignment (t) < TYPE_ALIGN (type);
+}
+
+/* What a call gets a reference to for the place V.  The payload of a sum, or
+   the value of an option, may be replaced by one of another type while the
+   call runs, through another reference to the sum, and what is not aligned
+   cannot be referred to: in safe code the call gets a copy then, which
+   WRITE_BACK stores after it, unless the sum holds something else by then.
+   The copy is on the heap if the callee may keep the reference, KEPT.  */
+
+Value
+lend_place (FnCtx &fc, Value v, bool kept, bool write_back, location_t loc)
+{
+  if (flag_v_issue_compatible || fc.unsafe_depth > 0 || fc.discard || !v.ok ()
+      || !v.lvalue || v.mut_opt || (!v.held_in && !unaligned_place_p (v.t)))
+    return v;
+  /* An immutable variable stays what it is.  */
+  tree base = get_base_address (v.t);
+  if (!write_back && !unaligned_place_p (v.t) && base && DECL_P (base)
+      && !v.is_mut && !is_global_var (base))
+    return v;
+  if (write_back && fc.spawn_args)
+    {
+      stricter_rule (loc, Upstream::error, "a thread cannot change the value "
+		     "that a sum type or an option holds, which may be "
+		     "replaced meanwhile");
+      return error_value ();
+    }
+  tree gt = gcc_type (v.type);
+  tree at = build_aligned_type (gt, MIN (TYPE_ALIGN (gt),
+					 get_object_alignment (v.t)));
+  v_mark_addressable (v.t);
+  tree home = save_to_tmp (fc, fold_convert (build_pointer_type (at),
+					     build_fold_addr_expr (v.t)));
+  tree cond = NULL_TREE;
+  for (tree h = v.held_in; h && write_back; h = TREE_CHAIN (h))
+    {
+      tree tag = TREE_VALUE (h);
+      v_mark_addressable (tag);
+      tree p = save_to_tmp (fc, build_fold_addr_expr (tag));
+      tree same = build2 (EQ_EXPR, boolean_type_node,
+			  build_simple_mem_ref (p),
+			  fold_convert (TREE_TYPE (tag), TREE_PURPOSE (h)));
+      cond = cond ? build2 (TRUTH_ANDIF_EXPR, boolean_type_node, same, cond)
+	     : same;
+    }
+  tree from = build_simple_mem_ref (home);
+  Value r;
+  if (kept || fc.spawn_args)
+    r = deref (heap_box (fc, Value (fold_convert (gt, from), v.type)));
+  else
+    {
+      tree tmp = fc.tmp (gt);
+      v_mark_addressable (tmp);
+      fc.add (build2 (MODIFY_EXPR, gt, tmp, from));
+      r = Value (tmp, v.type);
+    }
+  r.lvalue = true;
+  r.is_mut = v.is_mut;
+  if (write_back)
+    {
+      tree store = build2 (MODIFY_EXPR, at, from, r.t);
+      fc.after_call.push_back
+	(cond ? build3 (COND_EXPR, void_type_node, cond, store,
+			build_empty_stmt (loc)) : store);
+    }
+  return r;
+}
+
 tree
 build_heap_copy (tree value)
 {
@@ -1116,6 +1195,8 @@ static bool
 iface_refers (const Value &v, VType *ui, location_t loc)
 {
   if (!v.lvalue || v.sum_payload || v.union_member
+      || (!flag_v_issue_compatible
+	  && (v.held_in || unaligned_place_p (v.t)))
       || !iface_has_mut_fields (ui))
     return false;
   Expr *s = v.src;
@@ -2809,6 +2890,9 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       r.lvalue = true;
       r.is_mut = v.is_mut;
       r.sum_payload = v.is_mut && v.lvalue;
+      if (v.lvalue)
+	r.held_in = tree_cons (build_int_cst (unsigned_type_node, c.variant),
+			       sum_tag (v.t), v.held_in);
       return r;
     }
   if (ut->kind == TK_IFACE)
@@ -2878,6 +2962,8 @@ smartcast_value (FnCtx &fc, Value v, const SmartCast &c)
       Value r (d, c.to);
       r.lvalue = v.lvalue;
       r.is_mut = v.is_mut;
+      if (v.lvalue)
+	r.held_in = tree_cons (integer_zero_node, opt_state (v.t), v.held_in);
       return r;
     }
   return v;
@@ -4012,6 +4098,7 @@ field_access (FnCtx &fc, Value obj, const std::string &name,
 		  }
 		n.union_member = ct->st && ct->st->is_union && !ct->is_c;
 		n.sum_payload = cur.sum_payload;
+		n.held_in = cur.held_in;
 		cur = n;
 	      }
 	    return cur;
@@ -5570,9 +5657,17 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 	   && !fc.discard)
     {
       /* A place that a call gives, `f().items` or `(*f())[i] = x`: where
-	 it is, which the call gives once.  */
-      tree p = save_to_tmp (fc, addr_of (fc, base));
-      base.t = build_simple_mem_ref (p);
+	 it is, which the call gives once.  But the index may replace the sum
+	 or the option that holds the place: then it is a copy, which has the
+	 elements too, or one that is checked after the index.  */
+      VType *bu = unalias (base.type);
+      bool replaced = base.held_in && !flag_v_issue_compatible
+		      && may_change_state (e->b);
+      if (replaced && (bu->kind == TK_ARRAY || bu->kind == TK_STRING
+		       || (bu->kind == TK_MAP && !want_lvalue)))
+	base.t = save_to_tmp (fc, base.t);
+      else if (!replaced)
+	base.t = build_simple_mem_ref (save_to_tmp (fc, addr_of (fc, base)));
     }
   /* Auto dereference pointers to arrays/maps/strings (not raw pointers).  */
   while (unalias (base.type)->kind == TK_PTR)
@@ -5750,6 +5845,8 @@ lower_index (FnCtx &fc, Expr *e, bool want_lvalue)
 			 NULL_TREE), t->elem);
 	r.lvalue = true;
 	r.is_mut = base.is_mut;
+	r.sum_payload = base.sum_payload;
+	r.held_in = base.held_in;
 	return r;
       }
     case TK_STRING:
@@ -8871,6 +8968,20 @@ lower_prefix (FnCtx &fc, Expr *e, VType *expected)
 			      "mutable sum type outside %<unsafe%>, as a "
 			      "variant assigned to the sum would replace it"))
 	  return error_value ();
+	if (!flag_v_issue_compatible && fc.unsafe_depth == 0 && !fc.discard)
+	  {
+	    if (unaligned_place_p (v.t)
+		&& stricter_rule (e->loc, Upstream::none, "cannot take the "
+				  "address of %qs outside %<unsafe%>, as it is "
+				  "not aligned in its packed struct",
+				  expr_to_string (x).c_str ()))
+	      return error_value ();
+	    /* Of what an immutable place holds, which another reference to
+	       it may still replace, it is that of a copy.  */
+	    tree vb = v.held_in ? get_base_address (v.t) : NULL_TREE;
+	    if (v.held_in && !(vb && DECL_P (vb)))
+	      return heap_box (fc, v);
+	  }
 	if (x->kind == E_IDENT)
 	  {
 	    LocalVar *lv = fc.lookup_var (x->name);
@@ -9413,6 +9524,9 @@ lower_as (FnCtx &fc, Expr *e)
       r.lvalue = true;
       r.is_mut = v.is_mut;
       r.sum_payload = v.is_mut && v.lvalue;
+      if (v.lvalue)
+	r.held_in = tree_cons (build_int_cst (unsigned_type_node, idx),
+			       sum_tag (s), v.held_in);
       return r;
     }
   if (vt->kind == TK_IFACE)

@@ -4136,7 +4136,9 @@ returned_place (FnCtx &fc, Expr *x, VType *ret)
     return v;
   tree base = v.lvalue ? get_base_address (v.t) : NULL_TREE;
   if ((sx == root && lv) || !base
-      || (DECL_P (base) && (TREE_READONLY (base) || !is_global_var (base))))
+      || (DECL_P (base) && (TREE_READONLY (base) || !is_global_var (base)))
+      || (!flag_v_issue_compatible && fc.unsafe_depth == 0
+	  && (v.held_in || unaligned_place_p (v.t))))
     return heap_box (fc, v);
   v_mark_addressable (v.t);
   return Value (build_fold_addr_expr (v.t), ptr_to (v.type));
@@ -5452,6 +5454,26 @@ late_target_p (FnCtx &fc, Expr *l)
   return false;
 }
 
+/* Whether the place L is in the value that a smart cast or `as' takes out of
+   a sum or an option, which the value assigned to L may replace: in safe
+   code it is then looked up after that.  */
+
+static bool
+in_narrowed_p (FnCtx &fc, Expr *l)
+{
+  if (flag_v_issue_compatible || fc.unsafe_depth > 0)
+    return false;
+  for (Expr *x = strip_parens (l); x; x = strip_parens (x->a))
+    {
+      std::string path;
+      if (x->kind == E_AS || (expr_path (x, path) && fc.find_cast (path)))
+	return true;
+      if (x->kind != E_SELECTOR && x->kind != E_INDEX)
+	break;
+    }
+  return false;
+}
+
 /* Whether the assignment of VALUE to the place L resolves L after its
    operands, which can change where it is: VALUE or an index of L may
    change the state of the program.  */
@@ -5465,7 +5487,7 @@ late_place_p (FnCtx &fc, Expr *l, Expr *value)
        x = strip_parens (x->a))
     if (x->kind == E_INDEX && may_change_state (x->b))
       changes = true;
-  return changes && late_target_p (fc, l);
+  return changes && (late_target_p (fc, l) || in_narrowed_p (fc, l));
 }
 
 /* A copy of the place L whose index operands are evaluated now, before
@@ -6963,6 +6985,17 @@ lower_for_in (FnCtx &fc, Stmt *s)
 	{
 	  elem = ct->elem;
 	  len = build_int_cst (it_gt, ct->len);
+	  if (need_lvalue && coll.held_in && !flag_v_issue_compatible
+	      && fc.unsafe_depth == 0)
+	    {
+	      if (s->val_mut)
+		stricter_rule (src->loc, Upstream::none, "the elements of a "
+			       "fixed array that a sum type or an option holds "
+			       "cannot be changed in a loop outside "
+			       "%<unsafe%>, which may replace it");
+	      coll.lvalue = false;
+	      coll.t = save_to_tmp (fc, coll.t);
+	    }
 	  /* What a call gives lives on the heap too where the address of an
 	     element is taken.  */
 	  if (need_lvalue && s->val_mut && !coll.lvalue && heap_locals

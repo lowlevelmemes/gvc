@@ -1,0 +1,5 @@
+push: smart cast to List no longer holds: the value was replaced
+1
+index: no panic
+2
+copy: no panic
