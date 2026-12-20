@@ -456,6 +456,12 @@ void check_declared_name (FileUnit *fu, const std::string &name,
 void check_parameter_name (FileUnit *fu, const std::string &name,
 			   location_t loc);
 void check_declared_names (Module *m);
+/* Check what the module M declares, whether it is used or not (v-check.cc).
+   False if the rest of the compilation cannot go on with it.  */
+bool check_declarations (Module *m);
+/* Whether the attribute NAME, used in the file FU of the module M, has a
+   schema.  */
+bool attribute_schema (Module *m, FileUnit *fu, const std::string &name);
 bool eval_static_condition (Expr *e);
 bool comptime_ident_true (const std::string &name, bool is_custom,
 			  bool *known = nullptr);

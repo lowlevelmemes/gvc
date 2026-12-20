@@ -7152,7 +7152,7 @@ lower_for_in (FnCtx &fc, Stmt *s)
       for (int i = 0; i < 2; i++)
 	{
 	  const Value &b = i ? hi : lo;
-	  if (is_integer (b.type))
+	  if (is_integer (b.type) && !unalias (b.type)->is_char)
 	    continue;
 	  error_at ((i ? it->b : it->a)->loc, "the bounds of a range must be "
 		    "integers, not %qs", b.type->name.c_str ());
@@ -7688,6 +7688,12 @@ resolve_const (ConstInfo *c)
       return;
     }
   v = default_literal (v);
+  if (v.ok () && unalias (v.type)->kind == TK_TUPLE)
+    {
+      error_at (c->decl->loc, "const declarations do not support multiple "
+		"return values");
+      v = error_value ();
+    }
   c->type = v.ok () ? v.type : bt.err;
   if (v.ok ())
     {
@@ -8832,6 +8838,8 @@ compile_files (unsigned n, const char **names)
       return;
     }
   ctfe_run (m);
+  if (!check_declarations (m))
+    return;
   /* The values of every enum of the module, also of those that nothing
      uses, for what is wrong with them.  */
   for (auto *fu : m->files)

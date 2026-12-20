@@ -2188,7 +2188,7 @@ refuse_int_as_float (FnCtx &fc, const Value &v, VType *to, location_t loc,
       bool wide = f == bt.i64 || f == bt.u64;
       bool constant = f == bt.int_ && TREE_CODE (v.t) == INTEGER_CST;
       no = is ("assignment") ? f != bt.int_ || (t != bt.f64 && !constant)
-	   : is ("`or` block value") ? !constant
+	   : is ("`or` block value") || is ("callback argument") ? !constant
 	   : is ("argument") ? wide || f->is_rune || f == bt.uint
 	   : is ("return value") ? wide
 	   : is ("branch value") ? f->is_rune
@@ -2379,7 +2379,7 @@ convert_to (FnCtx &fc, Value v, VType *to, location_t loc, const char *ctx)
 	     integer type.  */
 	  if (f->is_char != t->is_char && !(f == bt.u8 && t->is_char))
 	    break;
-	  if (f != bt.u8 && ctx && strcmp (ctx, "argument") == 0
+	  if (!t->is_char && ctx && strcmp (ctx, "argument") == 0
 	      && !int_argument_promotes (f, t))
 	    break;
 	  return Value (fold_convert (gt, v.t), to);
@@ -7092,7 +7092,15 @@ static bool
 comparable_p (FnCtx &fc, const Value &a, const Value &b)
 {
   VType *ta = unalias (a.type), *tb = unalias (b.type);
-  if (ta == tb || translated_code (fc))
+  if (translated_code (fc))
+    return true;
+  /* A char with a literal of a rune, which takes its type.  */
+  if (ta == tb && ta->is_char && fc.subst.empty ())
+    for (const Value *v : { &a, &b })
+      if (Expr *x = strip_parens (v->src))
+	if (x->kind == E_CHAR)
+	  return false;
+  if (ta == tb)
     return true;
   auto either = [&] (TypeKind k) { return ta->kind == k || tb->kind == k; };
   if (either (TK_NONE) || either (TK_NIL) || either (TK_IFACE)
@@ -7102,10 +7110,31 @@ comparable_p (FnCtx &fc, const Value &a, const Value &b)
   if ((ta->kind == TK_PTR && ta->elem && unalias (ta->elem) == tb)
       || (tb->kind == TK_PTR && tb->elem && unalias (tb->elem) == ta))
     return true;
+  if (either (TK_ENUM) && (is_integer (ta) || is_integer (tb)))
+    for (const Value *v : { &a, &b })
+      if (Expr *x = strip_parens (v->src))
+	if (x->kind == E_SELECTOR && x->name == "value" && x->a
+	    && x->a->kind == E_IDENT && fc.ct.count (x->a->name))
+	  return true;
+  if (either (TK_OPTION))
+    for (const Value *v : { &a, &b })
+      {
+	std::string path;
+	if (v->src && expr_path (strip_parens (v->src), path))
+	  if (const SmartCast *sc = fc.find_cast (path))
+	    if (sc->from && unalias (sc->from)->kind == TK_OPTION)
+	      return true;
+      }
   if (either (TK_ENUM) || either (TK_SUM) || either (TK_OPTION)
       || either (TK_RESULT) || either (TK_BOOL) || either (TK_MAP))
     return ta->kind == tb->kind && (ta->kind == TK_OPTION
 				    || ta->kind == TK_MAP);
+  if (ta->kind == TK_FN && tb->kind == TK_FN)
+    {
+      bool unused = false;
+      return fn_types_compatible (ta, tb, &unused)
+	     || fn_types_compatible (tb, ta, &unused);
+    }
   if (either (TK_CHAN))
     return either (TK_VOIDPTR) && !fc.subst.empty ();
   if (is_numeric (ta) && is_numeric (tb))
@@ -10956,12 +10985,20 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		    if (e->b->args[i]->kind == E_ENUM_VAL && i == 0)
 		      y = lower_enum_shorthand (fc, e->b->args[i]->name,
 						x.type, e->b->args[i]->loc);
-		    if (y.ok () && !comparable_p (fc, x, y))
+		    if (y.ok ()
+			&& ((!comparable_p (fc, x, y)
+			     && !(unalias (y.type)->kind == TK_SUM
+				  && sum_variant_index (unalias (y.type),
+							x.type) >= 0))
+			    || (unalias (x.type)->kind == TK_INT
+				&& unalias (y.type)->kind == TK_FLOAT
+				&& fc.subst.empty ())))
 		      {
 			error_at (e->b->args[i]->loc, "cannot compare %qs "
 				  "with %qs", x.type->name.c_str (),
 				  y.type->name.c_str ());
-			continue;
+			acc = NULL_TREE;
+			break;
 		      }
 		    Value eq = build_eq (fc, x, y, e->loc, false);
 		    if (!eq.ok ())
@@ -11019,7 +11056,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 		  {
 		    pre = lower_expr (fc, e->a, su->elem);
 		    if (su->kind == TK_MAP)
-		      pre = map_key_value (fc, pre, su->elem, e->a->loc);
+		      pre = stored_value (fc, pre, su->elem, e->a->loc);
 		    else
 		      pre = searched_value (fc, pre, su->elem, e->a->loc);
 		    if (!pre.ok ())
@@ -11044,7 +11081,7 @@ lower_expr (FnCtx &fc, Expr *e, VType *expected)
 	    if (ct->kind == TK_MAP)
 	      {
 		Value k = have_pre ? pre : lower_expr (fc, e->a, ct->elem);
-		k = map_key_value (fc, k, ct->elem, e->a->loc);
+		k = stored_value (fc, k, ct->elem, e->a->loc);
 		if (!k.ok ())
 		  {
 		    r = k;

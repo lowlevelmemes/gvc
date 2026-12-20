@@ -317,7 +317,10 @@ void
 Parser::parse_attrs (Attrs &attrs)
 {
   /* Current token is @[.  */
+  location_t start = loc ();
   next ();
+  if (at (T_RBRACKET))
+    error (start, "attributes cannot be empty");
   while (!at (T_RBRACKET) && !at (T_EOF))
     {
       Attr a;
@@ -357,6 +360,8 @@ Parser::parse_attrs (Attrs &attrs)
 	  if (accept (T_COLON))
 	    {
 	      a.has_arg = true;
+	      if (at (T_RBRACKET) || at (T_COLON) || at (T_LBRACKET))
+		error (loc (), "an argument is expected after %<:%>");
 	      if (at (T_STRING))
 		{
 		  a.arg = cur ().val;
@@ -1353,12 +1358,25 @@ Parser::parse_struct_body (StructDecl *sd)
 				     || toks_[i].kind == T_RBRACE
 				     || toks_[i].kind == T_ASSIGN);
       };
+      /* As with the official compiler, only before the other fields, and
+	 not in a struct of C.  */
+      auto embed_place = [&] (location_t l) {
+	bool late = sec_pub || sec_mut || sec_global;
+	for (auto &o : sd->fields)
+	  late |= !o.is_embed;
+	if (sd->is_c)
+	  error (l, "a struct of C cannot embed others");
+	else if (late)
+	  error (l, "struct embedding must be declared at the beginning of "
+		 "the struct body");
+      };
       if (at (T_NAME) && !is_upper_name (cur ().val) && peek_kind () == T_DOT
 	  && peek_kind (2) == T_NAME && is_upper_name (peek (2).val)
 	  && ends_embed (pos_ + 3))
 	{
 	  f.type = parse_type ();
 	  f.is_embed = true;
+	  embed_place (f.loc);
 	  f.name = f.type->name;
 	  f.is_pub = true;
 	  f.is_mut = true;
@@ -1374,6 +1392,7 @@ Parser::parse_struct_body (StructDecl *sd)
 	{
 	  f.type = parse_type ();
 	  f.is_embed = true;
+	  embed_place (f.loc);
 	  f.name = f.type->elem ? f.type->elem->name : f.type->name;
 	  f.is_pub = true;
 	  f.is_mut = true;
@@ -1413,6 +1432,7 @@ Parser::parse_struct_body (StructDecl *sd)
 	    {
 	      f.type = parse_type ();
 	      f.is_embed = true;
+	      embed_place (f.loc);
 	      f.name = f.type->name;
 	      f.is_pub = true;
 	      f.is_mut = true;

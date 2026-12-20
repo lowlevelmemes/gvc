@@ -4578,7 +4578,7 @@ lower_with_it (FnCtx &fc, Expr *arg, Value elem, VType *expected,
 	}
       vec<tree, va_gc> *av = NULL;
       Value c = stored_value (fc, elem, uf->params[0], arg->loc,
-			      "assignment");
+			      "callback argument");
       if (!c.ok ())
 	return error_value ();
       vec_safe_push (av, c.t);
@@ -6294,7 +6294,7 @@ builtin_method (FnCtx &fc, Value recv, Expr *call, const std::string &name,
 					      arr_field (s, "len"),
 					      elem_size_tree (et)), bt.void_);
 		}
-	      Value c = convert_to (fc, v, et, loc);
+	      Value c = stored_value (fc, v, et, loc);
 	      if (!c.ok ())
 		return c;
 	      tree tmp = addressable_tmp (fc, c.t);

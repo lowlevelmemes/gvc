@@ -1894,7 +1894,7 @@ attribute_schema_decl (Module *m, FileUnit *fu, const std::string &name,
   return nullptr;
 }
 
-static bool
+bool
 attribute_schema (Module *m, FileUnit *fu, const std::string &name)
 {
   return attribute_schema_decl (m, fu, name) != nullptr;
@@ -2312,6 +2312,8 @@ collect_pass1 (Module *m)
 		  t->is_generic_template = true;
 		  t->generic_params = id->generic_params;
 		}
+	      if (m->types.count (d->name))
+		error_at (d->loc, "redefinition of type %qs", d->name.c_str ());
 	      m->types[d->name] = t;
 	      if (m->path == "builtin" && d->name == "IError")
 		bt.ierror = t;
@@ -2328,6 +2330,9 @@ collect_pass1 (Module *m)
 	      if (m->consts.count (d->name))
 		error_at (d->loc, "redefinition of constant %qs",
 			  d->name.c_str ());
+	      else if (m->globals.count (d->name))
+		error_at (d->loc, "duplicate global and const %qs",
+			  d->name.c_str ());
 	      m->consts[d->name] = c;
 	      break;
 	    }
@@ -2340,6 +2345,14 @@ collect_pass1 (Module *m)
 	      if (reserved_type_name (d->name, true))
 		error_at (d->loc, "invalid use of reserved type %qs as a global "
 			  "name", d->name.c_str ());
+	      if (d->name != "_" && !g->is_c_extern
+		  && m->globals.count (d->name)
+		  && !m->globals[d->name]->is_c_extern)
+		error_at (d->loc, "redefinition of global %qs",
+			  d->name.c_str ());
+	      else if (m->consts.count (d->name))
+		error_at (d->loc, "duplicate global and const %qs",
+			  d->name.c_str ());
 	      m->globals[d->name] = g;
 	      if (g->is_c_extern)
 		comp.c_globals[d->name] = g;
@@ -3157,6 +3170,17 @@ resolve_type (TypeRef *t, const TypeCtx &ctx)
 	VType *v = resolve_type (t->elem2, ctx);
 	if (is_error (k) || is_error (v))
 	  return bt.err;
+	/* As V's documentation has it, also where the key is what a type
+	   parameter stands for.  */
+	if (k->kind == TK_ALIAS)
+	  resolve_alias (k);
+	if (unalias (k)->kind == TK_STRUCT && !unalias (k)->is_c)
+	  {
+	    static std::set<std::pair<location_t, VType *> > reported;
+	    if (reported.insert (std::make_pair (t->loc, k)).second)
+	      error_at (t->loc, "map key type %qs not supported",
+			k->name.c_str ());
+	  }
 	return map_of (k, v);
       }
     case TR_OPTION:
