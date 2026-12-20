@@ -2345,6 +2345,49 @@ resolve_callee (EscapeScan &sc, Expr *call, std::vector<FnInfo *> &cands)
   return cands.empty () ? CALLEE_BUILTIN_METHOD : CALLEE_FNS;
 }
 
+/* Whether the call that a thread runs, CALL, refers to a place that ROOT_OF
+   finds the variable of: a `mut' argument, a receiver or an argument that
+   the function takes by reference, which the thread may use after the
+   function that starts it returned.  Add the variables to ROOTS if not
+   null.  */
+
+static bool
+spawn_lends (EscapeScan &sc, Expr *call,
+	     const std::function<Expr * (Expr *)> &root_of,
+	     std::set<std::string> *roots)
+{
+  if (!call || call->kind != E_CALL || !call->a)
+    return false;
+  std::vector<FnInfo *> cands;
+  bool known = resolve_callee (sc, call, cands) == CALLEE_FNS, any = false;
+  auto by_ref = [&] (int idx) {
+    for (FnInfo *f : cands)
+      {
+	const Param *p = fn_param (f, idx);
+	if (p && param_borrows (f, *p, idx))
+	  return true;
+      }
+    return !known;
+  };
+  auto lend = [&] (Expr *x) {
+    if (Expr *r = root_of (x))
+      {
+	any = true;
+	if (roots)
+	  roots->insert (r->name);
+      }
+  };
+  Expr *c = strip_parens (call->a);
+  if (c->kind == E_SELECTOR && c->a && !qualifier_p (sc, c->a) && by_ref (-1))
+    lend (c->a);
+  for (size_t i = 0; i < call->args.size (); i++)
+    if (call->args[i]
+	&& (call->args[i]->is_mut || (known && by_ref ((int) i))))
+      lend (call->args[i]);
+  return any;
+}
+
+
 /* The types of the function values that CALL, which resolve_callee does
    not resolve, may call, in OUT: false if they are not known.  */
 
@@ -2720,7 +2763,12 @@ scan_expr (EscapeScan &sc, Expr *e)
 	break;
       }
     case E_SPAWN:
-      if (derives (sc, e->a))
+      if (derives (sc, e->a)
+	  || spawn_lends (sc, e->a, [&] (Expr *x) {
+	       Expr *r = place_root (x);
+	       return r && r->kind == E_IDENT && sc.tainted.count (r->name)
+		      ? r : nullptr;
+	     }, nullptr))
 	sc.escapes = true;
       break;
     case E_FN_LIT:
@@ -3075,6 +3123,11 @@ collect_borrowed_heap (FnInfo *f, std::set<std::string> &heap,
   walk = [&] (Expr *e) {
     if (!e || e->kind == E_FN_LIT)
       return;
+    if (e->kind == E_SPAWN)
+      spawn_lends (sc, e->a, [&] (Expr *x) {
+	BorrowSite b;
+	return local_root (x, b);
+      }, &heap);
     if (e->kind == E_CALL && e->a)
       {
 	std::vector<FnInfo *> cands;
