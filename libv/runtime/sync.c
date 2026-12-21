@@ -414,7 +414,35 @@ typedef struct v_rwmutex
   void *cond;
   int readers;
   int writer;
+  /* The thread that holds it for writing.  */
+  uint64_t owner;
 } v_rwmutex;
+
+/* Whether the calling thread holds M, whose lock it holds, for writing:
+   waiting for M would never end then.  Without the glue that tells
+   threads apart, there is no telling.  */
+
+static bool
+own_write_lock (v_rwmutex *m)
+{
+#ifdef LIBV_CORE
+  if (!__v_glue_thread_self)
+    return false;
+#endif
+  return m->writer && m->owner == __v_thread_id ();
+}
+
+/* As the official run time does, where pthread_rwlock reports EDEADLK.  */
+
+static void
+refuse_own_lock (v_rwmutex *m)
+{
+  if (own_write_lock (m))
+    {
+      g_mutex_unlock (m->mtx);
+      __v_panic_cstr ("Resource deadlock avoided");
+    }
+}
 
 void *
 __v_mutex_new (void)
@@ -441,9 +469,11 @@ __v_mutex_lock (void *p)
 {
   v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
+  refuse_own_lock (m);
   while (m->writer || m->readers)
     g_cond_wait (m->cond, m->mtx);
   m->writer = 1;
+  m->owner = __v_thread_id ();
   g_mutex_unlock (m->mtx);
 }
 
@@ -453,6 +483,7 @@ __v_mutex_unlock (void *p)
   v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
   m->writer = 0;
+  m->owner = 0;
   g_cond_broadcast (m->cond);
   g_mutex_unlock (m->mtx);
 }
@@ -462,6 +493,7 @@ __v_mutex_rlock (void *p)
 {
   v_rwmutex *m = rwmutex_of (p);
   g_mutex_lock (m->mtx);
+  refuse_own_lock (m);
   while (m->writer)
     g_cond_wait (m->cond, m->mtx);
   m->readers++;
@@ -488,7 +520,10 @@ __v_mutex_unlock_any (void *p)
   v_rwmutex *m = (v_rwmutex *) p;
   g_mutex_lock (m->mtx);
   if (m->writer)
-    m->writer = 0;
+    {
+      m->writer = 0;
+      m->owner = 0;
+    }
   else if (m->readers > 0)
     m->readers--;
   if (!m->writer && m->readers == 0)
@@ -1006,6 +1041,7 @@ __v_mutex_trylock (void *p)
   if (!m->writer && !m->readers)
     {
       m->writer = 1;
+      m->owner = __v_thread_id ();
       ok = true;
     }
   g_mutex_unlock (m->mtx);
