@@ -732,7 +732,17 @@ are constant data, fixed arrays and structs included, have them
 statically, in the image of the program, rather than from the
 initialization of their module, so @code{@@[cinit]} only checks that the
 initializer is constant.  Heap memory is managed by the
-Boehm garbage collector unless @option{-fv-gc=none} is given.  Panics
+Boehm garbage collector unless @option{-fv-gc=none} is given.  A
+closure is freed, as with the official compiler, once nothing can use it:
+when its block ends where a local holds it, a field of a local struct, or
+an element or map value of a local array or map that a literal made;
+when a variable that holds it is given another; and after the call, thread or
+@code{_ =} that it was made for.  gvc frees one only where it can tell
+that nothing else has it: unlike the official compiler, it keeps those
+stored in an array or map that the local may share, and those that a
+detached thread returns unless the thread's function makes them.  Other
+closures, and what they capture, are never freed, so a program that
+makes those without end runs out of memory.  Panics
 unwind the stack with GCC's exception handling, so that deferred code
 runs and @code{recover} works, as in the C backend of the official
 compiler.  Inline @code{asm} blocks are compiled as GNU extended

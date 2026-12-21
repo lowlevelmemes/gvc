@@ -194,6 +194,20 @@ static uint8_t *thunk_next, *thunk_end;
    from the data of a thunk to its code.  */
 static uint8_t *area_next;
 static size_t areas_left, thunk_distance;
+/* The thunks of released closures, chained through the first word of their
+   data slots.  */
+static uint8_t *thunk_free;
+/* The code of the regions, so that a thunk can be told from any other
+   function: it begins at START, and the data of a thunk is DISTANCE bytes
+   before it.  Regions after the last that there is room for are left out,
+   and their thunks are never given back.  */
+#define CLOSURE_REGIONS 64
+static struct
+{
+  uintptr_t start;
+  size_t distance;
+} thunk_regions[CLOSURE_REGIONS];
+static int thunk_region_count;
 
 #ifdef __aarch64__
 /* LDR Xt, <PC + OFFSET>.  */
@@ -238,10 +252,38 @@ fill_thunks (uint8_t *code, int32_t distance)
     }
 }
 
+/* The data slot of the thunk T, at the distance from which its code reads
+   it, which differs from region to region (see fill_thunks).  */
+
+static void **
+thunk_slot (uint8_t *t)
+{
+#ifdef __x86_64__
+  int32_t env_disp;
+  __builtin_memcpy (&env_disp, t + 7, 4);
+  return (void **) (t + (int64_t) env_disp + 3);
+#else
+  uint32_t ldr;
+  __builtin_memcpy (&ldr, t + 4, 4);
+  int32_t imm = (int32_t) (((ldr >> 5) & 0x7ffffu) << 13) >> 13;
+  return (void **) (t + (int64_t) imm * 4 - 4);
+#endif
+}
+
 void *
 __v_closure_new (void *fn, void *env)
 {
   lock_exec ();
+  if (thunk_free)
+    {
+      uint8_t *t = thunk_free;
+      void **slot = thunk_slot (t);
+      thunk_free = (uint8_t *) slot[0];
+      slot[0] = fn;
+      slot[1] = env;
+      unlock_exec ();
+      return t;
+    }
   if (thunk_next == thunk_end)
     {
       const char *err = NULL;
@@ -265,6 +307,13 @@ __v_closure_new (void *fn, void *env)
 	      areas_left = n;
 	      thunk_distance = n * CLOSURE_AREA;
 	      area_next = data + thunk_distance;
+	      if (thunk_region_count < CLOSURE_REGIONS)
+		{
+		  thunk_regions[thunk_region_count].start
+		    = (uintptr_t) area_next;
+		  thunk_regions[thunk_region_count].distance = thunk_distance;
+		  thunk_region_count++;
+		}
 	      if (__v_gc_add_roots)
 		__v_gc_add_roots (data, area_next);
 	    }
@@ -301,6 +350,46 @@ __v_closure_new (void *fn, void *env)
   slot[1] = env;
   unlock_exec ();
   return t;
+}
+
+/* Gives back the thunk of CLOSURE, a closure that the compiler knows
+   nothing calls any more: a new closure takes it, and what the closure
+   captured is no longer kept by it.  A function that is no thunk, as one
+   that captures nothing at run time is, and a thunk given back already, are
+   left alone.  */
+
+void
+__v_closure_release (void *closure)
+{
+  uintptr_t t = (uintptr_t) closure;
+  if (!t)
+    return;
+  lock_exec ();
+  for (int i = 0; i < thunk_region_count; i++)
+    if (t >= thunk_regions[i].start
+	&& t - thunk_regions[i].start < thunk_regions[i].distance)
+      {
+	void **slot = (void **) (t - thunk_regions[i].distance);
+	/* A live closure has an environment.  */
+	if ((t - thunk_regions[i].start) % CLOSURE_SLOT == 0 && slot[1])
+	  {
+	    slot[0] = thunk_free;
+	    slot[1] = NULL;
+	    thunk_free = (uint8_t *) closure;
+	  }
+	break;
+      }
+  unlock_exec ();
+}
+
+#else
+
+/* GCC's trampolines are not given back.  */
+
+void
+__v_closure_release (void *t)
+{
+  (void) t;
 }
 
 #endif

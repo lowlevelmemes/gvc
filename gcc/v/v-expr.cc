@@ -5572,9 +5572,14 @@ lower_selector (FnCtx &fc, Expr *e, VType *expected)
 	return f;
       return apply_smartcast (fc, e, f);
     }
-  /* A method used as a value: bound method closure.  */
+  /* A method used as a value: bound method closure, which is kept where E
+     is one of CLOSURE_SITES.  */
   bool found = false;
+  auto site = fc.closure_sites.find (e);
+  fc.closure_out = site != fc.closure_sites.end () ? site->second
+		   : NULL_TREE;
   Value bm = bound_method_value (fc, obj, e, &found);
+  fc.closure_out = NULL_TREE;
   if (found)
     return bm;
   return field_access (fc, obj, e->name, e->loc);

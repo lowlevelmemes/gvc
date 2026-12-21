@@ -294,6 +294,16 @@ public:
   /* The variable that the closure being lowered is assigned to, which
      it captures as itself.  */
   std::string self_capture;
+  /* The expressions that make closures that are released (see
+     ClosureOwner in v-lower.cc), each with the variable that keeps the
+     thunk of the closure it makes; and that variable for the closure that
+     is made next.  */
+  std::map<Expr *, tree> closure_sites;
+  tree closure_out = NULL_TREE;
+  /* The assignments of a new closure to a variable of a function type,
+     which release the closure that it held: the variable that keeps the
+     thunk of the one that it holds, and the one that keeps the new one's.  */
+  std::map<Stmt *, std::pair<tree, tree> > closure_overwrites;
   /* What of UNSAFE_DEPTH a translated file gives its functions, for
      what still needs an unsafe block of its own there.  */
   int unsafe_auto = 0;
@@ -753,6 +763,9 @@ bool first_last_call (Expr *e);
 
 /* The function that a call of NAME alone calls, or null.  */
 FnInfo *find_fn_named (FnCtx &fc, const std::string &name);
+bool exclusive_closure_fn_p (FnInfo *f);
+bool fresh_closure_value_p (FnCtx &fc, Expr *e);
+tree called_closure_var (FnCtx &fc, Expr *call, std::vector<Expr *> &sites);
 /* How the parameters of the functions compared differ: a reference that is
    not `mut` stands for one that is, or the other way round.  */
 enum { FN_REF_READS = 1, FN_REF_CHANGES = 2 };

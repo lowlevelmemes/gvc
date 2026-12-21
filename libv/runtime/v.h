@@ -157,6 +157,7 @@ void *__v_closure_alloc (v_int size);
 #define V_CLOSURE_THUNKS 1
 void *__v_closure_new (void *fn, void *env);
 #endif
+void __v_closure_release (void *closure);
 
 /* Makes the memory from LO to HI a root of the garbage collector, which
    then keeps alive what it points to.  */

@@ -49,6 +49,7 @@ static const RtDecl rt_table[] = {
   { "__v_memdup", "P:PI" },
   { "__v_closure_alloc", "P:I" },
   { "__v_closure_new", "P:PP" },
+  { "__v_closure_release", "V:P" },
   /* Start up and shut down.  */
   { "__v_rt_init", "V:ipi" },
   { "__v_rt_cleanup", "V:" },

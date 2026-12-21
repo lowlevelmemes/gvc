@@ -3701,7 +3701,11 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 {
   OtherPlaces others (fc);
   size_t pending = fc.after_call.size ();
+  std::vector<Expr *> called;
+  called_closure_var (fc, e, called);
   Value r = lower_call_1 (fc, e, expected);
+  for (Expr *x : called)
+    fc.closure_sites.erase (x);
   if (fc.after_call.size () > pending)
     {
       if (r.ok () && !r.noreturn)
@@ -3719,6 +3723,14 @@ lower_call (FnCtx &fc, Expr *e, VType *expected)
 	    fc.add (fc.after_call[i]);
 	}
       fc.after_call.resize (pending);
+    }
+  auto site = fc.closure_sites.find (e);
+  if (site != fc.closure_sites.end () && r.ok () && !r.noreturn && r.type
+      && unalias (r.type)->kind == TK_FN)
+    {
+      r.t = save_to_tmp (fc, r.t);
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node, site->second,
+		      fold_convert (ptr_type_node, r.t)));
     }
   return r;
 }
@@ -6940,8 +6952,13 @@ lower_spawn (FnCtx &fc, Expr *e)
 	print_fd = 2;
       print_nl = n == "println" || n == "eprintln";
     }
+  /* A closure made to be called by the thread, which nothing else has, is
+     released once the thread has called it, as the official compiler
+     does.  */
+  bool release_callee = false;
   if (!f && !fval.ok () && !print_fd)
     {
+      release_callee = fresh_closure_value_p (fc, callee);
       fval = lower_expr (fc, callee);
       if (!fval.ok ())
 	return fval;
@@ -7132,6 +7149,10 @@ lower_spawn (FnCtx &fc, Expr *e)
      what its function returns.  */
   tree release = e->discarded && f_res && needs_drop (ret) ? drop_fn (ret)
 		 : NULL_TREE;
+  /* Of a closure, only if nothing else has it, unlike the official
+     compiler, which releases any.  */
+  bool release_res = e->discarded && f_res && unalias (ret)->kind == TK_FN
+		     && exclusive_closure_fn_p (f);
   queue_job ([=] () {
     current_function_decl = wrapper;
     allocate_struct_function (wrapper, false);
@@ -7163,6 +7184,18 @@ lower_spawn (FnCtx &fc, Expr *e)
 						   TREE_TYPE (f_res), cr,
 						   f_res, NULL_TREE)))),
 	 &body);
+    if (release_callee)
+      append_to_statement_list_force
+	(build_call_n (rt ("__v_closure_release"), 1,
+		       fold_convert (ptr_type_node,
+				     build3 (COMPONENT_REF, TREE_TYPE (f_fn),
+					     cr, f_fn, NULL_TREE))), &body);
+    if (release_res)
+      append_to_statement_list_force
+	(build_call_n (rt ("__v_closure_release"), 1,
+		       fold_convert (ptr_type_node,
+				     build3 (COMPONENT_REF, TREE_TYPE (f_res),
+					     cr, f_res, NULL_TREE))), &body);
     std::vector<tree> vars;
     finish_function (wrapper, body, vars);
   });

@@ -4369,6 +4369,1110 @@ private:
   std::vector<std::pair<std::string, bool> > outer;
 };
 
+/* A walk over the expressions and statements under one: ON_EXPR and
+   ON_STMT tell for each whether to go on into it (WALK_IN), to pass over
+   what is in it (WALK_OVER), or to stop the walk (WALK_STOP), which then
+   returns false.  The bodies of function literals are walked into only
+   where ON_EXPR goes on into them.  */
+
+enum WalkStep { WALK_IN, WALK_OVER, WALK_STOP };
+
+struct AstWalk
+{
+  std::function<WalkStep (Expr *)> on_expr;
+  std::function<WalkStep (Stmt *)> on_stmt;
+  /* For a statement of a block, before ON_STMT: the statements of the
+     block and the index of the statement in them.  */
+  std::function<WalkStep (const std::vector<Stmt *> &, size_t)> on_list_stmt;
+
+  bool
+  block (Block *b)
+  {
+    if (b)
+      for (size_t i = 0; i < b->stmts.size (); i++)
+	if (!list_stmt (b->stmts, i))
+	  return false;
+    return true;
+  }
+
+  bool
+  list_stmt (const std::vector<Stmt *> &l, size_t i)
+  {
+    WalkStep w = on_list_stmt ? on_list_stmt (l, i) : WALK_IN;
+    if (w != WALK_IN)
+      return w == WALK_OVER;
+    return stmt (l[i]);
+  }
+
+  bool
+  stmt (Stmt *s)
+  {
+    if (!s)
+      return true;
+    WalkStep w = on_stmt ? on_stmt (s) : WALK_IN;
+    if (w != WALK_IN)
+      return w == WALK_OVER;
+    for (Expr *x : s->lhs)
+      if (!expr (x))
+	return false;
+    for (Expr *x : s->rhs)
+      if (!expr (x))
+	return false;
+    return expr (s->expr) && expr (s->msg) && stmt (s->init)
+	   && stmt (s->post) && block (s->body) && stmt (s->else_stmt);
+  }
+
+  bool
+  expr (Expr *e)
+  {
+    if (!e)
+      return true;
+    WalkStep w = on_expr ? on_expr (e) : WALK_IN;
+    if (w != WALK_IN)
+      return w == WALK_OVER;
+    if (!expr (e->a) || !expr (e->b) || !expr (e->c) || !block (e->block))
+      return false;
+    for (Expr *x : e->args)
+      if (!expr (x))
+	return false;
+    for (Expr *x : e->rargs)
+      if (!expr (x))
+	return false;
+    for (IfBranch &b : e->ifs)
+      if (!expr (b.cond) || !block (b.body))
+	return false;
+    for (MatchBranch &b : e->matches)
+      {
+	for (Expr *x : b.patterns)
+	  if (!expr (x))
+	    return false;
+	if (!block (b.body))
+	  return false;
+      }
+    for (SelectBranch &b : e->selects)
+      if (!stmt (b.stmt) || !expr (b.timeout) || !block (b.body))
+	return false;
+    if (e->kind == E_FN_LIT && e->fn && !block (e->fn->body))
+      return false;
+    return true;
+  }
+};
+
+/* Whether NAME appears anywhere in E or S, function literals included, as a
+   variable, a capture, a parameter or a loop variable; assembly and C text
+   count as mentioning everything.  */
+
+static bool
+name_mentioned (Expr *e, Stmt *s, const std::string &name)
+{
+  AstWalk w;
+  w.on_expr = [&] (Expr *x) {
+    if (x->kind == E_IDENT && x->name == name)
+      return WALK_STOP;
+    for (const std::string &n : x->names)
+      if (n == name)
+	return WALK_STOP;
+    if (x->kind == E_FN_LIT && x->fn)
+      {
+	for (const Capture &c : x->fn->captures)
+	  if (c.name == name)
+	    return WALK_STOP;
+	for (const Param &p : x->fn->sig.params)
+	  if (p.name == name)
+	    return WALK_STOP;
+      }
+    return WALK_IN;
+  };
+  w.on_stmt = [&] (Stmt *x) {
+    if (x->kind == S_ASM || x->kind == S_HASH || x->key_var == name
+	|| x->val_var == name)
+      return WALK_STOP;
+    return WALK_IN;
+  };
+  return !(w.expr (e) && w.stmt (s));
+}
+
+/* Whether S, after the declaration of the closure NAME in its block, only
+   ever calls it directly, so that nothing keeps the closure when the block
+   ends: any other use of the name, and any function literal, lambda, thread
+   or defer that mentions it, may keep it.  */
+
+static bool
+closure_only_called (Stmt *s, const std::string &name)
+{
+  std::set<Expr *> callees;
+  AstWalk w;
+  w.on_expr = [&] (Expr *x) {
+    if (x->kind == E_FN_LIT || x->kind == E_LAMBDA || x->kind == E_SPAWN)
+      return name_mentioned (x, nullptr, name) ? WALK_STOP : WALK_OVER;
+    if (x->kind == E_CALL && x->a && x->a->kind == E_IDENT
+	&& x->a->name == name && x->a->mod.empty ())
+      callees.insert (x->a);
+    if (x->kind == E_IDENT && x->name == name && !callees.count (x))
+      return WALK_STOP;
+    for (const std::string &n : x->names)
+      if (n == name)
+	return WALK_STOP;
+    return WALK_IN;
+  };
+  w.on_stmt = [&] (Stmt *x) {
+    if (x->kind == S_DEFER)
+      return name_mentioned (nullptr, x, name) ? WALK_STOP : WALK_OVER;
+    if (x->kind == S_GOTO || x->kind == S_LABEL || x->kind == S_ASM
+	|| x->kind == S_HASH || x->key_var == name || x->val_var == name)
+      return WALK_STOP;
+    return WALK_IN;
+  };
+  return w.stmt (s);
+}
+
+/* Whether the statements STMTS of a function have a goto or a label, which
+   could reach the end of a block without its declarations.  */
+
+static bool
+has_goto_p (const std::vector<Stmt *> &stmts)
+{
+  AstWalk w;
+  w.on_expr = [&] (Expr *x) {
+    return x->kind == E_FN_LIT ? WALK_OVER : WALK_IN;
+  };
+  w.on_stmt = [&] (Stmt *x) {
+    return x->kind == S_GOTO || x->kind == S_LABEL ? WALK_STOP : WALK_IN;
+  };
+  for (Stmt *s : stmts)
+    if (!w.stmt (s))
+      return true;
+  return false;
+}
+
+/* Whether the function body of FC has a goto or a label, for each function
+   once.  */
+
+static bool
+fn_has_goto (FnCtx &fc)
+{
+  static const std::vector<Stmt *> *known_for;
+  static bool known;
+  if (known_for != fc.fn_body_stmts)
+    {
+      known_for = fc.fn_body_stmts;
+      known = has_goto_p (*fc.fn_body_stmts);
+    }
+  return known;
+}
+
+/* The value that the block B gives, or null.  */
+
+static Expr *
+block_tail (Block *b)
+{
+  if (!b || b->stmts.empty () || !b->stmts.back ()
+      || b->stmts.back ()->kind != S_EXPR)
+    return nullptr;
+  return b->stmts.back ()->expr;
+}
+
+static bool exclusive_closure_call_p (FnCtx &fc, Expr *e);
+
+/* Adds to SITES the expressions in E, a value that a place takes as a
+   whole, that make the closure that is its value, and returns whether E is
+   one that the official compiler takes to make a closure
+   (expr_allocates_fresh_runtime_closure): a function literal that
+   captures, a method used as a value unless METHODS is false, a call of a
+   function that returns a closure that nothing else has (with FC; see
+   exclusive_closure_fn_p), and an if, match or unsafe block that gives one
+   in each of its branches.  A selector that names a field makes no closure
+   at run time, and a literal that captures only what is known at compile
+   time makes no thunk.  */
+
+static bool
+fresh_closure_sites (FnCtx *fc, Expr *e, std::vector<Expr *> &sites,
+		     bool methods = true)
+{
+  if (!e)
+    return false;
+  std::vector<Expr *> found;
+  switch (e->kind)
+    {
+    case E_PAREN:
+      return fresh_closure_sites (fc, e->a, sites, methods);
+    case E_FN_LIT:
+      if (!e->fn || e->fn->captures.empty ())
+	return false;
+      sites.push_back (e);
+      return true;
+    case E_SELECTOR:
+      if (!methods || !e->a)
+	return false;
+      sites.push_back (e);
+      return true;
+    case E_CALL:
+      if (!fc || !exclusive_closure_call_p (*fc, e))
+	return false;
+      sites.push_back (e);
+      return true;
+    case E_IF:
+      if (e->ifs.empty () || e->ifs.back ().cond)
+	return false;
+      for (IfBranch &b : e->ifs)
+	if (!fresh_closure_sites (fc, block_tail (b.body), found, methods))
+	  return false;
+      break;
+    case E_MATCH:
+      if (e->matches.empty ())
+	return false;
+      for (MatchBranch &b : e->matches)
+	if (!fresh_closure_sites (fc, block_tail (b.body), found, methods))
+	  return false;
+      break;
+    case E_UNSAFE:
+      if (!fresh_closure_sites (fc, block_tail (e->block), found, methods))
+	return false;
+      break;
+    default:
+      return false;
+    }
+  sites.insert (sites.end (), found.begin (), found.end ());
+  return true;
+}
+
+/* Whether E makes a closure that nothing else has, whichever it makes: as
+   fresh_closure_sites, but no selector, which may read a field.  */
+
+bool
+fresh_closure_value_p (FnCtx &fc, Expr *e)
+{
+  std::vector<Expr *> sites;
+  return closure_thunks_p () && fresh_closure_sites (&fc, e, sites, false);
+}
+
+/* Whether the function F returns, on each of its returns, a closure that it
+   makes there and that nothing else has, as the official compiler proves
+   before it releases what a call of it gives
+   (fn_decl_exclusively_returns_fresh_closure): each return gives a function
+   literal (see fresh_closure_value_p), or a local that one such is given to
+   once and that nothing but the returns names.  A defer could keep what is
+   returned, with $res.  */
+
+bool
+exclusive_closure_fn_p (FnInfo *f)
+{
+  static std::map<FnDecl *, bool> known;
+  FnDecl *fd = f ? f->decl : nullptr;
+  if (!fd || !fd->body || fd->is_c || fd->is_method
+      || !fd->generic_params.empty () || !closure_thunks_p ())
+    return false;
+  auto it = known.find (fd);
+  if (it != known.end ())
+    return it->second;
+  bool &ok = known[fd];
+  std::vector<Stmt *> returns;
+  std::map<std::string, int> bound;
+  std::map<std::string, Expr *> fresh;
+  for (const Param &p : fd->sig.params)
+    bound[p.name]++;
+  AstWalk w;
+  w.on_expr = [&] (Expr *x) {
+    return x->kind == E_FN_LIT || x->kind == E_LAMBDA ? WALK_OVER : WALK_IN;
+  };
+  w.on_stmt = [&] (Stmt *x) {
+    if (x->kind == S_DEFER || x->kind == S_GOTO || x->kind == S_LABEL
+	|| x->kind == S_ASM || x->kind == S_HASH)
+      return WALK_STOP;
+    if (x->kind == S_RETURN)
+      returns.push_back (x);
+    if (x->kind == S_DECL)
+      for (size_t j = 0; j < x->lhs.size (); j++)
+	if (x->lhs[j] && x->lhs[j]->kind == E_IDENT)
+	  {
+	    const std::string &n = x->lhs[j]->name;
+	    bound[n]++;
+	    std::vector<Expr *> g;
+	    if (x->lhs.size () == 1 && x->rhs.size () == 1
+		&& fresh_closure_sites (nullptr, x->rhs[0], g, false)
+		&& !name_mentioned (x->rhs[0], nullptr, n))
+	      fresh[n] = x->rhs[0];
+	  }
+    if (!x->key_var.empty ())
+      bound[x->key_var]++;
+    if (!x->val_var.empty ())
+      bound[x->val_var]++;
+    return WALK_IN;
+  };
+  if (!w.block (fd->body) || returns.empty ())
+    return ok = false;
+  for (Stmt *r : returns)
+    {
+      std::vector<Expr *> g;
+      if (r->rhs.size () != 1)
+	return ok = false;
+      if (fresh_closure_sites (nullptr, r->rhs[0], g, false))
+	continue;
+      Expr *v = strip_parens (r->rhs[0]);
+      if (!v || v->kind != E_IDENT || !v->mod.empty ()
+	  || bound[v->name] != 1 || !fresh.count (v->name))
+	return ok = false;
+      const std::string name = v->name;
+      AstWalk u;
+      u.on_expr = [&] (Expr *x) {
+	if (x->kind == E_FN_LIT || x->kind == E_LAMBDA)
+	  return name_mentioned (x, nullptr, name) ? WALK_STOP : WALK_OVER;
+	if (x->kind == E_IDENT && x->name == name)
+	  return WALK_STOP;
+	for (const std::string &n : x->names)
+	  if (n == name)
+	    return WALK_STOP;
+	return WALK_IN;
+      };
+      u.on_stmt = [&] (Stmt *x) {
+	if (x->kind == S_RETURN && x->rhs.size () == 1)
+	  {
+	    Expr *y = strip_parens (x->rhs[0]);
+	    if (y && y->kind == E_IDENT && y->name == name)
+	      return WALK_OVER;
+	  }
+	if (x->kind == S_DECL && x->lhs.size () == 1 && x->lhs[0]
+	    && x->lhs[0]->kind == E_IDENT && x->lhs[0]->name == name)
+	  return x->rhs.size () == 1 && fresh[name] == x->rhs[0]
+		 ? WALK_OVER : WALK_STOP;
+	if (x->kind == S_ASM || x->kind == S_HASH || x->key_var == name
+	    || x->val_var == name)
+	  return WALK_STOP;
+	return WALK_IN;
+      };
+      if (!u.block (fd->body))
+	return ok = false;
+    }
+  return ok = true;
+}
+
+/* Whether E calls a function that returns a closure that nothing else has,
+   by its name.  */
+
+static bool
+exclusive_closure_call_p (FnCtx &fc, Expr *e)
+{
+  Expr *c = e->a;
+  if (!c || c->kind != E_IDENT || !c->mod.empty () || !c->targs.empty ()
+      || fc.lookup_var (c->name))
+    return false;
+  return exclusive_closure_fn_p (find_fn_named (fc, c->name));
+}
+
+/* A variable that keeps the closure that one of the expressions SITES
+   makes, null until then.  */
+
+static tree
+closure_site_var (FnCtx &fc, const std::vector<Expr *> &sites)
+{
+  tree v = fc.tmp (ptr_type_node);
+  fc.add (build2 (MODIFY_EXPR, ptr_type_node, v, null_pointer_node));
+  for (Expr *x : sites)
+    fc.closure_sites[x] = v;
+  return v;
+}
+
+static tree
+release_closure (tree v)
+{
+  return build_call_n (rt ("__v_closure_release"), 1, v);
+}
+
+tree
+called_closure_var (FnCtx &fc, Expr *e, std::vector<Expr *> &sites)
+{
+  /* The closure that the call E calls, which it alone has, made where it is
+     called, as the official compiler releases one once the call returns
+     (finish_immediate_closure_call): a function literal, a method used as
+     a value in parentheses, an if or match that gives one, or what a
+     function that returns one that nothing else has gives.  The variable
+     that keeps it, set before the call and released after it, with the
+     expressions that make it in SITES; or null.  */
+  Expr *c = e->a;
+  if (!c || !closure_thunks_p ()
+      || (c->kind != E_PAREN && c->kind != E_FN_LIT && c->kind != E_IF
+	  && c->kind != E_MATCH && c->kind != E_CALL))
+    return NULL_TREE;
+  std::vector<Expr *> g;
+  if (!fresh_closure_sites (&fc, c, g))
+    return NULL_TREE;
+  sites = g;
+  tree v = closure_site_var (fc, g);
+  fc.after_call.push_back (release_closure (v));
+  return v;
+}
+
+/* A local that releases the closures that it holds when its block ends,
+   as the official compiler releases them
+   (mark_local_closure_cleanup_decls): a variable of a function type that
+   is given a closure that it makes, or a struct, array or map that a
+   literal makes (or a struct that `&` of one does), which its declaration
+   and the statements of its block after that make closures for and store
+   them in; or a struct that is no literal, in whose fields those
+   statements store closures.  A release of a closure that is still called would make two
+   share a thunk, so a local only releases its closures where all that its
+   block does with it can be told to keep them in it (see
+   owner_keeps_closures).  */
+
+struct ClosureOwner
+{
+  std::string name;
+  Expr *init = nullptr;
+  VType *type = nullptr;
+  bool is_fn = false;
+  /* Whether its value is a literal, which made its arrays and maps.  */
+  bool literal = true;
+  /* The closures that the declaration makes, each list those of one place,
+     with the literals and indexes that the place is in, and the variables
+     that keep their thunks, null where the place takes no function.  */
+  std::vector<std::vector<Expr *> > init_sites;
+  std::vector<std::vector<std::pair<Expr *, size_t> > > init_places;
+  std::vector<tree> init_vars;
+  /* Those that the statements of its block store in it, each with whether
+     they are in an array or map, and the field path of that.  */
+  std::vector<std::vector<Expr *> > later_sites;
+  std::vector<std::pair<bool, std::vector<std::string> > > later_containers;
+  /* The assignments of the variable of a function type.  */
+  std::vector<Stmt *> overwrites;
+  bool aliased = false;
+  /* The field paths that the block assigns to.  */
+  std::vector<std::vector<std::string> > assigned;
+};
+
+/* Adds to O the closures that the literal V of its declaration makes and
+   stores in its fields, elements and map values, of which PLACE has the
+   literals and indexes on the way.  */
+
+static void
+lit_closure_sites (FnCtx &fc, ClosureOwner &o, Expr *v,
+		   std::vector<std::pair<Expr *, size_t> > &place)
+{
+  v = strip_parens (v);
+  if (!v)
+    return;
+  std::vector<Expr *> *values;
+  if (v->kind == E_STRUCT_INIT || v->kind == E_ARRAY_LIT)
+    values = &v->args;
+  else if (v->kind == E_MAP_LIT)
+    values = &v->rargs;
+  else
+    return;
+  for (size_t j = 0; j < values->size (); j++)
+    {
+      Expr *x = (*values)[j];
+      if (!x || x->kind == E_SPREAD)
+	continue;
+      place.push_back ({ v, j });
+      std::vector<Expr *> g;
+      if (fresh_closure_sites (&fc, x, g))
+	{
+	  o.init_sites.push_back (g);
+	  o.init_places.push_back (place);
+	}
+      else
+	lit_closure_sites (fc, o, x, place);
+      place.pop_back ();
+    }
+}
+
+/* The type of the place that PLACE leads to in a value of type T, through
+   a reference at its start only where ROOT_REF; or null.  */
+
+static VType *
+lit_place_type (VType *t,
+		const std::vector<std::pair<Expr *, size_t> > &place,
+		bool root_ref)
+{
+  for (size_t k = 0; k < place.size (); k++)
+    {
+      VType *u = t ? unalias (t) : nullptr;
+      if (u && u->kind == TK_PTR && k == 0 && root_ref)
+	u = u->elem ? unalias (u->elem) : nullptr;
+      if (!u)
+	return nullptr;
+      Expr *v = place[k].first;
+      size_t j = place[k].second;
+      t = nullptr;
+      if (v->kind == E_STRUCT_INIT && u->kind == TK_STRUCT)
+	{
+	  resolve_struct (u);
+	  if (!u->st)
+	    return nullptr;
+	  std::string name
+	    = v->positional ? (j < u->st->fields.size ()
+			       ? u->st->fields[j].name : std::string ())
+	      : j < v->names.size () ? v->names[j] : std::string ();
+	  for (FieldInfo &f : u->st->fields)
+	    if (f.name == name)
+	      t = f.type;
+	}
+      else if (v->kind == E_ARRAY_LIT
+	       && (u->kind == TK_ARRAY || u->kind == TK_FIXED))
+	t = u->elem;
+      else if (v->kind == E_MAP_LIT && u->kind == TK_MAP)
+	t = u->elem2;
+    }
+  return t;
+}
+
+/* The local that E is a place in, through fields and elements, or null.  */
+
+static Expr *
+owner_place_root (Expr *e)
+{
+  while (e)
+    if (e->kind == E_IDENT)
+      return e->mod.empty () && e->targs.empty () ? e : nullptr;
+    else if ((e->kind == E_SELECTOR && e->targs.empty ())
+	     || (e->kind == E_INDEX && !e->flag && e->b
+		 && e->b->kind != E_RANGE))
+      e = e->a;
+    else
+      return nullptr;
+  return nullptr;
+}
+
+static bool
+owner_place_p (const ClosureOwner &o, Expr *e)
+{
+  Expr *r = owner_place_root (e);
+  return r && r->name == o.name;
+}
+
+/* The type of the place E in the local of O, through the fields of structs
+   (not those that embedded ones promote), elements, and the lengths and
+   capacities of arrays, maps and strings; null for anything else, a method
+   among them.  */
+
+static VType *
+owner_place_type (const ClosureOwner &o, Expr *e)
+{
+  if (e->kind == E_IDENT)
+    return o.type;
+  VType *b = owner_place_type (o, e->a);
+  VType *u = b ? unalias (b) : nullptr;
+  if (u && u->kind == TK_PTR)
+    u = u->elem ? unalias (u->elem) : nullptr;
+  if (!u)
+    return nullptr;
+  if (e->kind == E_INDEX)
+    switch (u->kind)
+      {
+      case TK_ARRAY:
+      case TK_FIXED:
+	return u->elem;
+      case TK_MAP:
+	return u->elem2;
+      case TK_STRING:
+	return bt.u8;
+      default:
+	return nullptr;
+      }
+  if (u->kind == TK_STRUCT)
+    {
+      resolve_struct (u);
+      if (u->st)
+	for (FieldInfo &f : u->st->fields)
+	  if (f.name == e->name)
+	    return f.type;
+      return nullptr;
+    }
+  if ((e->name == "len"
+       && (u->kind == TK_ARRAY || u->kind == TK_FIXED || u->kind == TK_MAP
+	   || u->kind == TK_STRING))
+      || (e->name == "cap" && u->kind == TK_ARRAY))
+    return bt.int_;
+  return nullptr;
+}
+
+/* Whether the selector E names a method of what it is in, or something
+   that is no field of it.  */
+
+static bool
+owner_method_p (const ClosureOwner &o, Expr *e)
+{
+  if (e->kind != E_SELECTOR)
+    return false;
+  VType *b = owner_place_type (o, e->a);
+  VType *u = b ? unalias (b) : nullptr;
+  if (u && u->kind == TK_PTR)
+    u = u->elem ? unalias (u->elem) : nullptr;
+  return !u || find_method (u, e->name, nullptr);
+}
+
+/* Whether a value of type T may hold a closure of the local's, which a
+   copy of it would copy: references hold none, as nothing stores one
+   through them (see owned_closure_place).  */
+
+static bool
+may_hold_closure (VType *t, std::set<VType *> &seen)
+{
+  if (!t)
+    return true;
+  t = unalias (t);
+  if (!t)
+    return true;
+  if (!seen.insert (t).second)
+    return false;
+  switch (t->kind)
+    {
+    case TK_BOOL: case TK_INT: case TK_FLOAT: case TK_INT_LIT:
+    case TK_FLOAT_LIT: case TK_STRING: case TK_ENUM: case TK_VOID:
+    case TK_NIL: case TK_NONE: case TK_PTR: case TK_VOIDPTR: case TK_THREAD:
+      return false;
+    case TK_STRUCT:
+      resolve_struct (t);
+      if (!t->st)
+	return true;
+      for (FieldInfo &f : t->st->fields)
+	if (may_hold_closure (f.type, seen))
+	  return true;
+      return false;
+    case TK_ARRAY: case TK_FIXED: case TK_OPTION: case TK_RESULT:
+    case TK_CHAN: case TK_SHARED:
+      return may_hold_closure (t->elem, seen);
+    case TK_MAP:
+      return may_hold_closure (t->elem, seen)
+	     || may_hold_closure (t->elem2, seen);
+    case TK_TUPLE: case TK_SUM:
+      if (t->elems.empty ())
+	return true;
+      for (VType *x : t->elems)
+	if (may_hold_closure (x, seen))
+	  return true;
+      return false;
+    default:
+      return true;
+    }
+}
+
+static bool
+may_hold_closure (VType *t)
+{
+  std::set<VType *> seen;
+  return may_hold_closure (t, seen);
+}
+
+/* Whether a closure stored in the place P of the local of O (or in a new
+   element of the array P, where APPEND) is in storage that the local alone
+   has: its fields and fixed arrays, those of the struct that `&` of its
+   literal made, and the elements of one of its arrays or maps, which
+   HAS_CONTAINER tells and CONTAINER gets the field path of; that has to be
+   one that its literal made (see owner_container_fresh).  */
+
+static bool
+owned_closure_place (const ClosureOwner &o, Expr *p, bool append,
+		     bool &has_container, std::vector<std::string> &container)
+{
+  std::vector<Expr *> steps;
+  for (Expr *x = p; x->kind != E_IDENT; x = x->a)
+    steps.insert (steps.begin (), x);
+  std::vector<std::string> fields;
+  bool only_fields = true;
+  has_container = false;
+  Expr *init = strip_parens (o.init);
+  VType *t = o.type;
+  for (size_t k = 0; k <= steps.size (); k++)
+    {
+      VType *u = t ? unalias (t) : nullptr;
+      if (u && u->kind == TK_PTR && k == 0 && init->kind == E_PREFIX)
+	u = u->elem ? unalias (u->elem) : nullptr;
+      if (!u)
+	return false;
+      if (k == steps.size ())
+	{
+	  if (!append)
+	    return true;
+	  if (u->kind != TK_ARRAY || has_container || !only_fields)
+	    return false;
+	  has_container = true;
+	  container = fields;
+	  return true;
+	}
+      Expr *x = steps[k];
+      if (x->kind == E_SELECTOR)
+	{
+	  if (u->kind != TK_STRUCT)
+	    return false;
+	  fields.push_back (x->name);
+	}
+      else if (u->kind == TK_FIXED)
+	only_fields = false;
+      else if ((u->kind == TK_ARRAY
+		|| (u->kind == TK_MAP && k + 1 == steps.size ()))
+	       && !has_container && only_fields)
+	{
+	  has_container = true;
+	  container = fields;
+	}
+      else
+	return false;
+      t = owner_place_type (o, x);
+    }
+  return true;
+}
+
+/* Whether the array or map at the field path PATH of the local of O is
+   one that the literal of its declaration made: a literal for it, or a
+   field of no default that the literal leaves out.  */
+
+static bool
+owner_container_fresh (const ClosureOwner &o,
+		       const std::vector<std::string> &path)
+{
+  Expr *v = strip_parens (o.init);
+  VType *t = o.type ? unalias (o.type) : nullptr;
+  if (v && v->kind == E_PREFIX)
+    {
+      v = strip_parens (v->a);
+      t = t && t->kind == TK_PTR && t->elem ? unalias (t->elem) : nullptr;
+    }
+  for (size_t k = 0; k < path.size (); k++)
+    {
+      if (!v || !t || v->kind != E_STRUCT_INIT || t->kind != TK_STRUCT)
+	return false;
+      resolve_struct (t);
+      if (!t->st)
+	return false;
+      const FieldInfo *f = nullptr;
+      size_t index = 0;
+      for (size_t j = 0; j < t->st->fields.size (); j++)
+	if (t->st->fields[j].name == path[k])
+	  {
+	    f = &t->st->fields[j];
+	    index = j;
+	    break;
+	  }
+      if (!f)
+	return false;
+      Expr *given = nullptr;
+      if (v->positional)
+	given = index < v->args.size () ? v->args[index] : nullptr;
+      else
+	for (size_t j = 0; j < v->names.size () && j < v->args.size (); j++)
+	  if (v->names[j] == path[k])
+	    given = v->args[j];
+      if (!given)
+	return !v->c && !f->def && k + 1 == path.size ();
+      v = strip_parens (given);
+      t = f->type ? unalias (f->type) : nullptr;
+    }
+  return v && (v->kind == E_ARRAY_LIT || v->kind == E_ARRAY_INIT
+	       || v->kind == E_MAP_LIT);
+}
+
+/* Whether the statements STMTS from FROM on, the rest of the block of the
+   local of O after its declaration, keep the closures that it holds in it,
+   as the official compiler proves before it releases them
+   (local_closure_binding_escapes, local_closure_field_binding_escapes):
+   they call them, read what holds none, assign to its places, append to
+   its arrays, and declare locals of its functions that they only call; but
+   do nothing else with the local, nor with anything of it that may hold a
+   closure.  Gathers the closures that the statements of the block store in
+   it, and the assignments of a function variable.  */
+
+static bool
+owner_keeps_closures (FnCtx &fc, ClosureOwner &o,
+		      const std::vector<Stmt *> &stmts, size_t from)
+{
+  std::set<Expr *> allowed, receivers;
+  AstWalk w;
+  /* The indexes in the place P, which are any expressions.  */
+  auto indexes = [&] (Expr *p) {
+    for (; p && p->kind != E_IDENT; p = p->a)
+      if (p->kind == E_INDEX && !w.expr (p->b))
+	return false;
+    return true;
+  };
+  w.on_expr = [&] (Expr *x) {
+    if (x->kind == E_FN_LIT || x->kind == E_LAMBDA || x->kind == E_SPAWN)
+      return name_mentioned (x, nullptr, o.name) ? WALK_STOP : WALK_OVER;
+    if (owner_place_p (o, x))
+      {
+	bool ok = allowed.count (x);
+	if (!ok && receivers.count (x))
+	  ok = !may_hold_closure (owner_place_type (o, x->a));
+	else if (!ok)
+	  ok = !owner_method_p (o, x)
+	       && !may_hold_closure (owner_place_type (o, x));
+	return ok && indexes (x) ? WALK_OVER : WALK_STOP;
+      }
+    if (x->kind == E_CALL && x->a && owner_place_p (o, x->a))
+      {
+	VType *t = owner_place_type (o, x->a);
+	if (t && unalias (t)->kind == TK_FN && !owner_method_p (o, x->a))
+	  allowed.insert (x->a);
+	else if (x->a->kind == E_SELECTOR)
+	  receivers.insert (x->a);
+      }
+    if (x->kind == E_INFIX && x->op == T_SHL && x->a
+	&& owner_place_p (o, x->a))
+      {
+	VType *t = owner_place_type (o, x->a);
+	if (t && unalias (t)->kind == TK_ARRAY)
+	  allowed.insert (x->a);
+      }
+    return WALK_IN;
+  };
+  w.on_stmt = [&] (Stmt *x) {
+    if (x->kind == S_DEFER)
+      return name_mentioned (nullptr, x, o.name) ? WALK_STOP : WALK_OVER;
+    if (x->kind == S_GOTO || x->kind == S_LABEL || x->kind == S_ASM
+	|| x->kind == S_HASH || x->key_var == o.name || x->val_var == o.name)
+      return WALK_STOP;
+    if (x->kind == S_ASSIGN)
+      for (Expr *l : x->lhs)
+	if (l && l->kind != E_IDENT && owner_place_p (o, l))
+	  {
+	    allowed.insert (l);
+	    std::vector<std::string> path;
+	    bool fields = true;
+	    for (Expr *y = l; y->kind != E_IDENT; y = y->a)
+	      if (y->kind == E_SELECTOR)
+		path.insert (path.begin (), y->name);
+	      else
+		fields = false;
+	    if (fields)
+	      o.assigned.push_back (path);
+	  }
+    return WALK_IN;
+  };
+  w.on_list_stmt = [&] (const std::vector<Stmt *> &l, size_t k) {
+    Stmt *x = l[k];
+    bool top = &l == &stmts;
+    if (x->kind == S_ASSIGN && x->op == T_ASSIGN && x->lhs.size () == 1
+	&& x->rhs.size () == 1 && x->lhs[0] && x->rhs[0]
+	&& owner_place_p (o, x->lhs[0]))
+      {
+	Expr *p = x->lhs[0];
+	if (p->kind == E_IDENT)
+	  {
+	    if (!o.is_fn)
+	      return WALK_STOP;
+	    o.overwrites.push_back (x);
+	    allowed.insert (p);
+	  }
+	else if (top)
+	  {
+	    std::vector<Expr *> g;
+	    VType *t = owner_place_type (o, p);
+	    bool has_container;
+	    std::vector<std::string> container;
+	    if (t && unalias (t)->kind == TK_FN
+		&& owned_closure_place (o, p, false, has_container, container)
+		&& fresh_closure_sites (&fc, x->rhs[0], g))
+	      {
+		o.later_sites.push_back (g);
+		o.later_containers.push_back ({ has_container, container });
+	      }
+	  }
+	return WALK_IN;
+      }
+    if (top && x->kind == S_EXPR && x->expr && x->expr->kind == E_INFIX
+	&& x->expr->op == T_SHL && x->expr->a
+	&& owner_place_p (o, x->expr->a))
+      {
+	Expr *p = x->expr->a;
+	VType *t = owner_place_type (o, p);
+	VType *u = t ? unalias (t) : nullptr;
+	bool has_container;
+	std::vector<std::string> container;
+	if (u && u->kind == TK_ARRAY && u->elem
+	    && unalias (u->elem)->kind == TK_FN
+	    && owned_closure_place (o, p, true, has_container, container))
+	  {
+	    Expr *v = strip_parens (x->expr->b);
+	    std::vector<Expr *> g;
+	    if (fresh_closure_sites (&fc, v, g))
+	      {
+		o.later_sites.push_back (g);
+		o.later_containers.push_back ({ true, container });
+	      }
+	    else if (v && v->kind == E_ARRAY_LIT)
+	      for (Expr *y : v->args)
+		{
+		  std::vector<Expr *> h;
+		  if (y && y->kind != E_SPREAD
+		      && fresh_closure_sites (&fc, y, h))
+		    {
+		      o.later_sites.push_back (h);
+		      o.later_containers.push_back ({ true, container });
+		    }
+		}
+	  }
+	return WALK_IN;
+      }
+    if (x->kind == S_DECL && x->lhs.size () == 1 && x->rhs.size () == 1
+	&& !x->is_static && !x->is_volatile && x->lhs[0] && x->rhs[0]
+	&& x->lhs[0]->kind == E_IDENT && x->lhs[0]->mod.empty ()
+	&& x->lhs[0]->name != "_" && x->lhs[0]->name != o.name
+	&& !x->lhs[0]->is_shared && !x->lhs[0]->is_atomic
+	&& owner_place_p (o, x->rhs[0]))
+      {
+	/* A local that is given one of its closures and only calls it.  */
+	VType *t = owner_place_type (o, x->rhs[0]);
+	if (t && unalias (t)->kind == TK_FN && !owner_method_p (o, x->rhs[0]))
+	  {
+	    for (size_t j = k + 1; j < l.size (); j++)
+	      if (!closure_only_called (l[j], x->lhs[0]->name))
+		return WALK_STOP;
+	    o.aliased = true;
+	    return indexes (x->rhs[0]) ? WALK_OVER : WALK_STOP;
+	  }
+      }
+    return WALK_IN;
+  };
+  for (size_t k = from; k < stmts.size (); k++)
+    if (!w.list_stmt (stmts, k))
+      return false;
+  /* A local that a new closure replaces the one of releases that at once,
+     which a local that it was given to would still call.  */
+  if (o.is_fn && o.aliased && !o.overwrites.empty ())
+    return false;
+  /* The closures stored in an array or map that may not be the one that
+     the literal made, as the block may have replaced it, are not the
+     local's alone.  */
+  for (size_t k = o.later_sites.size (); k-- > 0;)
+    {
+      auto &c = o.later_containers[k];
+      bool own = !c.first || owner_container_fresh (o, c.second);
+      if (own && c.first)
+	for (auto &a : o.assigned)
+	  if (a.size () <= c.second.size ()
+	      && std::equal (a.begin (), a.end (), c.second.begin ()))
+	    own = false;
+      if (!own)
+	{
+	  o.later_sites.erase (o.later_sites.begin () + k);
+	  o.later_containers.erase (o.later_containers.begin () + k);
+	}
+    }
+  return true;
+}
+
+/* Whether a statement of STMTS after I stores a closure that it makes in a
+   place of the local NAME, which needs to be no literal to release it.  */
+
+static bool
+later_closure_store_p (FnCtx &fc, const std::vector<Stmt *> &stmts,
+		       size_t i, const std::string &name)
+{
+  for (size_t k = i + 1; k < stmts.size (); k++)
+    {
+      Stmt *x = stmts[k];
+      std::vector<Expr *> g;
+      if (x->kind == S_ASSIGN && x->op == T_ASSIGN && x->lhs.size () == 1
+	  && x->rhs.size () == 1 && x->lhs[0] && x->lhs[0]->kind != E_IDENT)
+	{
+	  Expr *r = owner_place_root (x->lhs[0]);
+	  if (r && r->name == name && fresh_closure_sites (&fc, x->rhs[0], g))
+	    return true;
+	}
+    }
+  return false;
+}
+
+/* The locals that the declaration STMTS[I] makes, which may release their
+   closures when their block ends, with the closures that it makes for them
+   (see ClosureOwner).  */
+
+static std::vector<ClosureOwner>
+closure_owners (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t i)
+{
+  Stmt *s = stmts[i];
+  std::vector<ClosureOwner> r;
+  if (s->kind != S_DECL || s->is_static || s->is_volatile
+      || !closure_thunks_p () || !fc.fn_body_stmts
+      || s->lhs.size () != s->rhs.size ())
+    return r;
+  for (size_t j = 0; j < s->lhs.size (); j++)
+    {
+      Expr *l = s->lhs[j], *v = s->rhs[j];
+      if (!l || !v || l->kind != E_IDENT || l->name == "_"
+	  || !l->mod.empty () || l->is_shared || l->is_atomic
+	  || name_mentioned (v, nullptr, l->name))
+	continue;
+      ClosureOwner o;
+      o.name = l->name;
+      o.init = v;
+      std::vector<Expr *> g;
+      Expr *a = strip_parens (v);
+      if (fresh_closure_sites (&fc, v, g))
+	{
+	  o.is_fn = true;
+	  o.init_sites.push_back (g);
+	  o.init_places.push_back ({});
+	}
+      else if (a->kind == E_STRUCT_INIT || a->kind == E_ARRAY_LIT
+	       || a->kind == E_ARRAY_INIT || a->kind == E_MAP_LIT
+	       || (a->kind == E_PREFIX && a->op == T_AMP && a->a
+		   && strip_parens (a->a)->kind == E_STRUCT_INIT))
+	{
+	  std::vector<std::pair<Expr *, size_t> > place;
+	  lit_closure_sites (fc, o, a->kind == E_PREFIX ? a->a : a, place);
+	}
+      else if (later_closure_store_p (fc, stmts, i, o.name))
+	o.literal = false;
+      else
+	continue;
+      r.push_back (o);
+    }
+  if (!r.empty () && fn_has_goto (fc))
+    r.clear ();
+  return r;
+}
+
+/* Whether O, its declaration lowered, is a local that releases the
+   closures that it holds when its block ends, which the rest of its block,
+   STMTS after I, keeps in it.  */
+
+static bool
+closure_owner_ok (FnCtx &fc, ClosureOwner &o,
+		  const std::vector<Stmt *> &stmts, size_t i)
+{
+  LocalVar *lv = fc.lookup_var (o.name);
+  if (!lv || !lv->type || lv->is_shared)
+    return false;
+  o.type = lv->type;
+  VType *u = unalias (o.type);
+  /* What a selector or a call gives may be a struct.  */
+  if (o.is_fn && u->kind != TK_FN
+      && later_closure_store_p (fc, stmts, i, o.name))
+    {
+      o.is_fn = false;
+      o.literal = false;
+      for (tree &v : o.init_vars)
+	v = NULL_TREE;
+      o.init_places.assign (o.init_vars.size (), {});
+    }
+  if (o.is_fn ? u->kind != TK_FN : !may_hold_closure (o.type))
+    return false;
+  /* A struct or fixed array of its own, unlike a reference: not one of a
+     @[heap] type, which may refer to what another holds, nor one that lives
+     on the heap.  */
+  if (!o.literal
+      && ((u->kind != TK_STRUCT && u->kind != TK_FIXED) || lv->is_ref
+	  || (u->kind == TK_STRUCT && (resolve_struct (u), !u->st
+				       || u->st->is_heap))))
+    return false;
+  if (!o.is_fn && o.literal)
+    {
+      bool root_ref = strip_parens (o.init)->kind == E_PREFIX;
+      if (root_ref != (u->kind == TK_PTR))
+	return false;
+      /* Only the closures that places of functions take: in those of
+	 interfaces and the like, they are no thunks that a read could
+	 give.  */
+      for (size_t k = 0; k < o.init_places.size (); k++)
+	{
+	  VType *t = lit_place_type (o.type, o.init_places[k], root_ref);
+	  if (!t || unalias (t)->kind != TK_FN)
+	    o.init_vars[k] = NULL_TREE;
+	}
+    }
+  return owner_keeps_closures (fc, o, stmts, i + 1);
+}
+
 void
 lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
 {
@@ -4376,6 +5480,95 @@ lower_stmts (FnCtx &fc, const std::vector<Stmt *> &stmts, size_t from)
     {
       apply_ended_casts (fc);
       Stmt *s = stmts[i];
+      /* The assignment of a new closure to a variable that releases the
+	 one that it held, once it has the new one.  */
+      auto ow = fc.closure_overwrites.find (s);
+      if (ow != fc.closure_overwrites.end ())
+	{
+	  tree own = ow->second.first, made = ow->second.second;
+	  fc.add (build2 (MODIFY_EXPR, ptr_type_node, made,
+			  null_pointer_node));
+	  lower_block_stmt (fc, s);
+	  fc.add (release_closure (own));
+	  fc.add (build2 (MODIFY_EXPR, ptr_type_node, own, made));
+	  fc.add (build2 (MODIFY_EXPR, ptr_type_node, made,
+			  null_pointer_node));
+	  if (s == fc.before_vinit_end)
+	    fc.before_vinit = false;
+	  continue;
+	}
+      /* As with the official compiler, a closure that is made to be
+	 dropped is released at once.  */
+      std::vector<Expr *> dropped;
+      if (s->kind == S_ASSIGN && s->op == T_ASSIGN && s->lhs.size () == 1
+	  && s->rhs.size () == 1 && s->lhs[0] && s->lhs[0]->kind == E_IDENT
+	  && s->lhs[0]->name == "_" && closure_thunks_p ()
+	  && fresh_closure_sites (&fc, s->rhs[0], dropped))
+	{
+	  tree v = closure_site_var (fc, dropped);
+	  lower_block_stmt (fc, s);
+	  for (Expr *x : dropped)
+	    fc.closure_sites.erase (x);
+	  fc.add (release_closure (v));
+	  if (s == fc.before_vinit_end)
+	    fc.before_vinit = false;
+	  continue;
+	}
+      /* The closures that a local holds, which the rest of its block keeps
+	 in it, are released when the block ends, however it ends.  */
+      if (s->kind == S_DECL && s != fc.value_stmt)
+	{
+	  std::vector<ClosureOwner> owners = closure_owners (fc, stmts, i);
+	  for (ClosureOwner &o : owners)
+	    for (auto &g : o.init_sites)
+	      o.init_vars.push_back (closure_site_var (fc, g));
+	  lower_block_stmt (fc, s);
+	  if (s == fc.before_vinit_end)
+	    fc.before_vinit = false;
+	  std::vector<tree> owned;
+	  std::vector<Expr *> sites;
+	  std::vector<Stmt *> overwrites;
+	  for (ClosureOwner &o : owners)
+	    {
+	      for (auto &g : o.init_sites)
+		for (Expr *x : g)
+		  fc.closure_sites.erase (x);
+	      if (!closure_owner_ok (fc, o, stmts, i))
+		continue;
+	      for (tree v : o.init_vars)
+		if (v)
+		  owned.push_back (v);
+	      for (auto &g : o.later_sites)
+		{
+		  owned.push_back (closure_site_var (fc, g));
+		  sites.insert (sites.end (), g.begin (), g.end ());
+		}
+	      for (Stmt *a : o.overwrites)
+		{
+		  std::vector<Expr *> g;
+		  fresh_closure_sites (&fc, a->rhs[0], g);
+		  tree v = closure_site_var (fc, g);
+		  sites.insert (sites.end (), g.begin (), g.end ());
+		  fc.closure_overwrites[a] = { o.init_vars[0], v };
+		  overwrites.push_back (a);
+		}
+	    }
+	  if (owned.empty ())
+	    continue;
+	  fc.push_stmts ();
+	  lower_stmts (fc, stmts, i + 1);
+	  tree rest = fc.pop_stmts ();
+	  for (Expr *x : sites)
+	    fc.closure_sites.erase (x);
+	  for (Stmt *a : overwrites)
+	    fc.closure_overwrites.erase (a);
+	  fc.push_stmts ();
+	  for (tree v : owned)
+	    fc.add (release_closure (v));
+	  tree fin = fc.pop_stmts ();
+	  fc.add (build2 (TRY_FINALLY_EXPR, void_type_node, rest, fin));
+	  return;
+	}
       if (s->kind == S_DEFER)
 	{
 	  bool saved = fc.in_defer;

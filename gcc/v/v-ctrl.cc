@@ -6830,6 +6830,9 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 	      std::vector<Capture> captures, Expr *lambda_body,
 	      location_t loc, std::vector<bool> plocal_mut = {})
 {
+  /* Where the thunk of the closure is to be kept (see closure_sites).  */
+  tree out = fc.closure_out;
+  fc.closure_out = NULL_TREE;
   VType *ft = fn_type (ptypes, pmut, ret, false, false);
   tree fntype = TREE_TYPE (gcc_type (ft));
   std::string base = fc.fn ? fc.fn->symbol : (fc.mod ? fc.mod->cprefix
@@ -7036,6 +7039,12 @@ make_closure (FnCtx &fc, FnDecl *fd, std::vector<VType *> ptypes,
 		      v.t));
     }
   Value clo (closure_tramp (fc, fnaddr, env, ft), ft);
+  if (out)
+    {
+      clo.t = save_to_tmp (fc, clo.t);
+      fc.add (build2 (MODIFY_EXPR, ptr_type_node, out,
+		      fold_convert (ptr_type_node, clo.t)));
+    }
   if (self_field)
     {
       clo.t = save_to_tmp (fc, clo.t);
@@ -7237,9 +7246,24 @@ check_generic_captures (FnCtx &fc, FnDecl *fd)
 }
 
 static Value lower_fn_lit_1 (FnCtx &, Expr *, VType *);
+static Value lower_fn_lit_0 (FnCtx &, Expr *, VType *);
+
+/* A function literal, whose closure is kept where E is one of
+   CLOSURE_SITES.  */
 
 Value
 lower_fn_lit (FnCtx &fc, Expr *e, VType *expected)
+{
+  auto site = fc.closure_sites.find (e);
+  fc.closure_out = site != fc.closure_sites.end () ? site->second
+		   : NULL_TREE;
+  Value v = lower_fn_lit_0 (fc, e, expected);
+  fc.closure_out = NULL_TREE;
+  return v;
+}
+
+static Value
+lower_fn_lit_0 (FnCtx &fc, Expr *e, VType *expected)
 {
   FnDecl *fd = e->fn;
   if (!fd->generic_params.empty ())

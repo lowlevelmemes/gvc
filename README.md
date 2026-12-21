@@ -40,6 +40,16 @@ compiler there too.
   modules libv lacks, `@[live]` and `$dbg` are not supported.
 - The Boehm collector manages memory, or nothing does with `-fv-gc=none`.
   Panics unwind the stack with GCC's exception handling.
+- A closure is freed, as with the official compiler, once nothing can use
+  it: when its block ends where a local holds it, a field of a local
+  struct, or an element or map value of a local array or map that a
+  literal made; when a variable that holds it is given another; and after
+  the call, thread or `_ =` that it was made for. gvc frees one only where
+  it can tell that nothing else has it: unlike the official compiler, it
+  keeps those stored in an array or map that the local may share, and
+  those that a detached thread returns unless the thread's function makes
+  them. Other closures, and what they capture, are never freed: a program
+  that makes those without end runs out of memory.
 - `$comptime` compiles and runs a native helper program, which is limited
   in CPU time (`-fv-ctfe-time-limit`) and memory rather than in steps,
   and cannot run under a cross compiler.
